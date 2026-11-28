@@ -23,10 +23,7 @@ jobs:
           npm ci
           npm run build
 
-      - name: Install rclone
-        uses: bonnefoa/setup-rclone@v1
-
-      - name: Sync dist to Scaleway Object Storage
+      - name: Install rclone and sync dist to Scaleway
         env:
           RCLONE_CONFIG_SCW_TYPE: s3
           RCLONE_CONFIG_SCW_PROVIDER: Scaleway
@@ -34,4 +31,6 @@ jobs:
           RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
           RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
-        run: rclone sync ./dist "SCW:${{ secrets.SCW_BUCKET }}" --progress
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone sync ./dist "SCW:${{ secrets.SCW_BUCKET }}" --progress
