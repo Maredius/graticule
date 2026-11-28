@@ -1,0 +1,1412 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <title>Graticule — Application SIG Web</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('sig-carto-theme');
+          var theme = saved === 'dark' ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', theme);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <!-- En-tête Graticule -->
+    <header role="banner" class="ui-header sig-header">
+      <div class="sig-header__body">
+        <div class="sig-container-fluid sig-header__container">
+          <div class="sig-header__row">
+            <div class="sig-header__brand">
+              <div class="sig-header__logo-wrap">
+                <span class="ui-brandmark sig-header__logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M2 5l7-3 6 3 6.303-2.701a.5.5 0 0 1 .697.46V19l-7 3-6-3-6.303 2.701a.5.5 0 0 1-.697-.46V5zm14 14.395l4-1.714V5.033l-4 1.714v12.648zm-2-.131V6.736l-4-2v12.528l4 2zm-6-2.011V4.605L4 6.319v12.648l4-1.714z"/></svg><span>Graticule</span></span>
+              </div>
+              <span class="sig-header__sep" aria-hidden="true"></span>
+              <div class="sig-header__service">
+                <h1 class="sig-header__title">Graticule · SIG Web</h1>
+                <span class="sig-header__subtitle">Cartographie &amp; édition vectorielle</span>
+              </div>
+            </div>
+
+            <div class="sig-header__actions">
+              <button
+                type="button"
+                id="btn-print-layout"
+                class="ui-btn ui-btn--secondary ui-btn--sm ui-icon-map-2-line ui-btn--icon-left sig-btn-layout-toggle"
+                aria-pressed="false"
+                title="Activer ou quitter le mode mise en page cartographique"
+              >
+                Mise en page
+              </button>
+              <button
+                type="button"
+                id="btn-toggle-left-panel"
+                class="ui-btn ui-btn--ghost ui-btn--sm ui-icon-layout-left-line ui-btn--icon-left"
+                aria-expanded="true"
+                aria-controls="left-panel"
+                title="Afficher ou masquer le panneau des couches"
+              >
+                Couches
+              </button>
+              <button
+                type="button"
+                id="btn-shortcuts-modal"
+                class="ui-btn ui-btn--ghost ui-btn--sm ui-icon-question-line ui-btn--icon-left"
+                aria-controls="modal-shortcuts"
+                title="Afficher l’aide et les raccourcis clavier (?)"
+              >
+                Aide
+              </button>
+              <button
+                type="button"
+                id="btn-theme-toggle"
+                class="ui-btn ui-btn--ghost ui-btn--sm ui-icon-moon-line ui-btn--icon-left"
+                title="Basculer entre le thème clair et le thème sombre"
+              >
+                Thème sombre
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Espace de travail principal plein écran (carte 100% + panneaux flottants en superposition) -->
+    <div id="app-layout" data-left-open="true" data-right-open="false">
+      <!-- Panneau latéral gauche : Fonds de carte & Entités tracées -->
+      <aside id="left-panel" aria-label="Gestion des couches">
+        <div class="sig-panel-section sig-panel-section--border">
+          <div class="sig-section-header">
+            <span class="ui-icon-road-map-line ui-icon--sm sig-section-icon" aria-hidden="true"></span>
+            <h2 class="sig-section-title">Fond de carte</h2>
+          </div>
+          <div class="ui-field ui-mb-0">
+            <label class="ui-sr-only" for="select-basemap">Choisir un fond de carte</label>
+            <select class="ui-select sig-select-sm" id="select-basemap" name="select-basemap">
+              <option value="ign-plan" selected>IGN Plan v2 (Géoplateforme)</option>
+              <option value="osm">OpenStreetMap</option>
+              <option value="ign-ortho">IGN Orthophotos (Géoplateforme)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sig-panel-section sig-layers-section">
+          <div class="sig-section-header sig-section-header--between">
+            <div class="sig-section-header__left">
+              <span class="ui-icon-stack-line ui-icon--sm sig-section-icon" aria-hidden="true"></span>
+              <h2 class="sig-section-title">Entités tracées</h2>
+            </div>
+            <span id="layers-count-badge" class="ui-badge ui-badge--sm ui-badge--plain">0</span>
+          </div>
+
+          <div id="layers-empty-state" class="sig-empty-state">
+            <span class="ui-icon-compasses-2-line sig-empty-state__icon" aria-hidden="true"></span>
+            <p class="sig-empty-state__title">Aucune entité sur la carte</p>
+            <p class="sig-empty-state__desc">
+              Utilisez la barre d’outils flottante (<kbd>P</kbd>, <kbd>L</kbd>, <kbd>G</kbd>, <kbd>C</kbd>, <kbd>T</kbd>) pour tracer vos formes ou étiquettes.
+            </p>
+          </div>
+
+          <ul id="layers-list" class="sig-layers-list" aria-label="Liste des entités tracées"></ul>
+        </div>
+      </aside>
+
+      <!-- Zone centrale : Carte + Masque Mise en page + Barre d'outils flottante + Barre d'état -->
+      <main id="map-workspace">
+        <div id="map-viewport">
+          <div id="map" tabindex="0" aria-label="Carte interactive"></div>
+
+          <!-- Canevas d'habillage cartographique WYSIWYG (masque, marge blanche ISO, grille MGRS, Nord, légende, cartouche) -->
+          <canvas id="print-layout-canvas" class="sig-layout-canvas" aria-hidden="true" hidden></canvas>
+
+          <!-- Barre flottante supérieure du mode Mise en page (résumé feuille + Cadenas d'emprise) -->
+          <div id="layout-floating-bar" class="sig-layout-floating-bar" role="region" aria-label="Contrôles rapides d'emprise papier" hidden>
+            <div class="sig-layout-floating__info">
+              <span class="ui-icon-map-2-line ui-icon--sm sig-layout-floating__icon" aria-hidden="true"></span>
+              <span id="layout-floating-summary" class="sig-layout-floating__summary">A3 Paysage • 1 : 25 000</span>
+            </div>
+            <div class="sig-layout-floating__actions">
+              <button
+                type="button"
+                id="btn-lock-extent-floating"
+                class="sig-lock-pill-btn"
+                aria-pressed="false"
+                title="Ancrer la feuille aux coordonnées géographiques réelles"
+              >
+                <span class="ui-icon-lock-unlock-line ui-icon--sm" aria-hidden="true"></span>
+                <span>Fixer l’emprise</span>
+              </button>
+              <button
+                type="button"
+                id="btn-fit-sheet-floating"
+                class="sig-icon-action"
+                title="Ajuster le zoom à la feuille"
+                aria-label="Ajuster le zoom à la feuille"
+              >
+                <span class="ui-icon-fullscreen-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+              <button
+                type="button"
+                id="btn-exit-layout-floating"
+                class="sig-icon-action"
+                title="Quitter le mode mise en page"
+                aria-label="Quitter le mode mise en page"
+              >
+                <span class="ui-icon-close-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Infobulle flottante de mesure géodésique dynamique pendant le tracé -->
+          <div id="draw-measure-tooltip" class="sig-measure-tooltip" role="status" aria-live="off" hidden></div>
+
+          <!-- Barre d'outils verticale flottante compacte -->
+          <nav id="floating-toolbar" aria-label="Outils de dessin et d'édition SIG">
+            <div class="sig-toolbar-group" role="group" aria-label="Navigation et sélection">
+              <button
+                type="button"
+                class="sig-tool-btn is-active"
+                data-tool="pan"
+                id="tool-pan"
+                aria-label="Main — Déplacement carte (H)"
+                aria-pressed="true"
+                title="Main — Déplacement carte (H)"
+              >
+                <span class="sig-icon-move" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Main (navigation) <kbd>H</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="select"
+                id="tool-select"
+                aria-label="Sélection et édition (V)"
+                aria-pressed="false"
+                title="Sélection et édition (V)"
+              >
+                <span class="ui-icon-cursor-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Sélection &amp; édition <kbd>V</kbd></span>
+              </button>
+            </div>
+
+            <div class="sig-toolbar-divider" role="separator"></div>
+
+            <div class="sig-toolbar-group" role="group" aria-label="Outils de création">
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="point"
+                id="tool-point"
+                aria-label="Tracer un point (P)"
+                aria-pressed="false"
+                title="Point (P)"
+              >
+                <span class="ui-icon-map-pin-2-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Point <kbd>P</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="line"
+                id="tool-line"
+                aria-label="Tracer une ligne (L)"
+                aria-pressed="false"
+                title="Ligne (L)"
+              >
+                <span class="ui-icon-git-commit-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Ligne <kbd>L</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="polygon"
+                id="tool-polygon"
+                aria-label="Tracer un polygone (G)"
+                aria-pressed="false"
+                title="Polygone (G)"
+              >
+                <span class="ui-icon-pentagon-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Polygone <kbd>G</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="circle"
+                id="tool-circle"
+                aria-label="Tracer un cercle (C)"
+                aria-pressed="false"
+                title="Cercle (C)"
+              >
+                <span class="ui-icon-circle-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Cercle <kbd>C</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="label"
+                id="tool-label"
+                aria-label="Placer une étiquette libre (T)"
+                aria-pressed="false"
+                title="Étiquette libre (T)"
+              >
+                <span class="ui-icon-font-size" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Étiquette libre <kbd>T</kbd></span>
+              </button>
+            </div>
+
+            <div class="sig-toolbar-divider" role="separator"></div>
+
+            <div class="sig-toolbar-group" role="group" aria-label="Outils d'édition">
+              <button
+                type="button"
+                class="sig-tool-btn"
+                data-tool="eraser"
+                id="tool-eraser"
+                aria-label="Gomme — supprimer au clic (E)"
+                aria-pressed="false"
+                title="Gomme (E)"
+              >
+                <span class="ui-icon-eraser-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Gomme <kbd>E</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                id="tool-snap"
+                aria-label="Aimantation aux sommets et segments (S)"
+                aria-pressed="false"
+                title="Aimantation (S)"
+              >
+                <span class="sig-icon-magnet" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Aimantation <kbd>S</kbd></span>
+              </button>
+            </div>
+
+            <div class="sig-toolbar-divider" role="separator"></div>
+
+            <div class="sig-toolbar-group" role="group" aria-label="Historique et mise en page">
+              <button
+                type="button"
+                class="sig-tool-btn"
+                id="tool-undo"
+                aria-label="Annuler (Ctrl+Z)"
+                title="Annuler (Ctrl+Z)"
+                disabled
+              >
+                <span class="ui-icon-arrow-go-back-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Annuler <kbd>Ctrl+Z</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                id="tool-redo"
+                aria-label="Rétablir (Ctrl+Y)"
+                title="Rétablir (Ctrl+Y)"
+                disabled
+              >
+                <span class="ui-icon-arrow-go-forward-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Rétablir <kbd>Ctrl+Y</kbd></span>
+              </button>
+              <button
+                type="button"
+                class="sig-tool-btn"
+                id="tool-print-layout"
+                aria-label="Mode mise en page cartographique"
+                aria-pressed="false"
+                title="Mise en page cartographique"
+              >
+                <span class="ui-icon-map-2-line" aria-hidden="true"></span>
+                <span class="sig-tooltip" role="tooltip">Mise en page</span>
+              </button>
+            </div>
+          </nav>
+
+          <!-- Menu contextuel flottant pour superpositions d'entités -->
+          <div id="overlap-menu" class="sig-overlap-menu" role="dialog" aria-label="Choisir une entité superposée" hidden>
+            <div class="sig-overlap-menu__header">
+              <span>Entités sous le curseur</span>
+              <button type="button" id="overlap-menu-close" class="sig-icon-action" aria-label="Fermer">
+                <span class="ui-icon-close-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+            </div>
+            <ul id="overlap-menu-list" class="sig-overlap-menu__list"></ul>
+          </div>
+        </div>
+
+        <!-- Barre d'état discrète en bas de carte -->
+        <footer id="status-bar" aria-live="polite">
+          <div class="sig-status__left">
+            <span id="status-tool-badge" class="sig-status__tool">
+              <span id="status-tool-icon" class="sig-icon-move sig-icon-move--sm" aria-hidden="true"></span>
+              <span id="status-tool-name">Main (H)</span>
+            </span>
+            <span id="status-snap-pill" class="sig-status__snap" hidden>
+              <span class="sig-icon-magnet sig-icon-magnet--sm" aria-hidden="true"></span>
+              Aimantation
+            </span>
+            <span id="status-layout-pill" class="sig-status__layout" hidden>
+              <span class="ui-icon-map-2-line ui-icon--sm" aria-hidden="true"></span>
+              <span id="status-layout-pill-text">Mise en page</span>
+            </span>
+            <span class="sig-status__sep" aria-hidden="true">•</span>
+            <span id="status-help" class="sig-status__help">
+              Navigation libre (glisser pour déplacer, molette pour zoomer) • Outil Sélection (V) pour éditer les entités
+            </span>
+          </div>
+
+          <div class="sig-status__right">
+            <div id="status-scale-line" class="sig-status__scale" title="Échelle graphique"></div>
+            <span class="sig-status__sep" aria-hidden="true">|</span>
+            <button
+              type="button"
+              id="status-coords"
+              class="sig-status__coords"
+              title="Cliquer pour changer le format de coordonnées (WGS84 / DMS / MGRS)"
+            >
+              Lat — · Lon —
+            </button>
+          </div>
+        </footer>
+      </main>
+
+      <!-- Dock contextuel droit : Mise en page cartographique & Propriétés d'entité + Loupe 1:1 -->
+      <aside id="right-panel" aria-label="Panneau latéral droit" hidden>
+        <!-- Sélecteur d'onglet visible lorsque le mode Mise en page est actif -->
+        <div id="right-dock-tabs" class="ui-tabs sig-dock-tabs" role="tablist" aria-label="Sections du panneau droit" hidden>
+          <button
+            type="button"
+            id="tab-btn-layout"
+            role="tab"
+            aria-selected="true"
+            class="ui-tab sig-dock-tab is-active"
+            aria-controls="panel-view-layout"
+            tabindex="0"
+          >
+            <span class="ui-icon-map-2-line ui-icon--sm" aria-hidden="true"></span>
+            <span>Mise en page</span>
+          </button>
+          <button
+            type="button"
+            id="tab-btn-properties"
+            role="tab"
+            aria-selected="false"
+            class="ui-tab sig-dock-tab"
+            aria-controls="panel-view-properties"
+            tabindex="-1"
+            disabled
+            title="Sélectionnez une entité sur la carte pour modifier ses propriétés"
+          >
+            <span class="ui-icon-equalizer-line ui-icon--sm" aria-hidden="true"></span>
+            <span>Entité</span>
+          </button>
+        </div>
+
+        <!-- VUE A : Configuration du mode Mise en page cartographique (accordéons Graticule) -->
+        <div id="panel-view-layout" class="sig-panel-view" role="tabpanel" aria-labelledby="tab-btn-layout" hidden>
+          <div class="sig-right-header sig-right-header--compact">
+            <div class="sig-right-header__top ui-mb-0">
+              <div class="sig-right-header__type">
+                <span class="ui-icon-map-2-line ui-icon--sm" aria-hidden="true"></span>
+                <span class="sig-layout-panel-title">Mise en page PDF</span>
+              </div>
+              <div class="sig-right-header__actions">
+                <button
+                  type="button"
+                  id="btn-fit-sheet"
+                  class="ui-btn ui-btn--ghost ui-btn--sm sig-btn-xs"
+                  title="Centrer et ajuster le zoom sur la feuille"
+                >
+                  Cadrer vue
+                </button>
+                <button
+                  type="button"
+                  id="btn-close-layout"
+                  class="sig-icon-action"
+                  title="Quitter le mode mise en page"
+                  aria-label="Quitter le mode mise en page"
+                >
+                  <span class="ui-icon-close-line ui-icon--sm" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sig-right-body">
+            <div class="ui-accordion-group sig-accordions-group">
+              <!-- 1. Feuille ISO, Cadre utile, Échelle cible & Cadenas -->
+              <section class="ui-accordion sig-accordion">
+                <h3 class="ui-accordion__title">
+                  <button
+                    type="button"
+                    class="ui-accordion__btn sig-accordion__btn"
+                    aria-expanded="true"
+                    aria-controls="acc-layout-sheet"
+                  >
+                    <span class="ui-icon-file-line ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
+                    <span>Feuille, cadre utile &amp; échelle</span>
+                  </button>
+                </h3>
+                <div class="ui-accordion__collapse is-expanded sig-accordion__panel" id="acc-layout-sheet">
+                  <div class="sig-form-grid-2">
+                    <div class="sig-field">
+                      <label class="sig-label" for="layout-format">Format papier</label>
+                      <select id="layout-format" class="ui-select sig-select-sm">
+                        <option value="A4">A4 — 210×297</option>
+                        <option value="A3" selected>A3 — 297×420</option>
+                        <option value="A2">A2 — 420×594</option>
+                        <option value="A1">A1 — 594×841</option>
+                        <option value="A0">A0 — 841×1189</option>
+                      </select>
+                    </div>
+
+                    <div class="sig-field">
+                      <span class="sig-label">Orientation</span>
+                      <div class="sig-segmented-2" role="group" aria-label="Orientation de la feuille">
+                        <button
+                          type="button"
+                          class="sig-seg-btn is-selected"
+                          data-orientation="landscape"
+                          id="btn-orient-landscape"
+                          aria-pressed="true"
+                        >
+                          Paysage
+                        </button>
+                        <button
+                          type="button"
+                          class="sig-seg-btn"
+                          data-orientation="portrait"
+                          id="btn-orient-portrait"
+                          aria-pressed="false"
+                        >
+                          Portrait
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="sig-form-grid-2 ui-mt-2">
+                    <div class="sig-field">
+                      <label class="sig-label" for="layout-scale-preset">Échelle cible</label>
+                      <select id="layout-scale-preset" class="ui-select sig-select-sm">
+                        <option value="10000">1 / 10 000</option>
+                        <option value="25000" selected>1 / 25 000</option>
+                        <option value="50000">1 / 50 000</option>
+                        <option value="100000">1 / 100 000</option>
+                        <option value="custom">Saisie libre…</option>
+                      </select>
+                    </div>
+
+                    <div class="sig-field">
+                      <label class="sig-label" for="layout-scale-custom">Dénominateur (1/N)</label>
+                      <input
+                        type="number"
+                        id="layout-scale-custom"
+                        class="ui-input sig-input-sm"
+                        min="250"
+                        max="5000000"
+                        step="500"
+                        value="25000"
+                      >
+                    </div>
+                  </div>
+
+                  <div class="sig-metrics-grid sig-metrics-grid--2x2 ui-mt-2">
+                    <div class="sig-metric-card">
+                      <span class="sig-metric-card__label">Feuille ISO</span>
+                      <span id="layout-metric-paper" class="sig-metric-card__value">420 × 297 mm</span>
+                    </div>
+                    <div class="sig-metric-card">
+                      <span class="sig-metric-card__label">Cadre utile</span>
+                      <span id="layout-metric-frame" class="sig-metric-card__value">401 × 278 mm</span>
+                    </div>
+                    <div class="sig-metric-card">
+                      <span class="sig-metric-card__label">Emprise terrain</span>
+                      <span id="layout-metric-ground" class="sig-metric-card__value">10,03 × 6,95 km</span>
+                    </div>
+                    <div class="sig-metric-card">
+                      <span class="sig-metric-card__label" id="layout-metric-dpi-label">PDF 300 DPI</span>
+                      <span id="layout-metric-dpi" class="sig-metric-card__value">4 961 × 3 508 px</span>
+                    </div>
+                  </div>
+
+                  <label class="sig-check-row ui-mt-2" for="layout-feature-scale">
+                    <input type="checkbox" class="ui-checkbox" id="layout-feature-scale" checked>
+                    <span>Mise à l’échelle des entités (rendu PDF)</span>
+                  </label>
+
+                  <div class="sig-lock-box ui-mt-2">
+                    <button
+                      type="button"
+                      id="btn-lock-extent"
+                      class="sig-lock-main-btn"
+                      aria-pressed="false"
+                    >
+                      <span class="ui-icon-lock-unlock-line ui-icon--sm" aria-hidden="true"></span>
+                      <span>Fixer l’emprise géographique</span>
+                    </button>
+                    <div id="layout-locked-coords" class="sig-locked-coords" hidden></div>
+                    <p id="layout-lock-hint" class="sig-lock-hint">
+                      La feuille reste centrée dans le corridor libre. Activez le cadenas pour l’ancrer sur le terrain.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 2. Grille de coordonnées (MGRS / UTM / WGS84) -->
+              <section class="ui-accordion sig-accordion">
+                <h3 class="ui-accordion__title">
+                  <button
+                    type="button"
+                    class="ui-accordion__btn sig-accordion__btn"
+                    aria-expanded="false"
+                    aria-controls="acc-layout-grid"
+                  >
+                    <span class="ui-icon-grid-line ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
+                    <span>Grille de coordonnées</span>
+                    <span id="val-grid-effective" class="sig-val-pill sig-acc-pill">31T DM · 2 km</span>
+                  </button>
+                </h3>
+                <div class="ui-accordion__collapse sig-accordion__panel" id="acc-layout-grid" hidden>
+                  <label class="sig-check-row ui-mb-2" for="layout-grid-enabled">
+                    <input type="checkbox" class="ui-checkbox" id="layout-grid-enabled" checked>
+                    <span>Afficher le carroyage sur la feuille</span>
+                  </label>
+
+                  <div id="group-grid-details">
+                    <div class="sig-form-grid-2">
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-grid-type">Système</label>
+                        <select id="layout-grid-type" class="ui-select sig-select-sm">
+                          <option value="mgrs" selected>MGRS (Militaire)</option>
+                          <option value="utm">UTM (Métrique)</option>
+                          <option value="wgs84">WGS84 (Géographique)</option>
+                        </select>
+                      </div>
+
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-grid-step">Pas de grille</label>
+                        <select id="layout-grid-step" class="ui-select sig-select-sm">
+                          <option value="auto" selected>Automatique</option>
+                          <option value="100">100 m</option>
+                          <option value="500">500 m</option>
+                          <option value="1000">1 km</option>
+                          <option value="2000">2 km</option>
+                          <option value="5000">5 km</option>
+                          <option value="10000">10 km</option>
+                          <option value="20000">20 km</option>
+                          <option value="50000">50 km</option>
+                          <option value="100000">100 km</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="sig-form-grid-2 ui-mt-2">
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-grid-color">Couleur</label>
+                        <div class="sig-color-control">
+                          <input type="color" id="layout-grid-color" value="#1b4965">
+                          <span id="val-grid-color-hex" class="sig-color-hex">#1b4965</span>
+                        </div>
+                      </div>
+
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-grid-line-style">Style des lignes</label>
+                        <select id="layout-grid-line-style" class="ui-select sig-select-sm">
+                          <option value="solid" selected>Continu</option>
+                          <option value="dash">Tirets</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="ui-range-field sig-field ui-mt-2 ui-mb-0">
+                      <div class="sig-label-row">
+                        <label class="ui-label sig-label" for="layout-grid-opacity">Opacité du quadrillage</label>
+                        <span id="val-grid-opacity" class="sig-val-pill">55 %</span>
+                      </div>
+                      <span class="ui-range ui-range--sm sig-range-wrap">
+                        <input type="range" id="layout-grid-opacity" class="sig-range" min="10" max="100" value="55">
+                      </span>
+                    </div>
+
+                    <label class="sig-check-row ui-mt-2" for="layout-grid-halo">
+                      <input type="checkbox" class="ui-checkbox" id="layout-grid-halo" checked>
+                      <span>Double filet contrasté (haute lisibilité orthophoto)</span>
+                    </label>
+
+                    <div class="sig-box-option ui-mt-2">
+                      <label class="sig-check-row" for="layout-grid-labels">
+                        <input type="checkbox" class="ui-checkbox" id="layout-grid-labels" checked>
+                        <span>Étiquettes de bordure hiérarchisées</span>
+                      </label>
+                      <div class="sig-box-details sig-form-grid-2">
+                        <div class="sig-field">
+                          <label class="sig-label" for="layout-grid-font">Police</label>
+                          <select id="layout-grid-font" class="ui-select sig-select-sm">
+                            <option value="Inter" selected>Inter</option>
+                            <option value="Courier New">Courier New</option>
+                            <option value="Arial">Arial</option>
+                            <option value="Georgia">Georgia</option>
+                          </select>
+                        </div>
+                        <div class="sig-field">
+                          <label class="sig-label" for="layout-grid-label-size">Taille (px)</label>
+                          <input type="number" id="layout-grid-label-size" class="ui-input sig-input-sm" min="8" max="18" value="11">
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 3. Flèche du Nord (3 styles sobres) -->
+              <section class="ui-accordion sig-accordion">
+                <h3 class="ui-accordion__title">
+                  <button
+                    type="button"
+                    class="ui-accordion__btn sig-accordion__btn"
+                    aria-expanded="false"
+                    aria-controls="acc-layout-north"
+                  >
+                    <span class="ui-icon-compass-3-line ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
+                    <span>Flèche du Nord</span>
+                  </button>
+                </h3>
+                <div class="ui-accordion__collapse sig-accordion__panel" id="acc-layout-north" hidden>
+                  <label class="sig-check-row ui-mb-2" for="layout-north-enabled">
+                    <input type="checkbox" class="ui-checkbox" id="layout-north-enabled" checked>
+                    <span>Afficher la flèche du Nord</span>
+                  </label>
+
+                  <div id="group-north-details">
+                    <div class="sig-north-styles" role="group" aria-label="Style de flèche du Nord">
+                      <button
+                        type="button"
+                        class="sig-north-btn is-selected"
+                        data-north-style="classic"
+                        id="btn-north-classic"
+                        aria-pressed="true"
+                      >
+                        <span class="sig-north-btn__svg"></span>
+                        <span class="sig-north-btn__lbl">Bicolore</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="sig-north-btn"
+                        data-north-style="minimal"
+                        id="btn-north-minimal"
+                        aria-pressed="false"
+                      >
+                        <span class="sig-north-btn__svg"></span>
+                        <span class="sig-north-btn__lbl">Épurée</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="sig-north-btn"
+                        data-north-style="compass"
+                        id="btn-north-compass"
+                        aria-pressed="false"
+                      >
+                        <span class="sig-north-btn__svg"></span>
+                        <span class="sig-north-btn__lbl">Rose</span>
+                      </button>
+                    </div>
+
+                    <div class="sig-form-grid-2 ui-mt-2">
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-north-pos">Position</label>
+                        <select id="layout-north-pos" class="ui-select sig-select-sm">
+                          <option value="top-right" selected>Haut droite</option>
+                          <option value="top-left">Haut gauche</option>
+                          <option value="bottom-right">Bas droite</option>
+                          <option value="bottom-left">Bas gauche</option>
+                        </select>
+                      </div>
+
+                      <div class="ui-range-field sig-field ui-mb-0">
+                        <div class="sig-label-row">
+                          <label class="ui-label sig-label" for="layout-north-size">Taille</label>
+                          <span id="val-north-size" class="sig-val-pill">48</span>
+                        </div>
+                        <span class="ui-range ui-range--sm sig-range-wrap">
+                          <input type="range" id="layout-north-size" class="sig-range" min="28" max="80" value="48">
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 4. Légende dynamique & anti-collision des étiquettes -->
+              <section class="ui-accordion sig-accordion">
+                <h3 class="ui-accordion__title">
+                  <button
+                    type="button"
+                    class="ui-accordion__btn sig-accordion__btn"
+                    aria-expanded="false"
+                    aria-controls="acc-layout-legend"
+                  >
+                    <span class="ui-icon-list-unordered ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
+                    <span>Légende &amp; anti-collision</span>
+                  </button>
+                </h3>
+                <div class="ui-accordion__collapse sig-accordion__panel" id="acc-layout-legend" hidden>
+                  <label class="sig-check-row ui-mb-2" for="layout-legend-enabled">
+                    <input type="checkbox" class="ui-checkbox" id="layout-legend-enabled" checked>
+                    <span>Afficher la légende dynamique</span>
+                  </label>
+
+                  <div id="group-legend-details">
+                    <div class="sig-form-grid-2">
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-legend-title">Titre</label>
+                        <input type="text" id="layout-legend-title" class="ui-input sig-input-sm" value="Légende">
+                      </div>
+                      <div class="sig-field">
+                        <label class="sig-label" for="layout-legend-pos">Position</label>
+                        <select id="layout-legend-pos" class="ui-select sig-select-sm">
+                          <option value="bottom-left" selected>Bas gauche</option>
+                          <option value="bottom-right">Bas droite</option>
+                          <option value="top-left">Haut gauche</option>
+                          <option value="top-right">Haut droite</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <label class="sig-check-row ui-mt-2" for="layout-legend-filter-extent">
+                      <input type="checkbox" class="ui-checkbox" id="layout-legend-filter-extent" checked>
+                      <span>Limiter aux entités présentes dans l’emprise</span>
+                    </label>
+
+                    <div class="sig-field ui-mt-2">
+                      <span class="sig-label">Symboles détectés (libellés éditables)</span>
+                      <div id="layout-legend-items" class="sig-legend-items-list"></div>
+                    </div>
+                  </div>
+
+                  <div class="sig-box-option ui-mt-2">
+                    <label class="sig-check-row" for="layout-label-declutter">
+                      <input type="checkbox" class="ui-checkbox" id="layout-label-declutter" checked>
+                      <span>Anti-collision automatique des étiquettes</span>
+                    </label>
+                  </div>
+                </div>
+              </section>
+
+              <!-- 5. Cartouche cartographique & Échelle graphique -->
+              <section class="ui-accordion sig-accordion">
+                <h3 class="ui-accordion__title">
+                  <button
+                    type="button"
+                    class="ui-accordion__btn sig-accordion__btn"
+                    aria-expanded="true"
+                    aria-controls="acc-layout-cartouche"
+                  >
+                    <span class="ui-icon-article-line ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
+                    <span>Cartouche &amp; mentions</span>
+                  </button>
+                </h3>
+                <div class="ui-accordion__collapse is-expanded sig-accordion__panel" id="acc-layout-cartouche">
+                  <div class="sig-field">
+                    <label class="sig-label" for="layout-map-issuer">Émetteur / service</label>
+                    <input
+                      type="text"
+                      id="layout-map-issuer"
+                      class="ui-input sig-input-sm"
+                      value="SERVICE CARTOGRAPHIQUE"
+                      placeholder="Ex. Préfecture / Service producteur"
+                      maxlength="80"
+                    >
+                  </div>
+
+                  <div class="sig-field ui-mt-2">
+                    <label class="sig-label" for="layout-map-title">Titre de la carte</label>
+                    <input
+                      type="text"
+                      id="layout-map-title"
+                      class="ui-input sig-input-sm"
+                      value="Document cartographique"
+                      placeholder="Ex. Plan d’intervention secteur Nord"
+                      maxlength="100"
+                    >
+                  </div>
+
+                  <div class="sig-field ui-mt-2">
+                    <label class="sig-label" for="layout-map-credits">Mentions complémentaires</label>
+                    <input
+                      type="text"
+                      id="layout-map-credits"
+                      class="ui-input sig-input-sm"
+                      value=""
+                      placeholder="Optionnel (ajouté aux sources légales)"
+                      maxlength="120"
+                    >
+                  </div>
+
+                  <p class="sig-lock-hint ui-mt-1">
+                    Export PDF vectoriel natif (texte Inter sélectionnable, échelle exacte et attributions complètes sur 2 lignes).
+                  </p>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- Pied fixe d'export PDF haute précision (DPI sélectionnable + vecteur) -->
+          <div class="sig-layout-export-footer">
+            <div class="sig-field">
+              <label class="sig-label" for="layout-dpi">Résolution d’export PDF</label>
+              <select id="layout-dpi" class="ui-select sig-select-sm">
+                <option value="150">150 DPI (rapide)</option>
+                <option value="200">200 DPI (standard)</option>
+                <option value="300" selected>300 DPI (haute qualité)</option>
+              </select>
+            </div>
+
+            <div
+              id="pdf-export-warning"
+              class="ui-alert ui-alert--warning ui-alert--sm sig-export-alert"
+              role="alert"
+              hidden
+            >
+              <p id="pdf-export-warning-text" class="sig-export-alert__text"></p>
+              <button
+                type="button"
+                id="btn-dismiss-export-warning"
+                class="sig-icon-action sig-export-alert__close"
+                aria-label="Masquer l'avertissement"
+              >
+                <span class="ui-icon-close-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+            </div>
+
+            <div id="pdf-export-progress" class="sig-pdf-progress" hidden aria-live="polite">
+              <div class="sig-pdf-progress__top">
+                <span id="pdf-export-progress-label" class="sig-pdf-progress__label">Préparation du rendu 300 DPI…</span>
+                <span id="pdf-export-progress-pct" class="sig-pdf-progress__pct">0 %</span>
+              </div>
+              <div
+                class="sig-pdf-progress__track"
+                role="progressbar"
+                id="pdf-export-progress-track"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+                aria-label="Progression du rendu PDF 300 DPI"
+              >
+                <div id="pdf-export-progress-bar" class="sig-pdf-progress__bar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="sig-export-btn-row">
+              <button
+                type="button"
+                id="btn-export-pdf"
+                class="ui-btn ui-btn--sm ui-icon-download-line ui-btn--icon-left sig-btn-export-pdf"
+                title="Générer et télécharger le fichier PDF haute précision (300 DPI + vecteurs) au format ISO exact"
+              >
+                Exporter en PDF
+              </button>
+              <button
+                type="button"
+                id="btn-cancel-export-pdf"
+                class="ui-btn ui-btn--secondary ui-btn--sm ui-icon-close-line ui-btn--icon-left sig-btn-cancel-export"
+                title="Interrompre immédiatement la génération du PDF"
+                hidden
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- VUE B : Propriétés de l'entité sélectionnée -->
+        <div id="panel-view-properties" class="sig-panel-view" role="tabpanel" aria-labelledby="tab-btn-properties" hidden>
+          <div class="sig-right-header">
+            <div class="sig-right-header__top">
+              <div class="sig-right-header__type">
+                <span id="prop-geom-icon" class="ui-icon-pentagon-line ui-icon--sm" aria-hidden="true"></span>
+                <span id="prop-geom-badge" class="ui-badge ui-badge--sm ui-badge--accent ui-badge--plain">Polygone</span>
+              </div>
+              <button
+                type="button"
+                id="btn-close-properties"
+                class="sig-icon-action"
+                title="Fermer le panneau (Échap)"
+                aria-label="Fermer le panneau des propriétés"
+              >
+                <span class="ui-icon-close-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+            </div>
+
+            <div class="sig-name-field">
+              <label class="ui-sr-only" for="prop-name">Nom de l'entité</label>
+              <input
+                type="text"
+                id="prop-name"
+                class="ui-input sig-input-sm sig-name-input"
+                placeholder="Nom de l'entité"
+                autocomplete="off"
+              >
+            </div>
+          </div>
+
+          <div class="sig-right-body">
+            <!-- 1. Géométrie & Manipulation -->
+            <section class="sig-prop-block" id="block-geometry">
+              <div class="sig-prop-block__header">
+                <h3 class="sig-prop-block__title">
+                  <span class="ui-icon-ruler-line ui-icon--sm" aria-hidden="true"></span>
+                  Géométrie &amp; position
+                </h3>
+                <button
+                  type="button"
+                  id="btn-quick-modify"
+                  class="ui-btn ui-btn--ghost ui-btn--sm sig-btn-xs"
+                  title="Activer l'outil Sélection (V) pour éditer les sommets, déplacer ou pivoter sur la carte"
+                >
+                  Éditer sur carte (V)
+                </button>
+              </div>
+
+              <div id="geom-metrics" class="sig-metrics-grid"></div>
+
+              <div id="geom-point-fields" class="sig-form-grid-2 ui-mt-2" hidden>
+                <div class="sig-field">
+                  <label class="sig-label" for="prop-point-lat">Latitude (°)</label>
+                  <input type="number" step="0.0001" min="-85" max="85" id="prop-point-lat" class="ui-input sig-input-sm">
+                </div>
+                <div class="sig-field">
+                  <label class="sig-label" for="prop-point-lon">Longitude (°)</label>
+                  <input type="number" step="0.0001" min="-180" max="180" id="prop-point-lon" class="ui-input sig-input-sm">
+                </div>
+              </div>
+
+              <div id="geom-circle-fields" class="sig-field ui-mt-2" hidden>
+                <label class="sig-label" for="prop-circle-radius">Rayon géographique (m)</label>
+                <input type="number" step="10" min="1" id="prop-circle-radius" class="ui-input sig-input-sm">
+              </div>
+
+              <div id="geom-rotation-field" class="sig-field ui-mt-2">
+                <div class="sig-label-row">
+                  <label class="sig-label" for="prop-rotation">Angle de rotation (°)</label>
+                  <button
+                    type="button"
+                    id="btn-reset-rotation"
+                    class="sig-link-reset"
+                    title="Réinitialiser l'angle à 0°"
+                  >
+                    0°
+                  </button>
+                </div>
+                <div class="sig-rotation-row">
+                  <span class="ui-range ui-range--sm sig-range-wrap">
+                    <input
+                      type="range"
+                      id="prop-rotation-range"
+                      class="sig-range"
+                      min="0"
+                      max="360"
+                      step="1"
+                      value="0"
+                      aria-label="Curseur d'angle de rotation"
+                    >
+                  </span>
+                  <input
+                    type="number"
+                    id="prop-rotation"
+                    class="ui-input sig-input-sm sig-rotation-input"
+                    min="-360"
+                    max="360"
+                    step="1"
+                    value="0"
+                  >
+                </div>
+                <p class="sig-transform-hint">
+                  Outil <strong>Sélection (V)</strong> : glissez pour déplacer, tirez un sommet ou <strong>+</strong> pour éditer le tracé, ou <strong>↻</strong> pour pivoter.
+                </p>
+              </div>
+            </section>
+
+            <!-- 2. Style visuel -->
+            <section class="sig-prop-block" id="block-style">
+              <div class="sig-prop-block__header">
+                <h3 class="sig-prop-block__title">
+                  <span class="ui-icon-palette-line ui-icon--sm" aria-hidden="true"></span>
+                  Style
+                </h3>
+              </div>
+
+              <div id="group-point-radius" class="ui-range-field sig-field ui-mb-2" hidden>
+                <div class="sig-label-row">
+                  <label class="ui-label sig-label" for="prop-point-radius">Taille du point</label>
+                  <span id="val-point-radius" class="sig-val-pill">7 px</span>
+                </div>
+                <span class="ui-range ui-range--sm sig-range-wrap">
+                  <input type="range" id="prop-point-radius" class="sig-range" min="2" max="30" step="1" value="7">
+                </span>
+              </div>
+
+              <div id="group-stroke" class="sig-sub-group">
+                <div class="sig-sub-title" id="stroke-section-label">Contour &amp; trait</div>
+
+                <div class="sig-form-grid-2">
+                  <div class="sig-field">
+                    <label class="sig-label" for="prop-color">Couleur</label>
+                    <div class="sig-color-control">
+                      <input type="color" id="prop-color" value="#1b4965">
+                      <span id="val-color-hex" class="sig-color-hex">#1b4965</span>
+                    </div>
+                  </div>
+
+                  <div class="sig-field" id="field-dash">
+                    <label class="sig-label" for="prop-dash">Motif</label>
+                    <select id="prop-dash" class="ui-select sig-select-sm">
+                      <option value="solid">Continu</option>
+                      <option value="dash">Tirets</option>
+                      <option value="dot">Pointillés</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="sig-form-grid-2 ui-mt-2">
+                  <div class="ui-range-field sig-field ui-mb-0">
+                    <div class="sig-label-row">
+                      <label class="ui-label sig-label" for="prop-weight">Épaisseur</label>
+                      <span id="val-weight" class="sig-val-pill">2.5 px</span>
+                    </div>
+                    <span class="ui-range ui-range--sm sig-range-wrap">
+                      <input type="range" id="prop-weight" class="sig-range" min="0" max="16" step="0.5" value="2.5">
+                    </span>
+                  </div>
+
+                  <div class="ui-range-field sig-field ui-mb-0">
+                    <div class="sig-label-row">
+                      <label class="ui-label sig-label" for="prop-opacity">Opacité</label>
+                      <span id="val-opacity" class="sig-val-pill">100 %</span>
+                    </div>
+                    <span class="ui-range ui-range--sm sig-range-wrap">
+                      <input type="range" id="prop-opacity" class="sig-range" min="0" max="100" step="1" value="100">
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div id="group-fill" class="sig-sub-group ui-mt-3">
+                <div class="sig-sub-title">Remplissage</div>
+                <div class="sig-form-grid-2">
+                  <div class="sig-field">
+                    <label class="sig-label" for="prop-fill-color">Couleur</label>
+                    <div class="sig-color-control">
+                      <input type="color" id="prop-fill-color" value="#1b4965">
+                      <span id="val-fill-color-hex" class="sig-color-hex">#1b4965</span>
+                    </div>
+                  </div>
+
+                  <div class="ui-range-field sig-field ui-mb-0">
+                    <div class="sig-label-row">
+                      <label class="ui-label sig-label" for="prop-fill-opacity">Opacité</label>
+                      <span id="val-fill-opacity" class="sig-val-pill">20 %</span>
+                    </div>
+                    <span class="ui-range ui-range--sm sig-range-wrap">
+                      <input type="range" id="prop-fill-opacity" class="sig-range" min="0" max="100" step="1" value="20">
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 3. Étiquette, Placement & Halo -->
+            <section class="sig-prop-block">
+              <div class="sig-prop-block__header">
+                <h3 class="sig-prop-block__title">
+                  <span class="ui-icon-font-size ui-icon--sm" aria-hidden="true"></span>
+                  Étiquette
+                </h3>
+              </div>
+
+              <div class="sig-field">
+                <label class="sig-label" for="prop-label-text">Texte (multiligne)</label>
+                <textarea
+                  id="prop-label-text"
+                  class="ui-input sig-textarea-sm"
+                  rows="2"
+                  placeholder="Ajouter un libellé sur la carte…"
+                ></textarea>
+              </div>
+
+              <div class="sig-form-grid-2 ui-mt-2">
+                <div class="sig-field">
+                  <label class="sig-label" for="prop-label-font">Police</label>
+                  <select id="prop-label-font" class="ui-select sig-select-sm">
+                    <option value="Inter">Inter</option>
+                    <option value="Arial">Arial</option>
+                    <option value="Courier New">Courier New</option>
+                    <option value="Georgia">Georgia</option>
+                  </select>
+                </div>
+
+                <div class="sig-field">
+                  <label class="sig-label" for="prop-label-size">Taille (px)</label>
+                  <input type="number" id="prop-label-size" class="ui-input sig-input-sm" min="8" max="72" value="14">
+                </div>
+              </div>
+
+              <div class="sig-label-style-bar ui-mt-2">
+                <div class="sig-style-toggles" role="group" aria-label="Style typographique">
+                  <button type="button" id="btn-label-bold" class="sig-format-btn" aria-pressed="false" title="Gras">
+                    <span class="ui-icon-bold ui-icon--sm" aria-hidden="true"></span>
+                  </button>
+                  <button type="button" id="btn-label-italic" class="sig-format-btn" aria-pressed="false" title="Italique">
+                    <span class="ui-icon-italic ui-icon--sm" aria-hidden="true"></span>
+                  </button>
+                </div>
+
+                <div class="sig-color-control sig-color-control--grow">
+                  <input type="color" id="prop-label-color" value="#161616" title="Couleur du texte">
+                  <span id="val-label-color-hex" class="sig-color-hex">#161616</span>
+                </div>
+              </div>
+
+              <!-- Placement fin (Ancrage & Décalage X / Y) -->
+              <div class="sig-box-option ui-mt-2">
+                <div class="sig-sub-title ui-mb-1">Positionnement &amp; décalage</div>
+                <div class="sig-field">
+                  <label class="sig-label" for="prop-label-anchor">Ancrage</label>
+                  <select id="prop-label-anchor" class="ui-select sig-select-sm">
+                    <option value="center">Automatique / Centre</option>
+                    <option value="top">Au-dessus</option>
+                    <option value="bottom">Au-dessous</option>
+                    <option value="left">À gauche</option>
+                    <option value="right">À droite</option>
+                  </select>
+                </div>
+                <div class="sig-form-grid-2 ui-mt-2">
+                  <div class="sig-field">
+                    <label class="sig-label" for="prop-label-offset-x">Décalage X (px)</label>
+                    <input type="number" id="prop-label-offset-x" class="ui-input sig-input-sm" min="-150" max="150" step="2" value="0">
+                  </div>
+                  <div class="sig-field">
+                    <label class="sig-label" for="prop-label-offset-y">Décalage Y (px)</label>
+                    <input type="number" id="prop-label-offset-y" class="ui-input sig-input-sm" min="-150" max="150" step="2" value="0">
+                  </div>
+                </div>
+              </div>
+
+              <!-- Halo de texte -->
+              <div class="sig-box-option ui-mt-2">
+                <div class="sig-sub-title ui-mb-1">Halo du texte (contour)</div>
+                <div class="sig-form-grid-2">
+                  <div class="sig-field">
+                    <label class="sig-label" for="prop-label-halo-color">Couleur du halo</label>
+                    <div class="sig-color-control">
+                      <input type="color" id="prop-label-halo-color" value="#ffffff">
+                      <span id="val-label-halo-hex" class="sig-color-hex">#FFFFFF</span>
+                    </div>
+                  </div>
+                  <div class="ui-range-field sig-field ui-mb-0">
+                    <div class="sig-label-row">
+                      <label class="ui-label sig-label" for="prop-label-halo-width">Épaisseur</label>
+                      <span id="val-label-halo-width" class="sig-val-pill">0 px</span>
+                    </div>
+                    <span class="ui-range ui-range--sm sig-range-wrap">
+                      <input
+                        type="range"
+                        id="prop-label-halo-width"
+                        class="sig-range"
+                        min="0"
+                        max="12"
+                        step="0.5"
+                        value="0"
+                      >
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Boîte de fond d'étiquette -->
+              <div class="sig-box-option ui-mt-2">
+                <label class="sig-check-row" for="prop-label-bg">
+                  <input type="checkbox" class="ui-checkbox" id="prop-label-bg" checked>
+                  <span>Boîte de fond</span>
+                </label>
+
+                <div id="group-label-bg-details" class="sig-box-details">
+                  <div class="sig-form-grid-2">
+                    <div class="sig-field">
+                      <label class="sig-label" for="prop-label-bg-color">Fond</label>
+                      <div class="sig-color-control">
+                        <input type="color" id="prop-label-bg-color" value="#ffffff">
+                        <span id="val-label-bg-hex" class="sig-color-hex">#FFFFFF</span>
+                      </div>
+                    </div>
+                    <div class="sig-field">
+                      <label class="sig-label" for="prop-label-padding">Marge (px)</label>
+                      <input type="number" id="prop-label-padding" class="ui-input sig-input-sm" min="0" max="24" value="4">
+                    </div>
+                  </div>
+                  <div class="ui-range-field sig-field ui-mt-2 ui-mb-0">
+                    <div class="sig-label-row">
+                      <label class="ui-label sig-label" for="prop-label-bg-opacity">Opacité du fond</label>
+                      <span id="val-label-bg-opacity" class="sig-val-pill">90 %</span>
+                    </div>
+                    <span class="ui-range ui-range--sm sig-range-wrap">
+                      <input type="range" id="prop-label-bg-opacity" class="sig-range" min="0" max="100" value="90">
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Contour de boîte d'étiquette -->
+              <div class="sig-box-option ui-mt-2">
+                <label class="sig-check-row" for="prop-label-stroke">
+                  <input type="checkbox" class="ui-checkbox" id="prop-label-stroke" checked>
+                  <span>Contour de boîte</span>
+                </label>
+
+                <div id="group-label-stroke-details" class="sig-box-details">
+                  <div class="sig-form-grid-2">
+                    <div class="sig-field">
+                      <label class="sig-label" for="prop-label-stroke-color">Couleur</label>
+                      <div class="sig-color-control">
+                        <input type="color" id="prop-label-stroke-color" value="#1b4965">
+                        <span id="val-label-stroke-hex" class="sig-color-hex">#1b4965</span>
+                      </div>
+                    </div>
+                    <div class="sig-field">
+                      <label class="sig-label" for="prop-label-stroke-width">Épaisseur (px)</label>
+                      <input type="number" id="prop-label-stroke-width" class="ui-input sig-input-sm" min="1" max="10" value="1">
+                    </div>
+                  </div>
+                  <div class="ui-range-field sig-field ui-mt-2 ui-mb-0">
+                    <div class="sig-label-row">
+                      <label class="ui-label sig-label" for="prop-label-stroke-opacity">Opacité du contour</label>
+                      <span id="val-label-stroke-opacity" class="sig-val-pill">40 %</span>
+                    </div>
+                    <span class="ui-range ui-range--sm sig-range-wrap">
+                      <input type="range" id="prop-label-stroke-opacity" class="sig-range" min="0" max="100" value="40">
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="sig-right-footer">
+            <button
+              type="button"
+              id="btn-copy-style"
+              class="ui-btn ui-btn--secondary ui-btn--sm ui-icon-paint-brush-line ui-btn--icon-left sig-btn-copy-style"
+              aria-pressed="false"
+              title="Cliquer puis sélectionner une ou plusieurs entités cibles pour leur appliquer ce style (Échap pour quitter)"
+            >
+              Copier le style
+            </button>
+            <button
+              type="button"
+              id="btn-delete-feature"
+              class="ui-btn ui-btn--sm ui-icon-delete-bin-line ui-btn--icon-left sig-btn-danger"
+              title="Supprimer cette entité (Suppr)"
+            >
+              Supprimer
+            </button>
+          </div>
+        </div>
+
+        <!-- ENCART FIXE LOUPE 1:1 — Aperçu à l'échelle réelle du PDF final (5 cm x 5 cm, 300 DPI réel) -->
+        <section id="loupe-encart" class="sig-loupe-encart" aria-label="Aperçu à l'échelle réelle du PDF final (Loupe 1:1)" hidden>
+          <div class="sig-loupe-header">
+            <div class="sig-loupe-header__left">
+              <span class="ui-icon-search-line ui-icon--sm sig-loupe-header__icon" aria-hidden="true"></span>
+              <span class="sig-loupe-header__title">Loupe 1:1 (PDF réel)</span>
+              <span class="sig-loupe-badge">5 × 5 cm</span>
+            </div>
+            <div class="sig-loupe-header__actions">
+              <button
+                type="button"
+                id="btn-loupe-pick"
+                class="sig-icon-action sig-loupe-action"
+                aria-pressed="false"
+                title="Pointer une zone précise dans la feuille sur la carte"
+                aria-label="Pointer une zone sur la feuille"
+              >
+                <span class="ui-icon-focus-3-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+              <button
+                type="button"
+                id="btn-loupe-center"
+                class="sig-icon-action sig-loupe-action"
+                title="Recentrer la loupe au milieu de la feuille"
+                aria-label="Recentrer la loupe"
+              >
+                <span class="ui-icon-compasses-2-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+              <button
+                type="button"
+                id="btn-loupe-collapse"
+                class="sig-icon-action sig-loupe-action"
+                aria-expanded="true"
+                title="Afficher ou réduire l'aperçu 1:1"
+                aria-label="Afficher ou réduire l'aperçu 1:1"
+              >
+                <span class="ui-icon-arrow-down-s-line ui-icon--sm" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+
+          <div id="loupe-body" class="sig-loupe-body">
+            <div id="loupe-ruler-ticks" class="sig-loupe-ruler" aria-hidden="true"></div>
+            <div class="sig-loupe-stage">
+              <div id="loupe-map" class="sig-loupe-map" aria-label="Extrait cartographique échelle 1:1"></div>
+              <canvas id="loupe-overlay-canvas" class="sig-loupe-canvas" aria-hidden="true"></canvas>
+            </div>
+            <p id="loupe-scale-caption" class="sig-loupe-caption">
+              5 × 5 cm papier = 1,25 km terrain • 1 : 25 000 (300 DPI)
+            </p>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Modale native Graticule : Aide & Raccourcis clavier -->
+    <dialog id="modal-shortcuts" class="ui-modal sig-modal" aria-labelledby="modal-shortcuts-title">
+      <div class="ui-modal__body sig-modal__body">
+        <div class="ui-modal__header">
+          <button
+            type="button"
+            id="btn-close-shortcuts-modal"
+            class="ui-btn--ghost ui-btn--sm ui-modal__close ui-btn"
+            title="Fermer la fenêtre modale"
+            aria-controls="modal-shortcuts"
+          >
+            Fermer
+          </button>
+        </div>
+        <div class="ui-modal__content">
+          <h2 id="modal-shortcuts-title" class="ui-modal__title">
+            <span class="ui-icon-question-line ui-icon--lg" aria-hidden="true"></span>
+            Raccourcis clavier &amp; commandes SIG
+          </h2>
+          <div class="sig-shortcuts-grid">
+            <div class="sig-shortcut-row"><kbd>H</kbd> / <kbd>Échap</kbd><span>Outil Main (navigation libre)</span></div>
+            <div class="sig-shortcut-row"><kbd>V</kbd><span>Outil Sélection &amp; édition de sommets</span></div>
+            <div class="sig-shortcut-row"><kbd>P</kbd><span>Tracer un Point</span></div>
+            <div class="sig-shortcut-row"><kbd>L</kbd><span>Tracer une Ligne (double-clic valide)</span></div>
+            <div class="sig-shortcut-row"><kbd>G</kbd><span>Tracer un Polygone</span></div>
+            <div class="sig-shortcut-row"><kbd>C</kbd><span>Tracer un Cercle géodésique</span></div>
+            <div class="sig-shortcut-row"><kbd>T</kbd><span>Placer une Étiquette libre autonome</span></div>
+            <div class="sig-shortcut-row"><kbd>E</kbd><span>Outil Gomme (suppression directe)</span></div>
+            <div class="sig-shortcut-row"><kbd>S</kbd><span>Activer / désactiver l’aimantation</span></div>
+            <div class="sig-shortcut-row"><kbd>Alt + Clic</kbd><span>Supprimer un sommet sans désélectionner</span></div>
+            <div class="sig-shortcut-row"><kbd>Ctrl + Z</kbd> / <kbd>Y</kbd><span>Annuler / Rétablir l’action</span></div>
+            <div class="sig-shortcut-row"><kbd>Suppr</kbd><span>Supprimer l’entité sélectionnée</span></div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

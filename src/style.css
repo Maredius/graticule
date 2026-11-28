@@ -1,0 +1,2116 @@
+@import './theme.css';
+@import './icons.css';
+@import 'ol/ol.css';
+
+/* ==========================================================================
+   BASE PLEIN ÉCRAN (100vh sans défilement parasite)
+   ========================================================================== */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-ui);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ==========================================================================
+   1. EN-TÊTE GRATICULE FIN ET PROPRE
+   ========================================================================== */
+.ui-header.sig-header {
+  flex-shrink: 0;
+  width: 100%;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
+  filter: none !important;
+  box-shadow: none !important;
+  z-index: 500;
+}
+
+.sig-header .sig-header__body {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+.sig-header__container {
+  padding-left: 0.875rem;
+  padding-right: 0.875rem;
+}
+
+.sig-header__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  gap: 1rem;
+}
+
+.sig-header__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: transparent !important;
+  box-shadow: none !important;
+  filter: none !important;
+  min-width: 0;
+}
+
+.sig-header__logo-wrap {
+  position: relative;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.sig-header__logo.ui-brandmark {
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--accent-text);
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: transparent !important;
+}
+
+.sig-header__logo.ui-brandmark svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.sig-header__sep {
+  width: 1px;
+  height: 28px;
+  background-color: var(--border-color);
+  flex-shrink: 0;
+}
+
+.sig-header__service {
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-width: 0;
+}
+
+.sig-header__title {
+  margin: 0;
+  font-size: 1rem !important;
+  line-height: 1.35 !important;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: transparent !important;
+  white-space: nowrap;
+}
+
+.sig-header__subtitle {
+  font-size: 0.78rem;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 720px) {
+  .sig-header__subtitle {
+    display: none;
+  }
+}
+
+.sig-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   AGENCEMENT PRINCIPAL : CARTE 100% + PANNEAUX LATÉRAUX EN SUPERPOSITION ABSOLUE
+   ========================================================================== */
+#app-layout {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* ==========================================================================
+   3. PANNEAU LATÉRAL GAUCHE FLOTTANT DÉDIÉ AUX COUCHES
+   ========================================================================== */
+#left-panel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 30px;
+  width: 296px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-surface);
+  border-right: 1px solid var(--border-color);
+  box-shadow: 4px 0 18px rgba(0, 0, 18, 0.12);
+  overflow: hidden;
+  z-index: 440;
+}
+
+.sig-panel-section {
+  padding: 0.75rem 0.875rem;
+}
+
+.sig-panel-section--border {
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.sig-layers-section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0.5rem;
+}
+
+.sig-section-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.sig-section-header--between {
+  justify-content: space-between;
+}
+
+.sig-section-header__left {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sig-section-icon {
+  color: var(--accent-text);
+}
+
+.sig-section-title {
+  margin: 0;
+  font-size: 0.8125rem !important;
+  line-height: 1.25 !important;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.sig-empty-state {
+  margin-top: 0.75rem;
+  padding: 1.25rem 0.875rem;
+  text-align: center;
+  background-color: var(--bg-subtle);
+  border: 1px dashed var(--border-color);
+  border-radius: 4px;
+}
+
+.sig-empty-state__icon {
+  display: inline-block;
+  color: var(--text-secondary);
+  margin-bottom: 0.375rem;
+}
+
+.sig-empty-state__title {
+  margin: 0 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sig-empty-state__desc {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.sig-empty-state kbd,
+.sig-tooltip kbd,
+.sig-shortcut-row kbd {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+  border-radius: 3px;
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+
+.sig-layers-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.sig-layer-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.375rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.sig-layer-item:hover {
+  background-color: var(--bg-subtle);
+}
+
+.sig-layer-item.is-selected {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-primary);
+}
+
+.sig-layer-item.is-hidden-feature {
+  opacity: 0.55;
+}
+
+.sig-layer-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-surface);
+}
+
+.sig-layer-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sig-layer-name {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sig-layer-item.is-selected .sig-layer-name {
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+.sig-layer-meta {
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sig-layer-rename-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  padding: 0.125rem 0.3rem;
+  border: 1px solid var(--accent-primary);
+  border-radius: 3px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.sig-layer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.sig-layer-item:hover .sig-layer-actions,
+.sig-layer-item.is-selected .sig-layer-actions {
+  opacity: 1;
+}
+
+.sig-icon-action {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sig-icon-action:hover {
+  background-color: var(--bg-hover);
+  color: var(--accent-text);
+}
+
+.sig-icon-action--danger:hover {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ==========================================================================
+   ZONE CARTE CENTRALE PLEINE SURFACE (100%) & CONTRÔLES OPENLAYERS
+   ========================================================================== */
+#map-workspace {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#map-viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+#map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  background-color: var(--bg-subtle);
+}
+
+.ol-zoom {
+  top: auto !important;
+  left: auto !important;
+  right: 12px !important;
+  bottom: 36px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px !important;
+  background-color: var(--bg-surface) !important;
+  border: 1px solid var(--border-color);
+  border-radius: 6px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  transition: right 0.16s ease;
+}
+
+#app-layout[data-right-open="true"] .ol-zoom {
+  right: 344px !important;
+}
+
+.ol-zoom button {
+  margin: 0 !important;
+  width: 30px !important;
+  height: 30px !important;
+  background-color: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 1.1rem !important;
+  font-weight: 700 !important;
+  border-radius: 4px !important;
+  cursor: pointer;
+}
+
+.ol-zoom button:hover {
+  background-color: var(--bg-subtle) !important;
+  color: var(--accent-text) !important;
+}
+
+.ol-attribution {
+  right: 12px !important;
+  bottom: 6px !important;
+  background-color: var(--bg-surface) !important;
+  border: 1px solid var(--border-color);
+  border-radius: 4px !important;
+  font-size: 0.68rem !important;
+  opacity: 0.88;
+  transition: right 0.16s ease;
+}
+
+#app-layout[data-right-open="true"] .ol-attribution {
+  right: 344px !important;
+}
+
+.ol-attribution ul {
+  color: var(--text-secondary) !important;
+  text-shadow: none !important;
+}
+
+.ol-attribution a {
+  color: var(--accent-text) !important;
+}
+
+/* ==========================================================================
+   2. BARRE D'OUTILS VERTICALE FLOTTANTE COMPACTE
+   ========================================================================== */
+#floating-toolbar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 445;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 5px;
+  gap: 3px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 18, 0.14);
+  transition: left 0.16s ease;
+}
+
+#app-layout[data-left-open="true"] #floating-toolbar {
+  left: 308px;
+}
+
+.sig-toolbar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sig-toolbar-divider {
+  width: 24px;
+  height: 1px;
+  margin: 2px 0;
+  background-color: var(--border-color);
+}
+
+.sig-tool-btn {
+  position: relative;
+  appearance: none;
+  border: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 5px;
+  background-color: transparent;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+
+.sig-tool-btn:hover:not(:disabled):not(.is-active) {
+  background-color: var(--bg-subtle);
+  color: var(--accent-text);
+}
+
+/* Anneau de focus accessible Graticule, lisible en thème clair comme en thème sombre */
+.sig-tool-btn:focus-visible,
+.sig-icon-action:focus-visible,
+.sig-lock-main-btn:focus-visible,
+.sig-lock-pill-btn:focus-visible,
+.sig-dock-tab:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.sig-tool-btn.is-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(27, 73, 101, 0.35);
+}
+
+[data-theme="dark"] .sig-tool-btn.is-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1.5px #8fc7df, 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.sig-tool-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.sig-tooltip {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  padding: 0.3rem 0.55rem;
+  border-radius: 4px;
+  background-color: #161616;
+  color: #ffffff;
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s ease;
+  z-index: 600;
+}
+
+.sig-tooltip::before {
+  content: "";
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 5px solid transparent;
+  border-right-color: #161616;
+}
+
+.sig-tooltip kbd {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.sig-tool-btn:hover .sig-tooltip,
+.sig-tool-btn:focus-visible .sig-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* ==========================================================================
+   MENU FLOTTANT DE SUPERPOSITION (GRATICULE)
+   ========================================================================== */
+.sig-overlap-menu {
+  position: absolute;
+  z-index: 550;
+  min-width: 220px;
+  max-width: 290px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 18, 0.18);
+  overflow: hidden;
+}
+
+.sig-overlap-menu__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.625rem;
+  background-color: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sig-overlap-menu__list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.sig-overlap-item {
+  width: 100%;
+  appearance: none;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 4px;
+  text-align: left;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.sig-overlap-item:hover {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.sig-overlap-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1.5px solid currentColor;
+  box-shadow: 0 0 0 1px rgba(128, 128, 140, 0.45);
+}
+
+/* ==========================================================================
+   4. PANNEAU CONTEXTUEL DROIT & ACCORDÉONS GRATICULE COMPACTS
+   ========================================================================== */
+#right-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 30px;
+  width: 332px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-surface);
+  border-left: 1px solid var(--border-color);
+  box-shadow: -4px 0 18px rgba(0, 0, 18, 0.12);
+  overflow: hidden;
+  z-index: 440;
+}
+
+.sig-panel-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sig-right-header {
+  padding: 0.7rem 0.875rem;
+  border-bottom: 1px solid var(--border-color);
+  background-color: var(--bg-subtle);
+  flex-shrink: 0;
+}
+
+.sig-right-header__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.45rem;
+}
+
+.sig-right-header__type {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--accent-text);
+}
+
+.sig-right-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.sig-name-input.ui-input {
+  font-weight: 700;
+  font-size: 0.875rem;
+}
+
+.sig-right-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+}
+
+/* Accordéons compacts Graticule dans le panneau Mise en page */
+.sig-accordions-group.ui-accordion-group {
+  margin: 0;
+}
+
+.sig-accordion__btn.ui-accordion__btn {
+  padding: 0.55rem 2rem 0.55rem 0.875rem !important;
+  font-size: 0.79rem !important;
+  font-weight: 700 !important;
+  color: var(--text-primary) !important;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sig-acc-icon {
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.sig-acc-pill {
+  margin-left: auto;
+  margin-right: 0.35rem;
+}
+
+.sig-accordion__panel.ui-accordion__collapse {
+  margin: 0 !important;
+  padding: 0.25rem 0.875rem 0.75rem !important;
+}
+
+.sig-accordion__panel.is-expanded {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+.sig-prop-block {
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sig-prop-block__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.6rem;
+}
+
+.sig-prop-block__title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8125rem !important;
+  line-height: 1.25 !important;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.sig-prop-block__title span[class^="ui-icon-"] {
+  color: var(--accent-text);
+}
+
+.sig-btn-xs.ui-btn {
+  padding: 0.15rem 0.5rem !important;
+  min-height: 1.65rem !important;
+  font-size: 0.72rem !important;
+}
+
+.sig-btn-xs.is-modifying {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+}
+
+/* Grille de mesures géométriques */
+.sig-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 0.375rem;
+}
+
+.sig-metrics-grid--2x2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.sig-metric-card {
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 4px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+/* Conteneur de mesures : dimensions stables pour éviter qu'un changement de valeur
+   (surface en cours d'édition) ne fasse sauter verticalement les éléments suivants. */
+#geom-metrics {
+  min-width: 12rem;
+  min-height: 2.75rem;
+  align-content: start;
+}
+
+.sig-metric-card__label {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  line-height: 1.2;
+}
+
+.sig-metric-card__value {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+  margin-top: 0.1rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Contrôles de formulaire compacts Graticule */
+.sig-sub-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.sig-sub-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 0.45rem;
+}
+
+.sig-form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.sig-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.sig-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+}
+
+.sig-label.ui-label,
+.sig-label {
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+  line-height: 1.25 !important;
+  color: var(--text-primary) !important;
+  margin: 0 !important;
+}
+
+.sig-val-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sig-input-sm.ui-input,
+.sig-select-sm.ui-select {
+  padding: 0.3rem 0.55rem !important;
+  min-height: 2rem !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.3 !important;
+  margin-top: 0 !important;
+}
+
+.sig-select-sm.ui-select {
+  padding-right: 1.85rem !important;
+  background-position: calc(100% - 0.5rem) 50% !important;
+}
+
+.sig-textarea-sm.ui-input {
+  padding: 0.4rem 0.55rem !important;
+  min-height: 3.4rem !important;
+  font-size: 0.8125rem !important;
+  line-height: 1.35 !important;
+  margin-top: 0 !important;
+  resize: vertical;
+}
+
+/* Sélecteur de couleur élégant */
+.sig-color-control {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: 4px 4px 0 0;
+  background-color: var(--bg-hover);
+  box-shadow: inset 0 -2px 0 0 var(--border-strong);
+}
+
+.sig-color-control--grow {
+  flex: 1;
+}
+
+.sig-color-control input[type="color"] {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--border-color);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sig-color-control input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.sig-color-control input[type="color"]::-webkit-color-swatch {
+  border: none;
+  border-radius: 2px;
+}
+
+.sig-color-hex {
+  font-size: 0.74rem;
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+  text-transform: uppercase;
+}
+
+/* Intégration propre des curseurs Graticule en clair et en sombre */
+.sig-range-wrap.ui-range {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 !important;
+  background: none !important;
+}
+
+.sig-range-wrap.ui-range::before,
+.sig-range-wrap.ui-range::after {
+  display: none !important;
+}
+
+.sig-range {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+  margin: 0.25rem 0;
+}
+
+/* Barre Gras / Italique + Couleur d'étiquette */
+.sig-label-style-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sig-style-toggles {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.sig-format-btn {
+  appearance: none;
+  border: none;
+  width: 32px;
+  height: 30px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sig-format-btn + .sig-format-btn {
+  border-left: 1px solid var(--border-color);
+}
+
+.sig-format-btn:hover {
+  background-color: var(--bg-subtle);
+}
+
+.sig-format-btn[aria-pressed="true"] {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+}
+
+/* Options boîte et contour d'étiquette */
+.sig-box-option {
+  padding: 0.5rem 0.6rem;
+  border-radius: 4px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.sig-check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sig-check-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sig-box-details {
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border-color);
+}
+
+/* Pied du panneau droit */
+.sig-right-footer {
+  padding: 0.65rem 0.875rem;
+  border-top: 1px solid var(--border-color);
+  background-color: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.sig-btn-danger.ui-btn {
+  background-color: var(--danger) !important;
+  color: #ffffff !important;
+}
+
+.sig-btn-danger.ui-btn:hover {
+  background-color: var(--danger-hover) !important;
+}
+
+/* ==========================================================================
+   5. BARRE D'ÉTAT EN BAS DE CARTE
+   ========================================================================== */
+#status-bar {
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0 0.75rem;
+  background-color: var(--bg-surface);
+  border-top: 1px solid var(--border-color);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  z-index: 350;
+}
+
+.sig-status__left {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sig-status__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 3px;
+  background-color: var(--accent-primary);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.7rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sig-status__snap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 3px;
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+  font-size: 0.68rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sig-status__sep {
+  color: var(--border-strong);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.sig-status__help {
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sig-status__right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.sig-status__scale {
+  display: flex;
+  align-items: center;
+  min-width: 72px;
+}
+
+.sig-status__scale .ol-scale-line {
+  position: static !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+.sig-status__scale .ol-scale-line-inner {
+  border: 1.5px solid var(--text-primary) !important;
+  border-top: none !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 0.68rem !important;
+  font-weight: 600 !important;
+  line-height: 1.15 !important;
+  text-align: center;
+  margin: 0 !important;
+  padding-bottom: 1px;
+}
+
+.sig-status__coords {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0.15rem 0.35rem;
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sig-status__coords:hover {
+  background-color: var(--bg-subtle);
+  color: var(--accent-text);
+}
+
+/* Curseurs contextuels sur la carte */
+#map[data-cursor="pan"] {
+  cursor: grab;
+}
+
+#map[data-cursor="pan"]:active {
+  cursor: grabbing;
+}
+
+#map[data-cursor="select"] {
+  cursor: default;
+}
+
+#map[data-cursor="vertex"] {
+  cursor: pointer;
+}
+
+#map[data-cursor="midpoint"] {
+  cursor: copy;
+}
+
+#map[data-cursor="draw"] {
+  cursor: crosshair;
+}
+
+#map[data-cursor="copy-style"] {
+  cursor: copy;
+}
+
+#map[data-cursor="eraser"] {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' fill='none'%3E%3Cpath d='M14 4l6 6-9 9H5l-2-2 11-13z'/%3E%3Cline x1='3' y1='20' x2='15' y2='20'/%3E%3C/g%3E%3Cpath d='M14 4l6 6-9 9H5l-2-2 11-13z' fill='%23ffffff' stroke='%23e1000f' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M10.5 8.1l5.4 5.4-4.9 5.5H5l-2-2 7.5-8.9z' fill='%23ffe5e8' stroke='%23e1000f' stroke-width='1.4'/%3E%3Cline x1='3' y1='20' x2='16' y2='20' stroke='%23161616' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") 4 20, crosshair;
+}
+
+#map[data-cursor="move"] {
+  cursor: move;
+}
+
+#map[data-cursor="rotate"] {
+  cursor: grab;
+}
+
+#map[data-cursor="rotate-active"] {
+  cursor: grabbing;
+}
+
+/* ==========================================================================
+   6. MODE MISE EN PAGE CARTOGRAPHIQUE, CADENAS, MGRS & LOUPE 1:1
+   ========================================================================== */
+#map .ol-overlaycontainer-stopevent {
+  z-index: 360 !important;
+}
+
+.sig-btn-layout-toggle.is-layout-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+
+[data-theme="dark"] .sig-btn-layout-toggle.is-layout-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px #8fc7df !important;
+}
+
+.sig-layout-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 250;
+}
+
+#map[data-cursor="loupe-pick"] {
+  cursor: crosshair;
+}
+
+.sig-layout-floating-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 420;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: calc(100% - 130px);
+  padding: 0.3rem 0.45rem 0.3rem 0.7rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 16px rgba(0, 0, 18, 0.22);
+}
+
+.sig-layout-floating-bar[data-locked="true"] {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px rgba(27, 73, 101, 0.28), 0 4px 16px rgba(0, 0, 18, 0.24);
+}
+
+.sig-layout-floating__info {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.sig-layout-floating__icon {
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+
+.sig-layout-floating__summary {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.sig-layout-floating__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+}
+
+.sig-lock-pill-btn {
+  appearance: none;
+  border: 1px solid var(--accent-primary);
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.sig-lock-pill-btn:hover {
+  background-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.sig-lock-pill-btn.is-locked {
+  background-color: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+}
+
+.sig-status__layout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 3px;
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 700;
+  font-size: 0.68rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sig-dock-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex-shrink: 0;
+  background-color: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sig-dock-tab {
+  appearance: none;
+  border: none;
+  border-bottom: 2.5px solid transparent;
+  background: transparent;
+  padding: 0.55rem 0.5rem;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.sig-dock-tab + .sig-dock-tab {
+  border-left: 1px solid var(--border-color);
+}
+
+.sig-dock-tab:hover:not(:disabled):not(.is-active) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sig-dock-tab.is-active {
+  background-color: var(--bg-surface);
+  color: var(--accent-text);
+  border-bottom-color: var(--accent-primary);
+}
+
+.sig-dock-tab:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.sig-right-header--compact {
+  padding: 0.45rem 0.875rem;
+}
+
+.sig-layout-panel-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sig-segmented-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 2rem;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+}
+
+.sig-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0 0.35rem;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sig-seg-btn + .sig-seg-btn {
+  border-left: 1px solid var(--border-color);
+}
+
+.sig-seg-btn:hover:not(.is-selected) {
+  background-color: var(--bg-subtle);
+}
+
+.sig-seg-btn.is-selected {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+}
+
+/* Bloc Cadenas accessible en clair et en sombre */
+.sig-lock-box {
+  padding: 0.55rem 0.65rem;
+  border-radius: 5px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.sig-lock-main-btn {
+  width: 100%;
+  appearance: none;
+  border: 1.5px solid var(--accent-primary);
+  border-radius: 4px;
+  background-color: var(--bg-surface);
+  color: var(--accent-text);
+  padding: 0.42rem 0.65rem;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.sig-lock-main-btn:hover {
+  background-color: var(--accent-soft);
+}
+
+.sig-lock-main-btn.is-locked {
+  background-color: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+}
+
+.sig-locked-coords {
+  margin-top: 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--accent-text);
+  text-align: center;
+}
+
+.sig-lock-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.sig-north-styles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+}
+
+.sig-north-btn {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 0.35rem 0.25rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.sig-north-btn:hover:not(.is-selected) {
+  background-color: var(--bg-subtle);
+  border-color: var(--accent-primary);
+}
+
+.sig-north-btn.is-selected {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-primary);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px var(--accent-primary);
+}
+
+.sig-north-btn__svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+}
+
+.sig-north-btn__lbl {
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.sig-legend-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.sig-legend-empty-hint {
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.73rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background-color: var(--bg-subtle);
+  border: 1px dashed var(--border-color);
+  border-radius: 4px;
+}
+
+.sig-legend-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.sig-legend-edit-grip {
+  color: var(--text-secondary);
+  cursor: grab;
+  font-size: 0.78rem;
+  line-height: 1;
+  padding: 0 1px;
+  user-select: none;
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.sig-legend-edit-row:hover .sig-legend-edit-grip {
+  opacity: 1;
+  color: var(--accent-text);
+}
+
+.sig-legend-edit-grip:active {
+  cursor: grabbing;
+}
+
+.sig-legend-edit-row.is-dragging {
+  opacity: 0.45;
+}
+
+.sig-legend-edit-row.is-drop-above {
+  box-shadow: inset 0 2px 0 0 var(--accent-primary);
+}
+
+.sig-legend-edit-row.is-drop-below {
+  box-shadow: inset 0 -2px 0 0 var(--accent-primary);
+}
+
+.sig-legend-edit-swatch {
+  width: 34px;
+  height: 28px;
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sig-legend-edit-input.ui-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sig-legend-edit-row.is-legend-hidden .sig-legend-edit-grip,
+.sig-legend-edit-row.is-legend-hidden .sig-legend-edit-swatch,
+.sig-legend-edit-row.is-legend-hidden .sig-legend-edit-input.ui-input {
+  opacity: 0.45;
+}
+
+.sig-legend-edit-row.is-legend-hidden .sig-legend-edit-input.ui-input {
+  font-style: italic;
+}
+
+.sig-legend-edit-visibility {
+  flex-shrink: 0;
+}
+
+/* Encart fixe d'aperçu Loupe 1:1 (5 cm x 5 cm papier réel, 300 DPI) */
+.sig-loupe-encart {
+  flex-shrink: 0;
+  border-top: 2px solid var(--border-color);
+  background-color: var(--bg-subtle);
+}
+
+.sig-loupe-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--border-color);
+  background-color: var(--bg-surface);
+}
+
+.sig-loupe-header__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.sig-loupe-header__icon {
+  color: var(--accent-text);
+}
+
+.sig-loupe-header__title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.sig-loupe-badge {
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  background-color: var(--accent-primary);
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.sig-loupe-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+
+.sig-loupe-action.is-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+}
+
+.sig-loupe-body {
+  padding: 0.4rem 0.75rem 0.45rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sig-loupe-ruler {
+  position: relative;
+  height: 15px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--text-secondary);
+}
+
+.sig-loupe-ruler__mark {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  pointer-events: none;
+}
+
+.sig-loupe-ruler__mark:first-child {
+  transform: translateX(0);
+  align-items: flex-start;
+}
+
+.sig-loupe-ruler__mark:last-child {
+  transform: translateX(-100%);
+  align-items: flex-end;
+}
+
+.sig-loupe-ruler__mark i {
+  display: block;
+  width: 1px;
+  height: 4px;
+  background-color: var(--text-primary);
+}
+
+.sig-loupe-ruler__mark b {
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-secondary);
+  margin-bottom: 1px;
+  white-space: nowrap;
+}
+
+.sig-loupe-stage {
+  position: relative;
+  width: 189px;
+  height: 189px;
+  border: 1.5px solid var(--accent-primary);
+  border-radius: 2px;
+  background-color: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 18, 0.16);
+  overflow: hidden;
+}
+
+.sig-loupe-map {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.sig-loupe-canvas {
+  position: absolute;
+  inset: 0;
+  width: 189px;
+  height: 189px;
+  pointer-events: none;
+}
+
+.sig-loupe-caption {
+  margin: 0.3rem 0 0;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   7. ICÔNE MAIN, INFOBULLE DE MESURE, COPIE DE STYLE & DRAG COUCHES
+   ========================================================================== */
+/* Icônes personnalisées de la barre d'outils (masque SVG monochrome, centré) */
+.sig-icon-move,
+.sig-icon-magnet {
+  display: inline-block;
+  width: 1.2rem;
+  height: 1.2rem;
+  background-color: currentColor;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  flex-shrink: 0;
+}
+
+/* Déplacement panoramique : flèches cardinales symétriques (style RemixIcon drag-move) */
+.sig-icon-move {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 11V8l4 4-4 4v-3h-5v5h3l-4 4-4-4h3v-5H6v3l-4-4 4-4v3h5V6H8l4-4 4 4h-3v5h5Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18 11V8l4 4-4 4v-3h-5v5h3l-4 4-4-4h3v-5H6v3l-4-4 4-4v3h5V6H8l4-4 4 4h-3v5h5Z'/%3E%3C/svg%3E");
+}
+
+/* Aimantation : aimant en U symétrique avec encoches de pôles */
+.sig-icon-magnet {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 3h6v2.5H3zM15 3h6v2.5h-6zM3 7h6v5.5a3 3 0 0 0 6 0V7h6v5.5a9 9 0 0 1-18 0V7z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 3h6v2.5H3zM15 3h6v2.5h-6zM3 7h6v5.5a3 3 0 0 0 6 0V7h6v5.5a9 9 0 0 1-18 0V7z'/%3E%3C/svg%3E");
+}
+
+.sig-icon-move--sm,
+.sig-icon-magnet--sm {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.sig-measure-tooltip {
+  position: absolute;
+  z-index: 560;
+  pointer-events: none;
+  padding: 0.25rem 0.55rem;
+  border-radius: 4px;
+  background-color: var(--accent-primary);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 3px 10px rgba(0, 0, 18, 0.28);
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: translate(14px, -28px);
+}
+
+.sig-layer-grip {
+  color: var(--text-secondary);
+  cursor: grab;
+  font-size: 0.78rem;
+  line-height: 1;
+  padding: 0 1px;
+  user-select: none;
+  flex-shrink: 0;
+  opacity: 0.65;
+  border-radius: 2px;
+}
+
+.sig-layer-grip:active {
+  cursor: grabbing;
+}
+
+.sig-layer-grip:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+.sig-layer-item:hover .sig-layer-grip {
+  opacity: 1;
+  color: var(--accent-text);
+}
+
+.sig-layer-item.is-dragging {
+  opacity: 0.42;
+}
+
+.sig-layer-item.is-drop-above {
+  box-shadow: inset 0 2px 0 0 var(--accent-primary);
+}
+
+.sig-layer-item.is-drop-below {
+  box-shadow: inset 0 -2px 0 0 var(--accent-primary);
+}
+
+.sig-icon-action--xs {
+  width: 19px;
+  height: 24px;
+}
+
+.sig-icon-action:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.sig-btn-copy-style.is-copy-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px var(--accent-primary) !important;
+}
+
+[data-theme="dark"] .sig-btn-copy-style.is-copy-active {
+  background-color: var(--accent-primary) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px #8fc7df !important;
+}
+
+.sig-rotation-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sig-rotation-input.ui-input {
+  width: 72px !important;
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sig-link-reset {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  background-color: var(--bg-subtle);
+  color: var(--accent-text);
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.05rem 0.35rem;
+  cursor: pointer;
+}
+
+.sig-link-reset:hover {
+  background-color: var(--accent-soft);
+}
+
+.sig-transform-hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.69rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   8. EXPORT PDF HAUTE PRÉCISION (300 DPI) & ALERTES / MODALE GRATICULE
+   ========================================================================== */
+.sig-layout-export-footer {
+  flex-shrink: 0;
+  padding: 0.55rem 0.875rem;
+  background-color: var(--bg-surface);
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.sig-export-alert.ui-alert {
+  position: relative;
+  padding: 0.5rem 2.35rem 0.5rem 2.5rem !important;
+  margin: 0 !important;
+}
+
+.sig-export-alert__text {
+  margin: 0 !important;
+  font-size: 0.71rem !important;
+  line-height: 1.35 !important;
+}
+
+.sig-export-alert__close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.sig-export-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sig-btn-export-pdf.ui-btn {
+  flex: 1;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.sig-btn-cancel-export.ui-btn {
+  flex-shrink: 0;
+}
+
+.sig-pdf-progress {
+  padding: 0.4rem 0.55rem;
+  border-radius: 4px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.sig-pdf-progress__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+
+.sig-pdf-progress__label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sig-pdf-progress__pct {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.sig-pdf-progress__track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--bg-hover);
+  overflow: hidden;
+}
+
+.sig-pdf-progress__bar {
+  height: 100%;
+  background-color: var(--accent-primary);
+  border-radius: 999px;
+  transition: width 0.14s ease;
+}
+
+[data-theme="dark"] .sig-pdf-progress__bar {
+  background-color: #8fc7df;
+}
+
+/* Modale native Graticule (<dialog class="ui-modal">) */
+dialog.sig-modal.ui-modal {
+  border: none;
+  padding: 0;
+  margin: auto;
+  max-width: 540px;
+  width: calc(100% - 2rem);
+  background: transparent;
+  opacity: 1;
+  visibility: visible;
+}
+
+dialog.sig-modal.ui-modal:not([open]) {
+  display: none !important;
+}
+
+dialog.sig-modal.ui-modal::backdrop {
+  background-color: rgba(10, 12, 24, 0.58);
+}
+
+.sig-modal__body.ui-modal__body {
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 12px 36px rgba(0, 0, 18, 0.32);
+}
+
+.sig-shortcuts-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+}
+
+.sig-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 4px;
+  background-color: var(--bg-subtle);
+  font-size: 0.8125rem;
+}

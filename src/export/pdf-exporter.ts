@@ -1,0 +1,791 @@
+import OlMap from 'ol/Map.js';
+import View from 'ol/View.js';
+import type VectorSource from 'ol/source/Vector.js';
+import type Feature from 'ol/Feature.js';
+import type { Geometry } from 'ol/geom.js';
+import Point from 'ol/geom/Point.js';
+import LineString from 'ol/geom/LineString.js';
+import Polygon from 'ol/geom/Polygon.js';
+import Circle from 'ol/geom/Circle.js';
+import type { Extent } from 'ol/extent.js';
+import type TileGrid from 'ol/tilegrid/TileGrid.js';
+import { getPointResolution, transform } from 'ol/proj.js';
+
+import type { BasemapId, PrintLayoutConfig } from '../types.ts';
+import {
+  BASEMAP_ATTRIBUTIONS_TEXT,
+  createExportBasemapLayer,
+  type ExportTileStats,
+} from '../map/basemaps.ts';
+import { extractStyleProps } from '../map/styles.ts';
+import { getFeatureCentroid } from '../map/geometry-utils.ts';
+import {
+  computeSheetExtent,
+  computeSheetExtent3857,
+  getGroundSizeMeters,
+  getPrintableSheetMetricsMm,
+} from '../layout/paper-math.ts';
+import {
+  computeCoordinateGrid,
+  computeUtmNativeGrid,
+} from '../layout/grid-engine.ts';
+import {
+  type CartoucheMeta,
+  applyLegendOrder,
+  extractLegendEntries,
+  filterHiddenLegendEntries,
+} from '../layout/carto-furniture.ts';
+import {
+  type LayoutProjection,
+  projectionLabel,
+  resolveLayoutProjection,
+} from '../map/projection.ts';
+import type {
+  PdfRasterBlock,
+  PdfVectorFeature,
+  PdfWorkerPayload,
+  PdfWorkerResponse,
+} from './pdf-types.ts';
+
+/** Taille maximale d'un bloc raster en pixels (3400 px => 2 blocs en A3, 12 blocs en A0 pour un export rapide sans surcharge RAM) */
+const MAX_BLOCK_PX = 3400;
+
+/**
+ * Seuil au-delà duquel le nombre de tuiles estimé pour un export est jugé excessif
+ * (risque de lenteur et de sollicitation abusive des serveurs de tuiles). Déclenche un
+ * avertissement dans la console et dans l'interface d'export.
+ */
+export const MAX_EXPORT_TILES_WARNING = 2000;
+
+export interface PdfExportOptions {
+  config: PrintLayoutConfig;
+  sheetCenter3857: [number, number];
+  basemapId: BasemapId;
+  vectorSource: VectorSource<Feature<Geometry>>;
+  legendCustomLabels: ReadonlyMap<string, string>;
+  abortSignal?: AbortSignal;
+  onProgress?: (percent: number, stageLabel: string) => void;
+}
+
+export interface PdfExportResult {
+  fileName: string;
+  fileSizeBytes: number;
+  widthMm: number;
+  heightMm: number;
+  mapWidthMm: number;
+  mapHeightMm: number;
+  scaleDenominator: number;
+  dpi: number;
+  blocksRendered: number;
+  failedTiles: number;
+  estimatedTiles: number;
+}
+
+function slugifyFilenamePart(input: string): string {
+  const normalized = input
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized.slice(0, 48) || 'document-cartographique';
+}
+
+function formatDateFr(d: Date): string {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function formatDateIso(d: Date): string {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function buildCartoucheMeta(
+  config: PrintLayoutConfig,
+  basemapId: BasemapId,
+  projection: LayoutProjection,
+  now = new Date(),
+): CartoucheMeta {
+  const orientFr = config.orientation === 'landscape' ? 'Paysage' : 'Portrait';
+  const formatLabel = `${config.format} ${orientFr}`;
+
+  const crsLabel = projectionLabel(projection);
+
+  const baseSource = BASEMAP_ATTRIBUTIONS_TEXT[basemapId];
+  const customCredits = config.mapCredits.trim();
+  const creditsLabel = customCredits
+    ? `${customCredits} • ${baseSource}`
+    : `Sources : ${baseSource}`;
+
+  return {
+    mapIssuer: config.mapIssuer.trim() || 'SERVICE CARTOGRAPHIQUE',
+    mapTitle: config.mapTitle.trim() || 'Document cartographique',
+    scaleDenominator: config.scaleDenominator,
+    formatLabel,
+    crsLabel,
+    dateLabel: `Édité le ${formatDateFr(now)}`,
+    creditsLabel,
+  };
+}
+
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError');
+  }
+}
+
+function waitForMapRenderComplete(
+  olMap: OlMap,
+  abortSignal?: AbortSignal,
+  timeoutMs = 5000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+      return;
+    }
+
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+    };
+
+    const finish = (fromTimeout: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      abortSignal?.removeEventListener('abort', onAbort);
+      if (fromTimeout) {
+        olMap.renderSync();
+      }
+      resolve();
+    };
+
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+    const timer = window.setTimeout(() => finish(true), timeoutMs);
+    olMap.once('rendercomplete', () => finish(false));
+    olMap.renderSync();
+  });
+}
+
+function compositeOlLayersToBlockCanvas(
+  hostEl: HTMLElement,
+  outCtx: CanvasRenderingContext2D,
+  blockW: number,
+): void {
+  outCtx.save();
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+
+  const canvases = hostEl.querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer');
+  canvases.forEach((canvas) => {
+    if (canvas.width <= 0 || canvas.height <= 0) return;
+
+    const parentOpacity = canvas.parentElement?.style.opacity;
+    const rawOpacity =
+      parentOpacity !== undefined && parentOpacity !== '' ? parentOpacity : canvas.style.opacity;
+    outCtx.globalAlpha = rawOpacity === '' ? 1 : Number(rawOpacity);
+
+    const transform = canvas.style.transform;
+    if (transform && transform.startsWith('matrix(')) {
+      const m = transform
+        .slice(7, -1)
+        .split(',')
+        .map((v) => Number(v.trim()));
+      if (m.length === 6 && m.every(Number.isFinite)) {
+        outCtx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+      } else {
+        outCtx.setTransform(1, 0, 0, 1, 0, 0);
+      }
+    } else {
+      const fallbackScale = canvas.width > 0 ? blockW / canvas.width : 1;
+      outCtx.setTransform(fallbackScale, 0, 0, fallbackScale, 0, 0);
+    }
+
+    outCtx.drawImage(canvas, 0, 0);
+  });
+
+  outCtx.restore();
+}
+
+async function canvasToJpegBytes(
+  canvas: HTMLCanvasElement,
+  quality = 0.92,
+): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((b) => resolve(b), 'image/jpeg', quality);
+  });
+  if (!blob) {
+    throw new Error('Échec de l’encodage JPEG du bloc 300 DPI.');
+  }
+  const ab = await blob.arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+/**
+ * Sérialise les entités pour l'assemblage vectoriel du PDF. Les géométries de la source sont
+ * déjà exprimées dans la projection active (`mapExtent`/EPSG cible, synchronisées avec la vue),
+ * et les cercles conservent leur rayon réel au sol grâce à la synchronisation de projection :
+ * aucune reprojection supplémentaire n'est nécessaire ici.
+ */
+function serializeFeaturesForPdf(
+  features: Feature<Geometry>[],
+  mapExtent: Extent,
+  marginMm: number,
+  mapWidthMm: number,
+  mapHeightMm: number,
+): PdfVectorFeature[] {
+  const spanX = mapExtent[2] - mapExtent[0];
+  const spanY = mapExtent[3] - mapExtent[1];
+
+  const toMm = (c: number[]): [number, number] => [
+    marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
+    marginMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
+  ];
+
+  const sortedAsc = [...features].sort(
+    (a, b) => Number(a.get('zIndex') ?? 0) - Number(b.get('zIndex') ?? 0),
+  );
+
+  const out: PdfVectorFeature[] = [];
+  for (const feat of sortedAsc) {
+    const props = extractStyleProps(feat);
+    if (!props.visible) continue;
+    const geom = feat.getGeometry();
+    if (!geom) continue;
+
+    const centroid = getFeatureCentroid(feat);
+    const labelAnchorMm: [number, number] = centroid
+      ? toMm(centroid)
+      : [marginMm + mapWidthMm / 2, marginMm + mapHeightMm / 2];
+
+    if (geom instanceof Point) {
+      out.push({
+        geomType: 'Point',
+        props,
+        pointMm: toMm(geom.getCoordinates()),
+        labelAnchorMm,
+      });
+    } else if (geom instanceof LineString) {
+      out.push({
+        geomType: 'LineString',
+        props,
+        lineMm: geom.getCoordinates().map((c) => toMm(c)),
+        labelAnchorMm,
+      });
+    } else if (geom instanceof Polygon) {
+      out.push({
+        geomType: 'Polygon',
+        props,
+        ringsMm: geom.getCoordinates().map((ring) => ring.map((c) => toMm(c))),
+        labelAnchorMm,
+      });
+    } else if (geom instanceof Circle) {
+      const center = geom.getCenter();
+      // Le rayon de la source est déjà dans les mètres de la projection active (même unité
+      // que `spanX`) : le rayon en millimètres papier est donc directement proportionnel.
+      const radius = geom.getRadius();
+      const [cx, cy] = toMm(center);
+      const radiusMm = (radius / spanX) * mapWidthMm;
+      out.push({
+        geomType: 'Circle',
+        props,
+        circleMm: { cx, cy, rx: radiusMm, ry: radiusMm },
+        labelAnchorMm: [cx, cy],
+      });
+    }
+  }
+
+  return out;
+}
+
+function assemblePdfInWorker(
+  payload: PdfWorkerPayload,
+  abortSignal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./pdf-worker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    let settled = false;
+    const cleanup = () => {
+      abortSignal?.removeEventListener('abort', onAbort);
+      worker.terminate();
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+    };
+
+    if (abortSignal?.aborted) {
+      cleanup();
+      reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+      return;
+    }
+
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+
+    worker.onmessage = (evt: MessageEvent<PdfWorkerResponse>) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (evt.data.ok && evt.data.pdfBuffer) {
+        if (evt.data.timings) {
+          console.log('[PDF Worker Timings]', JSON.stringify(evt.data.timings));
+        }
+        resolve(evt.data.pdfBuffer);
+      } else {
+        reject(new Error(evt.data.error || 'Échec de l’assemblage PDF dans le Worker.'));
+      }
+    };
+
+    worker.onerror = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(err.message || 'Erreur interne du Worker PDF.'));
+    };
+
+    const transferList: Transferable[] = payload.blocks.map((b) => b.jpegBytes.buffer);
+    worker.postMessage(payload, transferList);
+  });
+}
+
+/**
+ * Estime le nombre de tuiles de 256 px chargées pour couvrir l'emprise cible, en réutilisant
+ * la grille de tuiles réelle de la couche de fond et le même mécanisme de sélection de niveau
+ * de zoom qu'OpenLayers (`getZForResolution(…, -1)`). Sert de garde-fou avant un export lourd.
+ */
+function estimateExportTileCount(
+  tileGrid: TileGrid,
+  epsgCode: string,
+  centerActive: [number, number],
+  center3857: [number, number],
+  unitsPerDevicePx: number,
+  groundWidthM: number,
+  groundHeightM: number,
+): number {
+  // Résolution de la vue ramenée dans la projection des tuiles (EPSG:3857).
+  const mPerUnitView = getPointResolution(epsgCode, 1, centerActive);
+  const mPerUnit3857 = getPointResolution('EPSG:3857', 1, center3857);
+  const res3857 = unitsPerDevicePx * (mPerUnitView / mPerUnit3857);
+
+  const z = tileGrid.getZForResolution(res3857, -1);
+  const tileGroundM = 256 * tileGrid.getResolution(z) * mPerUnit3857;
+
+  const tilesX = Math.max(1, Math.ceil(groundWidthM / tileGroundM));
+  const tilesY = Math.max(1, Math.ceil(groundHeightM / tileGroundM));
+  return tilesX * tilesY;
+}
+
+/**
+ * Génère et télécharge un fichier PDF cartographique haute résolution aux dimensions ISO
+ * exactes (A3..A0, Portrait/Paysage), à l'échelle mathématique 1:N. La résolution (DPI) du
+ * rendu raster du fond cartographique est pilotée par `config.dpi` (150/200/300) ; l'habillage,
+ * les géométries et les typographies restent 100 % vectoriels.
+ */
+export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExportResult> {
+  const {
+    config,
+    sheetCenter3857,
+    basemapId,
+    vectorSource,
+    legendCustomLabels,
+    abortSignal,
+    onProgress,
+  } = options;
+
+  const dpi = config.dpi;
+  const dpiLabel = `${dpi} DPI`;
+
+  throwIfAborted(abortSignal);
+  onProgress?.(2, 'Préparation du rendu cartographique…');
+
+  await (document.fonts?.ready ?? Promise.resolve());
+  throwIfAborted(abortSignal);
+  await nextAnimationFrame();
+
+  const { widthMm, heightMm, marginMm, mapWidthMm, mapHeightMm, formatScale } =
+    getPrintableSheetMetricsMm(config.format, config.orientation);
+
+  const pxPerMm = dpi / 25.4;
+  const totalPxW = Math.round(mapWidthMm * pxPerMm);
+  const totalPxH = Math.round(mapHeightMm * pxPerMm);
+
+  const safeScale = Math.max(100, config.scaleDenominator);
+  const { widthM: groundWidthM, heightM: groundHeightM } = getGroundSizeMeters(
+    config.format,
+    config.orientation,
+    safeScale,
+  );
+
+  // Projection active du mode mise en page (Web Mercator ou fuseau UTM/MGRS majoritaire).
+  const projection = resolveLayoutProjection(config.gridType, sheetCenter3857);
+  const epsgCode = projection.code;
+  const centerActive =
+    epsgCode === 'EPSG:3857'
+      ? sheetCenter3857
+      : (transform(sheetCenter3857, 'EPSG:3857', epsgCode) as [number, number]);
+  const mapExtent = computeSheetExtent(
+    centerActive,
+    epsgCode,
+    config.format,
+    config.orientation,
+    safeScale,
+  );
+
+  const spanX = mapExtent[2] - mapExtent[0];
+  const spanY = mapExtent[3] - mapExtent[1];
+  const unitsPerDevicePx = spanX / totalPxW;
+
+  const longSideMeters = Math.max(groundWidthM, groundHeightM);
+  const computedGrid = config.gridEnabled
+    ? projection.isUtm
+      ? computeUtmNativeGrid(
+          mapExtent,
+          longSideMeters,
+          config.gridType as 'mgrs' | 'utm',
+          config.gridStep,
+          projection.zone as number,
+          projection.hemisphere as 'N' | 'S',
+        )
+      : computeCoordinateGrid(
+          mapExtent,
+          longSideMeters,
+          config.gridType,
+          config.gridStep,
+        )
+    : null;
+
+  const now = new Date();
+  const cartoucheMeta = buildCartoucheMeta(config, basemapId, projection, now);
+
+  const cols = Math.max(1, Math.ceil(totalPxW / MAX_BLOCK_PX));
+  const rows = Math.max(1, Math.ceil(totalPxH / MAX_BLOCK_PX));
+  const totalBlocks = cols * rows;
+
+  // Dimensionne d'emblée `hostEl` avant d'instancier OlMap (aucun warning 0x0 en console)
+  const hostEl = document.createElement('div');
+  hostEl.style.position = 'fixed';
+  hostEl.style.left = '-16000px';
+  hostEl.style.top = '-16000px';
+  hostEl.style.width = '512px';
+  hostEl.style.height = '512px';
+  hostEl.style.visibility = 'hidden';
+  hostEl.style.pointerEvents = 'none';
+  hostEl.style.overflow = 'hidden';
+  document.body.appendChild(hostEl);
+
+  let currentBlockIdx = 0;
+  let inWarmup = true;
+  let latestStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+
+  const exportBasemapLayer = createExportBasemapLayer(
+    basemapId,
+    (tileStats) => {
+      latestStats = tileStats;
+      if (inWarmup || tileStats.requested <= 0) return;
+      const blockBasePct = 8 + (currentBlockIdx / totalBlocks) * 78;
+      const blockSpanPct = 78 / totalBlocks;
+      const tileRatio = Math.min(1, tileStats.settled / Math.max(1, tileStats.requested));
+      const pct = Math.min(86, Math.round(blockBasePct + tileRatio * blockSpanPct * 0.85));
+      onProgress?.(
+        pct,
+        `Tuiles ${dpiLabel} (${tileStats.settled}/${tileStats.requested}) — bloc ${currentBlockIdx + 1}/${totalBlocks}…`,
+      );
+    },
+    abortSignal,
+  );
+
+  // Garde-fou : estime le nombre de tuiles nécessaires avant de lancer le rendu mosaïque,
+  // et avertit si l'export s'annonce particulièrement lourd (ex. A0 au 1:100 000 à 300 DPI,
+  // soit ~115,6 km × 80,8 km : plusieurs milliers de tuiles).
+  const tileGrid = exportBasemapLayer.getSource()?.getTileGrid() ?? null;
+  const estimatedTiles = tileGrid
+    ? estimateExportTileCount(
+        tileGrid,
+        epsgCode,
+        centerActive,
+        sheetCenter3857,
+        unitsPerDevicePx,
+        groundWidthM,
+        groundHeightM,
+      )
+    : 0;
+  if (estimatedTiles > MAX_EXPORT_TILES_WARNING) {
+    console.warn(
+      `[SIG-Graticule] Export PDF ${dpiLabel} : environ ${estimatedTiles} tuiles à charger ` +
+        `(${config.format} ${config.orientation}, 1:${safeScale}). L'export peut être long et ` +
+        `solliciter fortement le serveur de tuiles.`,
+    );
+    onProgress?.(
+      3,
+      `Avertissement : environ ${estimatedTiles} tuiles à charger (export volumineux)…`,
+    );
+  }
+
+  // `pixelRatio: 1` + `unitsPerDevicePx` garantit le chargement du vrai niveau WMTS 300 DPI (ex. z=17 au 1/10 000)
+  const exportView = new View({
+    projection: epsgCode,
+    center: centerActive,
+    resolution: unitsPerDevicePx,
+    constrainResolution: false,
+  });
+
+  const exportMap = new OlMap({
+    target: hostEl,
+    pixelRatio: 1,
+    maxTilesLoading: 64,
+    interactions: [],
+    controls: [],
+    layers: [exportBasemapLayer],
+    view: exportView,
+  });
+
+  const blockCanvas = document.createElement('canvas');
+  const blockCtx = blockCanvas.getContext('2d');
+  if (!blockCtx) {
+    exportMap.setTarget(undefined);
+    hostEl.remove();
+    throw new Error('Impossible d’allouer le contexte Canvas 2D pour l’export PDF 300 DPI.');
+  }
+
+  const blocks: PdfRasterBlock[] = [];
+
+  try {
+    // Pré-chargement d'aperçu basse résolution sur toute l'emprise (garantit un fond de secours sans trou blanc)
+    onProgress?.(5, 'Préchargement de la couverture globale anti-trou blanc…');
+    const warmupW = 512;
+    const warmupH = Math.max(256, Math.round((spanY / spanX) * warmupW));
+    hostEl.style.width = `${warmupW}px`;
+    hostEl.style.height = `${warmupH}px`;
+    exportMap.setSize([warmupW, warmupH]);
+    exportView.setCenter(centerActive);
+    exportView.setResolution(Math.max(spanX / warmupW, unitsPerDevicePx * 4));
+    await waitForMapRenderComplete(exportMap, abortSignal, 4000);
+    inWarmup = false;
+
+    const failedDuringWarmup = latestStats.failed;
+
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        throwIfAborted(abortSignal);
+        currentBlockIdx = row * cols + col;
+        const pctStart = Math.round(8 + (currentBlockIdx / totalBlocks) * 78);
+        onProgress?.(
+          pctStart,
+          `Rendu du fond ${dpiLabel} — bloc ${currentBlockIdx + 1} sur ${totalBlocks}…`,
+        );
+
+        const px0 = Math.round((col * totalPxW) / cols);
+        const px1Base = Math.round(((col + 1) * totalPxW) / cols);
+        const py0 = Math.round((row * totalPxH) / rows);
+        const py1Base = Math.round(((row + 1) * totalPxH) / rows);
+
+        const px1 = col < cols - 1 ? Math.min(totalPxW, px1Base + 2) : px1Base;
+        const py1 = row < rows - 1 ? Math.min(totalPxH, py1Base + 2) : py1Base;
+
+        const blockPxW = Math.max(2, px1 - px0);
+        const blockPxH = Math.max(2, py1 - py0);
+
+        const bMinX = mapExtent[0] + (px0 / totalPxW) * spanX;
+        const bMaxY = mapExtent[3] - (py0 / totalPxH) * spanY;
+        const centerX = bMinX + (blockPxW / 2) * unitsPerDevicePx;
+        const centerY = bMaxY - (blockPxH / 2) * unitsPerDevicePx;
+
+        hostEl.style.width = `${blockPxW}px`;
+        hostEl.style.height = `${blockPxH}px`;
+        exportMap.setSize([blockPxW, blockPxH]);
+        exportView.setResolution(unitsPerDevicePx);
+        exportView.setCenter([centerX, centerY]);
+
+        await waitForMapRenderComplete(exportMap, abortSignal, 5000);
+
+        blockCanvas.width = blockPxW;
+        blockCanvas.height = blockPxH;
+        blockCtx.setTransform(1, 0, 0, 1, 0, 0);
+        blockCtx.fillStyle = '#f4f4f6';
+        blockCtx.fillRect(0, 0, blockPxW, blockPxH);
+
+        compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW);
+
+        const jpegBytes = await canvasToJpegBytes(blockCanvas, 0.92);
+        blocks.push({
+          jpegBytes,
+          xMm: marginMm + (px0 / totalPxW) * mapWidthMm,
+          yMm: marginMm + (py0 / totalPxH) * mapHeightMm,
+          wMm: ((px1 - px0) / totalPxW) * mapWidthMm,
+          hMm: ((py1 - py0) / totalPxH) * mapHeightMm,
+        });
+
+        await nextAnimationFrame();
+      }
+    }
+
+    // Ne comptabilise que les éventuelles tuiles 300 DPI définitivement en échec après relances
+    latestStats.failed = Math.max(0, latestStats.failed - failedDuringWarmup);
+  } finally {
+    exportMap.setTarget(undefined);
+    hostEl.remove();
+  }
+
+  throwIfAborted(abortSignal);
+  onProgress?.(90, 'Assemblage vectoriel hors-thread (géométries, MGRS, cartouche Graticule)…');
+  await nextAnimationFrame();
+
+  const toSheetMm = (c: [number, number]): [number, number] => [
+    marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
+    marginMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
+  ];
+
+  const allFeatures = vectorSource.getFeatures();
+  const vectorFeatures = serializeFeaturesForPdf(
+    allFeatures,
+    mapExtent,
+    marginMm,
+    mapWidthMm,
+    mapHeightMm,
+  );
+
+  // Le filtrage topologique de légende opère en WGS84 à partir de l'emprise Web Mercator
+  // native (même empreinte géographique que l'emprise reprojetée en UTM).
+  const legendExtent3857 = computeSheetExtent3857(
+    sheetCenter3857,
+    config.format,
+    config.orientation,
+    safeScale,
+  );
+  const orderedLegendEntries = applyLegendOrder(
+    extractLegendEntries(
+      allFeatures,
+      legendCustomLabels,
+      config.legendFilterExtent ? legendExtent3857 : null,
+      epsgCode,
+    ),
+    config.legendOrder,
+  );
+  const legendEntries = filterHiddenLegendEntries(
+    orderedLegendEntries,
+    config.hiddenLegendSignatures,
+  );
+  // Aucune entrée visible alors que des symboles existent : pas d'encadré de légende vide.
+  const allLegendEntriesHidden =
+    orderedLegendEntries.length > 0 && legendEntries.length === 0;
+
+  const workerPayload: PdfWorkerPayload = {
+    format: config.format,
+    orientation: config.orientation,
+    scaleDenominator: safeScale,
+    dpi,
+    epsgCode,
+    proj4Definition: projection.proj4Definition,
+    widthMm,
+    heightMm,
+    marginMm,
+    mapWidthMm,
+    mapHeightMm,
+    formatScale,
+    blocks,
+    features: vectorFeatures,
+    labelDeclutter: config.labelDeclutter,
+    grid: {
+      enabled: config.gridEnabled && computedGrid !== null,
+      color: config.gridColor,
+      opacity: config.gridOpacity,
+      lineStyle: config.gridLineStyle,
+      haloEnabled: config.gridHaloEnabled,
+      labelsEnabled: config.gridLabelsEnabled,
+      font: config.gridFont,
+      labelSizePx: config.gridLabelSize,
+      polylines: computedGrid
+        ? computedGrid.polylines.map((pl) => ({
+            ptsMm: pl.coords.map(toSheetMm),
+            isMajor: pl.isMajor,
+          }))
+        : [],
+      ticks: computedGrid
+        ? computedGrid.ticks.map((t) => {
+            const [xMm, yMm] = toSheetMm(t.coord);
+            return {
+              side: t.side,
+              xMm,
+              yMm,
+              prefixLabel: t.prefixLabel,
+              label: t.label,
+              isMajor: t.isMajor,
+            };
+          })
+        : [],
+      cornerBadges: computedGrid ? computedGrid.cornerBadges : [],
+    },
+    north: {
+      enabled: config.northEnabled,
+      style: config.northStyle,
+      position: config.northPosition,
+      sizeUnits: config.northSize,
+    },
+    legend: {
+      enabled: config.legendEnabled && !allLegendEntriesHidden,
+      title: config.legendTitle,
+      position: config.legendPosition,
+      entries: legendEntries,
+    },
+    cartouche: cartoucheMeta,
+  };
+
+  const pdfBuffer = await assemblePdfInWorker(workerPayload, abortSignal);
+  throwIfAborted(abortSignal);
+
+  onProgress?.(98, 'Préparation du téléchargement PDF…');
+  await nextAnimationFrame();
+
+  const orientSlug = config.orientation === 'landscape' ? 'paysage' : 'portrait';
+  const titleSlug = slugifyFilenamePart(cartoucheMeta.mapTitle);
+  const fileName = `carte-${titleSlug}_${config.format}-${orientSlug}_1-${safeScale}_${formatDateIso(now)}.pdf`;
+
+  const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
+  const blobUrl = URL.createObjectURL(pdfBlob);
+  const downloadLink = document.createElement('a');
+  downloadLink.href = blobUrl;
+  downloadLink.download = fileName;
+  downloadLink.style.display = 'none';
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  downloadLink.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+
+  onProgress?.(100, `PDF généré (${fileName})`);
+
+  return {
+    fileName,
+    fileSizeBytes: pdfBlob.size,
+    widthMm,
+    heightMm,
+    mapWidthMm,
+    mapHeightMm,
+    scaleDenominator: safeScale,
+    dpi,
+    blocksRendered: totalBlocks,
+    failedTiles: latestStats.failed,
+    estimatedTiles,
+  };
+}
