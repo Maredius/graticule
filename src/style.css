@@ -99,22 +99,6 @@ body {
   flex-shrink: 0;
 }
 
-.sig-header__sep {
-  width: 1px;
-  height: 28px;
-  background-color: var(--border-color);
-  flex-shrink: 0;
-}
-
-.sig-header__service {
-  display: flex;
-  align-items: baseline;
-  gap: 0.625rem;
-  background: transparent !important;
-  box-shadow: none !important;
-  min-width: 0;
-}
-
 .sig-header__title {
   margin: 0;
   font-size: 1rem !important;
@@ -123,21 +107,6 @@ body {
   color: var(--text-primary);
   background: transparent !important;
   white-space: nowrap;
-}
-
-.sig-header__subtitle {
-  font-size: 0.78rem;
-  line-height: 1.2;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@media (max-width: 720px) {
-  .sig-header__subtitle {
-    display: none;
-  }
 }
 
 .sig-header__actions {
