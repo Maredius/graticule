@@ -107,15 +107,22 @@ btnThemeToggle?.addEventListener('click', () => {
   applyTheme(next);
 });
 
+function syncShortcutsModalState(): void {
+  btnShortcutsModal?.setAttribute('aria-expanded', String(modalShortcuts?.open ?? false));
+}
+
 btnShortcutsModal?.addEventListener('click', () => {
   if (modalShortcuts && !modalShortcuts.open) {
     modalShortcuts.showModal();
+    syncShortcutsModalState();
   }
 });
 
 btnCloseShortcutsModal?.addEventListener('click', () => {
   modalShortcuts?.close();
 });
+
+modalShortcuts?.addEventListener('close', syncShortcutsModalState);
 
 modalShortcuts?.addEventListener('click', (e) => {
   if (e.target === modalShortcuts) {

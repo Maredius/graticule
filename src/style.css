@@ -116,6 +116,31 @@ body {
   flex-shrink: 0;
 }
 
+/* États interactifs unifiés des actions d'en-tête : même survol, même anneau
+   de focus, même retour au clic et même traitement actif/ouvert. */
+.sig-header__actions .ui-btn:hover:not(:disabled) {
+  border-color: var(--border-color);
+  background-color: var(--bg-hover);
+  color: var(--accent-text);
+}
+
+.sig-header__actions .ui-btn:is([aria-expanded="true"], [aria-pressed="true"], .is-layout-active) {
+  border-color: var(--accent-text);
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.sig-header__actions .ui-btn:is([aria-expanded="true"], [aria-pressed="true"], .is-layout-active):hover:not(:disabled) {
+  border-color: var(--accent-text);
+  background-color: color-mix(in srgb, var(--accent-soft) 82%, var(--accent-text) 18%);
+  color: var(--accent-text);
+}
+
+.sig-header__actions .ui-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
 /* ==========================================================================
    AGENCEMENT PRINCIPAL : CARTE 100% + PANNEAUX LATÉRAUX EN SUPERPOSITION ABSOLUE
    ========================================================================== */
@@ -1251,18 +1276,6 @@ body {
    ========================================================================== */
 #map .ol-overlaycontainer-stopevent {
   z-index: 360 !important;
-}
-
-.sig-btn-layout-toggle.is-layout-active {
-  background-color: var(--accent-primary) !important;
-  color: #ffffff !important;
-  box-shadow: none !important;
-}
-
-[data-theme="dark"] .sig-btn-layout-toggle.is-layout-active {
-  background-color: var(--accent-primary) !important;
-  color: #ffffff !important;
-  box-shadow: inset 0 0 0 1px #8fc7df !important;
 }
 
 .sig-layout-canvas {
