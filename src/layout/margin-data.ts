@@ -56,6 +56,27 @@ function lonLatToTilePx(lon: number, lat: number, z: number): [number, number] {
   return [x * 256, y * 256];
 }
 
+/** Tuiles décodées mises en cache : un déplacement de la feuille ne recharge que les tuiles nouvelles. */
+const tileCache = new Map<string, Promise<Uint8ClampedArray | null>>();
+const TILE_CACHE_MAX = 300;
+
+function getTerrariumTile(z: number, x: number, y: number): Promise<Uint8ClampedArray | null> {
+  const key = `${z}/${x}/${y}`;
+  const hit = tileCache.get(key);
+  if (hit) return hit;
+  const job = fetchTerrariumTile(z, x, y).then((d) => {
+    // Une tuile en échec n'est pas conservée : elle sera redemandée plus tard.
+    if (!d) tileCache.delete(key);
+    return d;
+  });
+  tileCache.set(key, job);
+  if (tileCache.size > TILE_CACHE_MAX) {
+    const first = tileCache.keys().next().value;
+    if (first !== undefined) tileCache.delete(first);
+  }
+  return job;
+}
+
 async function fetchTerrariumTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8ClampedArray | null> {
   try {
     const res = await fetch(`${TERRARIUM_URL}/${z}/${x}/${y}.png`, { signal, mode: 'cors' });
@@ -80,7 +101,6 @@ export async function loadElevationGrid(
   sample: (u: number, v: number) => [number, number] | null,
   cols: number,
   rows: number,
-  signal?: AbortSignal,
 ): Promise<ElevationGrid | null> {
   const pts: Array<[number, number] | null> = [];
   let west = Infinity;
@@ -101,7 +121,7 @@ export async function loadElevationGrid(
   if (!Number.isFinite(west)) return null;
 
   const span = Math.max(1e-4, east - west, (north - south) * 1.3);
-  const z = Math.max(1, Math.min(13, Math.floor(Math.log2((4 * 360) / span))));
+  const z = Math.max(1, Math.min(13, Math.floor(Math.log2((2 * 360) / span))));
   const [x0px, y0px] = lonLatToTilePx(west, north, z);
   const [x1px, y1px] = lonLatToTilePx(east, south, z);
   const tx0 = Math.floor(x0px / 256);
@@ -115,7 +135,7 @@ export async function loadElevationGrid(
   for (let ty = ty0; ty <= ty1; ty++) {
     for (let tx = tx0; tx <= tx1; tx++) {
       jobs.push(
-        fetchTerrariumTile(z, tx, ty, signal).then((d) => {
+        getTerrariumTile(z, tx, ty).then((d) => {
           tiles.set(`${tx}/${ty}`, d);
         }),
       );
@@ -168,8 +188,16 @@ interface OverpassElement {
   members?: OverpassMember[];
 }
 
+/** Réponses Overpass récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
+const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[] }> = [];
+
 export async function loadAdminBoundaries(box: LonLatBox, signal?: AbortSignal): Promise<BoundaryFeature[] | null> {
-  const pad = Math.max(box.east - box.west, box.north - box.south) * 0.05;
+  const hit = boundaryCache.find(
+    (c) => c.box.west <= box.west && c.box.east >= box.east && c.box.south <= box.south && c.box.north >= box.north,
+  );
+  if (hit) return hit.data;
+  // Zone élargie de 40 % : les petits déplacements de la feuille réutilisent la même réponse.
+  const pad = Math.max(box.east - box.west, box.north - box.south) * 0.4;
   const s = (box.south - pad).toFixed(5);
   const w = (box.west - pad).toFixed(5);
   const n = (box.north + pad).toFixed(5);
@@ -210,6 +238,11 @@ export async function loadAdminBoundaries(box: LonLatBox, signal?: AbortSignal):
         }
         out.push({ level, name, lines });
       }
+      boundaryCache.unshift({
+        box: { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad },
+        data: out,
+      });
+      boundaryCache.length = Math.min(boundaryCache.length, 8);
       return out;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return null;

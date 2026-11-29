@@ -176,6 +176,8 @@ export interface MarginaliaContext {
   mtm: { sheet: MtmSheet; adjoining: string[] } | null;
   /** Données d'altitude et de limites ; `null` tant que le chargement est en cours. */
   data: MarginData | null;
+  /** Les données affichées proviennent de l'emprise précédente : actualisation en cours. */
+  dataStale?: boolean;
   legendEntries: LegendEntry[];
   basemapCredits: string;
   date: Date;
@@ -1519,6 +1521,9 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         p.text(mx + 0.6 * fs, my, String(Math.round(m.v)), 4.2, { base: 'middle', italic: true, bold: true, halo: '#ffffff' });
       }
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.3 });
+      if (ctx.dataStale) {
+        p.text(bx + bw - 0.6 * fs, by + 0.6 * fs, 'actualisation…', 4, { align: 'right', base: 'top', italic: true, halo: '#ffffff', color: INK_SOFT });
+      }
 
       // Légende Haut / Moyen / Bas
       const ly = y + h - legendH + 2.6 * fs;

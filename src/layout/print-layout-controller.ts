@@ -178,7 +178,10 @@ export class PrintLayoutController {
     frameMm: { w: number; h: number };
   } | null = null;
   private cachedMtmKey = '';
-  private requestedMarginData = new Set<string>();
+  /** Dernières données d'habillage chargées, affichées pendant l'actualisation d'une nouvelle emprise. */
+  private lastMarginData: MarginData | null = null;
+  private marginDataTimer: number | null = null;
+  private pendingMarginDataKey = '';
   private cachedMarginalia: MgPrim[] | null = null;
   private cachedMarginaliaKey = '';
   private userToggledLoupeManually = false;
@@ -2153,6 +2156,51 @@ export class PrintLayoutController {
     ctx.restore();
   }
 
+  /** Charge (après un court délai d'inactivité) les altitudes et limites d'une emprise. */
+  private scheduleMarginDataLoad(
+    dataKey: string,
+    transforms: ReturnType<typeof createSheetTransforms>,
+    metrics: { mapLeftMm: number; mapTopMm: number; mapWidthMm: number; mapHeightMm: number },
+    want: { elevation: boolean; boundaries: boolean },
+  ): void {
+    if (this.pendingMarginDataKey === dataKey) return;
+    this.pendingMarginDataKey = dataKey;
+    if (this.marginDataTimer !== null) window.clearTimeout(this.marginDataTimer);
+    this.marginDataTimer = window.setTimeout(() => {
+      this.marginDataTimer = null;
+      const corners = [
+        transforms.sheetMmToLonLat(metrics.mapLeftMm, metrics.mapTopMm),
+        transforms.sheetMmToLonLat(metrics.mapLeftMm + metrics.mapWidthMm, metrics.mapTopMm + metrics.mapHeightMm),
+        transforms.sheetMmToLonLat(metrics.mapLeftMm, metrics.mapTopMm + metrics.mapHeightMm),
+        transforms.sheetMmToLonLat(metrics.mapLeftMm + metrics.mapWidthMm, metrics.mapTopMm),
+      ].filter((c): c is [number, number] => c !== null);
+      if (corners.length === 0) return;
+      void ensureMarginData(
+        dataKey,
+        (u, v) =>
+          transforms.sheetMmToLonLat(
+            metrics.mapLeftMm + u * metrics.mapWidthMm,
+            metrics.mapTopMm + v * metrics.mapHeightMm,
+          ),
+        {
+          west: Math.min(...corners.map((c) => c[0])),
+          east: Math.max(...corners.map((c) => c[0])),
+          south: Math.min(...corners.map((c) => c[1])),
+          north: Math.max(...corners.map((c) => c[1])),
+        },
+        want,
+        metrics.mapWidthMm / metrics.mapHeightMm,
+      ).then((d) => {
+        // Seule la dernière emprise demandée met à jour l'affichage.
+        if (this.pendingMarginDataKey !== dataKey) return;
+        this.pendingMarginDataKey = '';
+        this.lastMarginData = d;
+        this.cachedMarginaliaKey = '';
+        this.renderOverlayCanvas();
+      });
+    }, 350);
+  }
+
   /**
    * Habillage militaire mis en cache : il ne dépend que de la configuration, de l'emprise
    * et de la légende, et non du niveau de zoom (seule la peinture est redimensionnée).
@@ -2181,37 +2229,19 @@ export class PrintLayoutController {
       boundaries: this.config.milBlocks.boundaries,
     };
     let data: MarginData | null = { elevation: null, boundaries: null };
+    let dataStale = false;
     if (want.elevation || want.boundaries) {
       const dataKey = marginDataKey(sheetExtent, projection.code, want);
-      data = getCachedMarginData(dataKey);
-      if (!data && !this.requestedMarginData.has(dataKey)) {
-        this.requestedMarginData.add(dataKey);
-        const corners = [
-          transforms.sheetMmToLonLat(metrics.mapLeftMm, metrics.mapTopMm),
-          transforms.sheetMmToLonLat(metrics.mapLeftMm + metrics.mapWidthMm, metrics.mapTopMm + metrics.mapHeightMm),
-          transforms.sheetMmToLonLat(metrics.mapLeftMm, metrics.mapTopMm + metrics.mapHeightMm),
-          transforms.sheetMmToLonLat(metrics.mapLeftMm + metrics.mapWidthMm, metrics.mapTopMm),
-        ].filter((c): c is [number, number] => c !== null);
-        const box = {
-          west: Math.min(...corners.map((c) => c[0])),
-          east: Math.max(...corners.map((c) => c[0])),
-          south: Math.min(...corners.map((c) => c[1])),
-          north: Math.max(...corners.map((c) => c[1])),
-        };
-        void ensureMarginData(
-          dataKey,
-          (u, v) =>
-            transforms.sheetMmToLonLat(
-              metrics.mapLeftMm + u * metrics.mapWidthMm,
-              metrics.mapTopMm + v * metrics.mapHeightMm,
-            ),
-          box,
-          want,
-          metrics.mapWidthMm / metrics.mapHeightMm,
-        ).then(() => {
-          this.cachedMarginaliaKey = '';
-          this.renderOverlayCanvas();
-        });
+      const cached = getCachedMarginData(dataKey);
+      if (cached) {
+        data = cached;
+        this.lastMarginData = cached;
+      } else {
+        // Mise à jour dynamique : on conserve le guide précédent pendant que la carte bouge,
+        // puis on rééchantillonne l'emprise dès qu'elle est stable (tuiles déjà en cache).
+        data = this.lastMarginData;
+        dataStale = data !== null;
+        this.scheduleMarginDataLoad(dataKey, transforms, metrics, want);
       }
     }
     const mtm = this.getMtmContext();
@@ -2230,6 +2260,7 @@ export class PrintLayoutController {
       projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
       mtm: mtm ? { sheet: mtm.sheet, adjoining: mtm.adjoining } : null,
       data,
+      dataStale,
       legendEntries,
       basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[this.currentBasemap],
       date: new Date(),
