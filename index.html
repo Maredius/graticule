@@ -523,7 +523,7 @@
 
                   <div class="sig-metrics-grid sig-metrics-grid--2x2 ui-mt-2">
                     <div class="sig-metric-card">
-                      <span class="sig-metric-card__label">Feuille ISO</span>
+                      <span class="sig-metric-card__label">Feuille papier</span>
                       <span id="layout-metric-paper" class="sig-metric-card__value">420 × 297 mm</span>
                     </div>
                     <div class="sig-metric-card">
@@ -596,6 +596,42 @@
                       Le nom de la feuille et l’émetteur se règlent dans « Cartouche &amp; mentions ».
                     </p>
 
+                    <div class="sig-mtm-box ui-mt-2">
+                      <label class="sig-check-row" for="mil-mtm-snap">
+                        <input type="checkbox" class="ui-checkbox" id="mil-mtm-snap">
+                        <span>Caler sur la coupure MTM (MGCP Topographic Map)</span>
+                      </label>
+                      <div class="sig-segmented-2 ui-mt-1" role="group" aria-label="Échelle de la carte militaire">
+                        <button type="button" class="sig-seg-btn" data-mil-scale="50000" aria-pressed="false">1:50 000</button>
+                        <button type="button" class="sig-seg-btn" data-mil-scale="100000" aria-pressed="false">1:100 000</button>
+                      </div>
+                      <div id="mil-mtm-info" class="sig-locked-coords ui-mt-1" hidden></div>
+                      <div id="mil-mtm-options">
+                        <div class="sig-form-grid-2 ui-mt-2">
+                          <div class="sig-field">
+                            <label class="sig-label" for="mil-mtm-origin-lon">Origine série — long.</label>
+                            <input type="number" id="mil-mtm-origin-lon" class="ui-input sig-input-sm" step="6" min="-180" max="174">
+                          </div>
+                          <div class="sig-field">
+                            <label class="sig-label" for="mil-mtm-origin-lat">Origine série — lat.</label>
+                            <input type="number" id="mil-mtm-origin-lat" class="ui-input sig-input-sm" step="0.5" min="-84" max="84">
+                          </div>
+                        </div>
+                        <div class="sig-field ui-mt-2">
+                          <label class="sig-label" for="mil-mtm-quarter">Numérotation des quarts 1:50 000</label>
+                          <select id="mil-mtm-quarter" class="ui-select sig-select-sm">
+                            <option value="arabic">3015-1 … 3015-4 (MTM / DTM50)</option>
+                            <option value="roman">3015 I … 3015 IV (AMS)</option>
+                          </select>
+                        </div>
+                        <p class="sig-lock-hint ui-mt-1">
+                          Découpage DGIWG DTM50 : 15′ en latitude, largeur selon la bande (15′ à 36′). La feuille 1:100 000 « 1010 »
+                          a pour coin sud-ouest l’origine de la série (multiple de 6° en longitude, de 30′ en latitude).
+                          Le format papier est calculé d’après la coupure.
+                        </p>
+                      </div>
+                    </div>
+
                     <div class="sig-form-grid-2 ui-mt-2">
                       <div class="sig-field">
                         <label class="sig-label" for="mil-country">Pays / région</label>
@@ -667,6 +703,8 @@
                         <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="declination"><span>Diagramme de déclinaison</span></label>
                         <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="gridReference"><span>Référence de carroyage MGRS</span></label>
                         <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="slopeGuide"><span>Guide des pentes</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="elevationGuide"><span>Guide des altitudes (MNT Terrain Tiles)</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="boundaries"><span>Schéma des limites (OpenStreetMap)</span></label>
                         <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="adjoiningSheets"><span>Tableau d’assemblage</span></label>
                         <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="notes"><span>Notes &amp; sources</span></label>
                       </div>

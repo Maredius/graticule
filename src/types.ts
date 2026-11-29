@@ -81,6 +81,15 @@ export type GridType = 'mgrs' | 'utm' | 'wgs84';
 /** Gabarit de feuille : marges ISO homogènes ou habillage de carte topographique militaire. */
 export type SheetTemplate = 'standard' | 'military';
 
+/**
+ * Géométrie de feuille transmise aux calculs papier : gabarit et, pour une feuille calée sur
+ * une coupure MTM, dimensions imposées du cadre utile (le format papier est alors calculé).
+ */
+export interface SheetGeometry {
+  template: SheetTemplate;
+  frameMm?: { w: number; h: number } | null;
+}
+
 /** Blocs d'habillage hors-cadre de la feuille militaire (activables individuellement). */
 export interface MilitaryMarginBlocks {
   graticuleTicks: boolean;
@@ -93,6 +102,8 @@ export interface MilitaryMarginBlocks {
   slopeGuide: boolean;
   adjoiningSheets: boolean;
   notes: boolean;
+  elevationGuide: boolean;
+  boundaries: boolean;
 }
 
 export type GridStepChoice =
@@ -176,6 +187,12 @@ export interface PrintLayoutConfig {
   milAdjoining: string[];
   milNotes: string;
   milBlocks: MilitaryMarginBlocks;
+  /** Calage de la feuille sur la coupure MGCP Topographic Map (MTM) 1:50 000 / 1:100 000. */
+  milMtmSnap: boolean;
+  /** Origine de la série : coin sud-ouest de la feuille 1:100 000 « 1010 ». */
+  milMtmOriginLon: number;
+  milMtmOriginLat: number;
+  milMtmQuarterStyle: 'arabic' | 'roman';
 
   // Loupe 1:1 (extrait réel 5 cm x 5 cm du PDF final)
   loupeEnabled: boolean;

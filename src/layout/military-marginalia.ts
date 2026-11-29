@@ -9,10 +9,13 @@
  */
 import { forward as toMgrs } from 'mgrs';
 import * as geomagnetism from 'geomagnetism';
+import { fromLonLat, toLonLat } from 'ol/proj.js';
 
 import type { PrintLayoutConfig } from '../types.ts';
 import type { LegendEntry } from './carto-furniture.ts';
 import { formatScaleDenominator } from './paper-math.ts';
+import type { MtmSheet } from './mtm-index.ts';
+import type { MarginData } from './margin-data.ts';
 
 // ============================================================================
 // Primitives
@@ -164,17 +167,60 @@ export interface MarginaliaContext {
   sheet: MarginaliaSheet;
   /** Convertit un point du repère feuille (mm), situé dans le cadre utile, en [lon, lat]. */
   sheetMmToLonLat: (xMm: number, yMm: number) => [number, number] | null;
+  /** Inverse : [lon, lat] → point du repère feuille (mm). */
+  lonLatToSheetMm: (lon: number, lat: number) => MmPt | null;
+  /** Coordonnées projetées (mètres de la projection active) d'un point de la feuille. */
+  sheetMmToProjected: (xMm: number, yMm: number) => [number, number];
   projection: { isUtm: boolean; zone: number | null; hemisphere: 'N' | 'S' | null };
+  /** Feuille MTM sur laquelle la mise en page est calée (sinon cadre rectangulaire libre). */
+  mtm: { sheet: MtmSheet; adjoining: string[] } | null;
+  /** Données d'altitude et de limites ; `null` tant que le chargement est en cours. */
+  data: MarginData | null;
   legendEntries: LegendEntry[];
   basemapCredits: string;
   date: Date;
+}
+
+/**
+ * Fonctions de passage feuille (mm) ↔ terrain pour une emprise exprimée dans la projection
+ * `projCode` et un cadre utile `metrics` (identiques à l'écran et à l'export).
+ */
+export function createSheetTransforms(
+  extent: [number, number, number, number] | number[],
+  metrics: { mapLeftMm: number; mapTopMm: number; mapWidthMm: number; mapHeightMm: number },
+  projCode: string,
+): Pick<MarginaliaContext, 'sheetMmToLonLat' | 'lonLatToSheetMm' | 'sheetMmToProjected'> {
+  const spanX = extent[2] - extent[0];
+  const spanY = extent[3] - extent[1];
+  const toProj = (xMm: number, yMm: number): [number, number] => [
+    extent[0] + ((xMm - metrics.mapLeftMm) / metrics.mapWidthMm) * spanX,
+    extent[3] - ((yMm - metrics.mapTopMm) / metrics.mapHeightMm) * spanY,
+  ];
+  return {
+    sheetMmToProjected: toProj,
+    sheetMmToLonLat: (xMm, yMm) => {
+      const ll = toLonLat(toProj(xMm, yMm), projCode);
+      return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? [ll[0], ll[1]] : null;
+    },
+    lonLatToSheetMm: (lon, lat) => {
+      const c = fromLonLat([lon, lat], projCode);
+      if (!Number.isFinite(c[0]) || !Number.isFinite(c[1])) return null;
+      return [
+        metrics.mapLeftMm + ((c[0] - extent[0]) / spanX) * metrics.mapWidthMm,
+        metrics.mapTopMm + ((extent[3] - c[1]) / spanY) * metrics.mapHeightMm,
+      ];
+    },
+  };
+}
+
+function sheetNumberOf(ctx: MarginaliaContext): string {
+  return ctx.mtm?.sheet.number ?? ctx.config.milSheetNumber.trim();
 }
 
 const INK = '#1a1a1a';
 const INK_SOFT = '#3d3d3d';
 const RED = '#b3261e';
 const BROWN = '#8a4b14';
-const BLUE = '#1f5fa8';
 
 // ============================================================================
 // Outils géodésiques
@@ -309,38 +355,100 @@ function formatTickAngle(val: number, step: number): string {
   return `${m}'`;
 }
 
-function drawGraticuleTicks(p: Painter, ctx: MarginaliaContext): void {
-  const { mapLeftMm: L, mapTopMm: T, mapWidthMm: W, mapHeightMm: H } = ctx.sheet;
-  const fs = p.fs;
+type Side = 'top' | 'bottom' | 'left' | 'right';
 
-  type Edge = { axis: 'lon' | 'lat'; a: MmPt; b: MmPt; inward: MmPt; labelSide: 'top' | 'bottom' | 'left' | 'right' };
-  const edges: Edge[] = [
-    { axis: 'lon', a: [L, T], b: [L + W, T], inward: [0, 1], labelSide: 'top' },
-    { axis: 'lon', a: [L, T + H], b: [L + W, T + H], inward: [0, -1], labelSide: 'bottom' },
-    { axis: 'lat', a: [L, T], b: [L, T + H], inward: [1, 0], labelSide: 'left' },
-    { axis: 'lat', a: [L + W, T], b: [L + W, T + H], inward: [-1, 0], labelSide: 'right' },
+interface NeatEdges {
+  top: MmPt[];
+  right: MmPt[];
+  bottom: MmPt[];
+  left: MmPt[];
+}
+
+/**
+ * Filet (neatline) : rectangle du cadre utile, ou quadrilatère géographique (méridiens et
+ * parallèles) de la coupure MTM. Les bords sont orientés O→E (haut, bas) et N→S (gauche, droite).
+ */
+function neatlineEdges(ctx: MarginaliaContext): NeatEdges {
+  const { mapLeftMm: L, mapTopMm: T, mapWidthMm: W, mapHeightMm: H } = ctx.sheet;
+  const N = 48;
+  if (ctx.mtm) {
+    const s = ctx.mtm.sheet;
+    const along = (f: (t: number) => [number, number]) => {
+      const out: MmPt[] = [];
+      for (let i = 0; i <= N; i++) {
+        const [lon, lat] = f(i / N);
+        const pt = ctx.lonLatToSheetMm(lon, lat);
+        if (pt) out.push(pt);
+      }
+      return out;
+    };
+    return {
+      top: along((t) => [s.west + (s.east - s.west) * t, s.north]),
+      bottom: along((t) => [s.west + (s.east - s.west) * t, s.south]),
+      left: along((t) => [s.west, s.north - (s.north - s.south) * t]),
+      right: along((t) => [s.east, s.north - (s.north - s.south) * t]),
+    };
+  }
+  const seg = (a: MmPt, b: MmPt) => {
+    const out: MmPt[] = [];
+    for (let i = 0; i <= N; i++) out.push([a[0] + ((b[0] - a[0]) * i) / N, a[1] + ((b[1] - a[1]) * i) / N]);
+    return out;
+  };
+  return {
+    top: seg([L, T], [L + W, T]),
+    bottom: seg([L, T + H], [L + W, T + H]),
+    left: seg([L, T], [L, T + H]),
+    right: seg([L + W, T], [L + W, T + H]),
+  };
+}
+
+function drawNeatlineAndMask(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
+  const { mapLeftMm: L, mapTopMm: T, mapWidthMm: W, mapHeightMm: H } = ctx.sheet;
+  if (ctx.mtm && e.top.length > 1 && e.bottom.length > 1 && e.left.length > 1 && e.right.length > 1) {
+    // Masque blanc entre le cadre rectangulaire et le quadrilatère géographique de la coupure
+    const pad = 0.05;
+    const rTL: MmPt = [L - pad, T - pad];
+    const rTR: MmPt = [L + W + pad, T - pad];
+    const rBR: MmPt = [L + W + pad, T + H + pad];
+    const rBL: MmPt = [L - pad, T + H + pad];
+    const white = { fill: '#ffffff', lw: 0 };
+    p.poly([rTL, rTR, ...[...e.top].reverse()], white);
+    p.poly([rBL, ...e.bottom, rBR], white);
+    p.poly([rTL, ...e.left, rBL], white);
+    p.poly([rTR, rBR, ...[...e.right].reverse()], white);
+    p.poly([...e.top, ...e.right.slice(1), ...[...e.bottom].reverse().slice(1), ...[...e.left].reverse().slice(1)], { stroke: INK, lw: 0.35 });
+    return;
+  }
+  p.rect(L, T, W, H, { stroke: INK, lw: 0.35 });
+}
+
+function drawGraticuleTicks(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
+  const fs = p.fs;
+  const defs: Array<{ side: Side; pts: MmPt[]; axis: 'lon' | 'lat'; inward: MmPt }> = [
+    { side: 'top', pts: e.top, axis: 'lon', inward: [0, 1] },
+    { side: 'bottom', pts: e.bottom, axis: 'lon', inward: [0, -1] },
+    { side: 'left', pts: e.left, axis: 'lat', inward: [1, 0] },
+    { side: 'right', pts: e.right, axis: 'lat', inward: [-1, 0] },
   ];
 
-  for (const e of edges) {
-    const N = 240;
+  for (const d of defs) {
     const samples: Array<{ pos: MmPt; v: number }> = [];
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      const pos: MmPt = [e.a[0] + (e.b[0] - e.a[0]) * t, e.a[1] + (e.b[1] - e.a[1]) * t];
+    for (const pos of d.pts) {
       const ll = ctx.sheetMmToLonLat(pos[0], pos[1]);
-      if (!ll) continue;
-      samples.push({ pos, v: e.axis === 'lon' ? ll[0] : ll[1] });
+      if (ll) samples.push({ pos, v: d.axis === 'lon' ? ll[0] : ll[1] });
     }
     if (samples.length < 2) continue;
-
-    const lenMm = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+    const a = samples[0].pos;
+    const b = samples[samples.length - 1].pos;
+    const lenMm = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const span = Math.abs(samples[samples.length - 1].v - samples[0].v);
     if (span <= 0) continue;
     const degPerMm = span / lenMm;
     const tickStep = ANGLE_STEPS_DEG.find((s) => s / degPerMm >= 5.5 * fs) ?? 10;
     const labelStep =
-      ANGLE_STEPS_DEG.find((s) => s >= tickStep * 3 && Math.abs(s / tickStep - Math.round(s / tickStep)) < 1e-6 && s / degPerMm >= 24 * fs) ??
-      tickStep * 5;
+      ANGLE_STEPS_DEG.find(
+        (s) => s >= tickStep * 3 && Math.abs(s / tickStep - Math.round(s / tickStep)) < 1e-6 && s / degPerMm >= 24 * fs,
+      ) ?? tickStep * 5;
 
     for (let i = 1; i < samples.length; i++) {
       const s0 = samples[i - 1];
@@ -355,62 +463,122 @@ function drawGraticuleTicks(p: Painter, ctx: MarginaliaContext): void {
         const t = (val - s0.v) / (s1.v - s0.v);
         const x = s0.pos[0] + (s1.pos[0] - s0.pos[0]) * t;
         const y = s0.pos[1] + (s1.pos[1] - s0.pos[1]) * t;
-        // Évite les graduations collées aux angles (coordonnées d'angle déjà inscrites)
-        const distA = Math.hypot(x - e.a[0], y - e.a[1]);
-        const distB = Math.hypot(x - e.b[0], y - e.b[1]);
-        if (distA < 3 * fs || distB < 3 * fs) continue;
+        if (Math.hypot(x - a[0], y - a[1]) < 3 * fs || Math.hypot(x - b[0], y - b[1]) < 3 * fs) continue;
 
         const isLabel = Math.abs(val / labelStep - Math.round(val / labelStep)) < 1e-6;
         const len = (isLabel ? 2.6 : 1.4) * fs;
-        p.line([[x, y], [x + e.inward[0] * len, y + e.inward[1] * len]], isLabel ? 0.25 : 0.18);
-
+        p.line([[x, y], [x + d.inward[0] * len, y + d.inward[1] * len]], isLabel ? 0.25 : 0.18);
         if (isLabel) {
-          const label = formatTickAngle(val, labelStep);
           const off = len + 0.6 * fs;
-          const tx = x + e.inward[0] * off;
-          const ty = y + e.inward[1] * off;
-          const align = e.labelSide === 'left' ? 'left' : e.labelSide === 'right' ? 'right' : 'center';
-          const base = e.labelSide === 'top' ? 'top' : e.labelSide === 'bottom' ? 'bottom' : 'middle';
-          p.text(tx, ty, label, 5.2, { align, base, halo: '#ffffff', color: INK_SOFT, italic: true });
+          p.text(x + d.inward[0] * off, y + d.inward[1] * off, formatTickAngle(val, labelStep), 5.2, {
+            align: d.side === 'left' ? 'left' : d.side === 'right' ? 'right' : 'center',
+            base: d.side === 'top' ? 'top' : d.side === 'bottom' ? 'bottom' : 'middle',
+            halo: '#ffffff',
+            color: INK_SOFT,
+            italic: true,
+          });
         }
       }
     }
   }
 }
 
-function drawCornerCoordinates(p: Painter, ctx: MarginaliaContext): void {
-  const { mapLeftMm: L, mapTopMm: T, mapWidthMm: W, mapHeightMm: H } = ctx.sheet;
+function drawCornerCoordinates(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
   const fs = p.fs;
-  const corners: Array<{ x: number; y: number; h: 'l' | 'r'; v: 't' | 'b' }> = [
-    { x: L, y: T, h: 'l', v: 't' },
-    { x: L + W, y: T, h: 'r', v: 't' },
-    { x: L, y: T + H, h: 'l', v: 'b' },
-    { x: L + W, y: T + H, h: 'r', v: 'b' },
+  const corners: Array<{ pt: MmPt | undefined; h: 'l' | 'r'; v: 't' | 'b'; ll: [number, number] | null }> = [
+    { pt: e.top[0], h: 'l', v: 't', ll: null },
+    { pt: e.top[e.top.length - 1], h: 'r', v: 't', ll: null },
+    { pt: e.bottom[0], h: 'l', v: 'b', ll: null },
+    { pt: e.bottom[e.bottom.length - 1], h: 'r', v: 'b', ll: null },
   ];
+  const s = ctx.mtm?.sheet;
   for (const c of corners) {
-    const ll = ctx.sheetMmToLonLat(c.x + (c.h === 'l' ? 0.01 : -0.01), c.y + (c.v === 't' ? 0.01 : -0.01));
-    if (!ll) continue;
-    const lonTxt = formatDms(ll[0], 'E', 'O');
-    const latTxt = formatDms(ll[1], 'N', 'S');
-    // Longitude : dans la marge, dans le prolongement vertical de l'angle
-    const ly = c.v === 't' ? c.y - 7.2 * fs : c.y + 7.2 * fs;
-    p.text(c.x, ly, lonTxt, 5.6, {
-      align: 'center',
-      base: c.v === 't' ? 'bottom' : 'top',
-      bold: true,
-    });
-    // Latitude : dans la marge latérale, dans le prolongement horizontal de l'angle
-    const lx = c.h === 'l' ? c.x - 1.2 * fs : c.x + 1.2 * fs;
-    p.text(lx, c.y + (c.v === 't' ? -1.0 : 1.0) * fs, latTxt, 5.6, {
+    if (!c.pt) continue;
+    c.ll = s
+      ? [c.h === 'l' ? s.west : s.east, c.v === 't' ? s.north : s.south]
+      : ctx.sheetMmToLonLat(c.pt[0] + (c.h === 'l' ? 0.01 : -0.01), c.pt[1] + (c.v === 't' ? 0.01 : -0.01));
+    if (!c.ll) continue;
+    const [x, y] = c.pt;
+    const ly = c.v === 't' ? y - 7.2 * fs : y + 7.2 * fs;
+    p.text(x, ly, formatDms(c.ll[0], 'E', 'O'), 5.6, { align: 'center', base: c.v === 't' ? 'bottom' : 'top', bold: true });
+    const lx = c.h === 'l' ? x - 1.2 * fs : x + 1.2 * fs;
+    p.text(lx, y + (c.v === 't' ? -1.0 : 1.0) * fs, formatDms(c.ll[1], 'N', 'S'), 5.6, {
       align: c.h === 'l' ? 'right' : 'left',
       base: c.v === 't' ? 'bottom' : 'top',
       bold: true,
     });
-    // Repère d'angle : court prolongement du filet dans la marge
     const dx = c.h === 'l' ? -1 : 1;
     const dy = c.v === 't' ? -1 : 1;
-    p.line([[c.x, c.y], [c.x + dx * 4 * fs, c.y]], 0.2);
-    p.line([[c.x, c.y], [c.x, c.y + dy * 4 * fs]], 0.2);
+    p.line([[x, y], [x + dx * 4 * fs, y]], 0.2);
+    p.line([[x, y], [x, y + dy * 4 * fs]], 0.2);
+  }
+}
+
+/** Valeur kilométrique « principale » (2 chiffres) et préfixe en exposant (centaines de km). */
+function gridKmParts(meters: number): { prefix: string; main: string } {
+  const km = Math.floor(Math.round(meters) / 1000);
+  return { prefix: String(Math.floor(km / 100)), main: String(km % 100).padStart(2, '0') };
+}
+
+/**
+ * Étiquettes du quadrillage UTM au droit du filet géographique (feuilles MTM), façon NGA :
+ * deux chiffres principaux, valeur complète (exposant + « 000m E./N. ») sur la première ligne.
+ */
+function drawGridNeatLabels(p: Painter, ctx: MarginaliaContext, e: NeatEdges, stepM = 1000): void {
+  const fs = p.fs;
+  const defs: Array<{ side: Side; pts: MmPt[]; axis: 0 | 1 }> = [
+    { side: 'top', pts: e.top, axis: 0 },
+    { side: 'bottom', pts: e.bottom, axis: 0 },
+    { side: 'left', pts: [...e.left].reverse(), axis: 1 },
+    { side: 'right', pts: [...e.right].reverse(), axis: 1 },
+  ];
+  for (const d of defs) {
+    const vals = d.pts.map((pt) => ctx.sheetMmToProjected(pt[0], pt[1])[d.axis]);
+    let first = true;
+    for (let i = 1; i < d.pts.length; i++) {
+      const v0 = vals[i - 1];
+      const v1 = vals[i];
+      const lo = Math.min(v0, v1);
+      const hi = Math.max(v0, v1);
+      for (let k = Math.ceil(lo / stepM); k * stepM < hi; k++) {
+        const v = k * stepM;
+        const t = (v - v0) / (v1 - v0);
+        const x = d.pts[i - 1][0] + (d.pts[i][0] - d.pts[i - 1][0]) * t;
+        const y = d.pts[i - 1][1] + (d.pts[i][1] - d.pts[i - 1][1]) * t;
+        const out: MmPt = d.side === 'top' ? [0, -1] : d.side === 'bottom' ? [0, 1] : d.side === 'left' ? [-1, 0] : [1, 0];
+        p.line([[x, y], [x + out[0] * 1.6 * fs, y + out[1] * 1.6 * fs]], 0.2);
+        const { prefix, main } = gridKmParts(v);
+        const bigPt = 7.2;
+        const smallPt = 4.6;
+        const bigW = p.w(main, bigPt, { bold: true });
+        if (d.side === 'top' || d.side === 'bottom') {
+          const ty = d.side === 'top' ? y - 2 * fs : y + 2 * fs;
+          const base = d.side === 'top' ? 'bottom' : 'top';
+          p.text(x, ty, main, bigPt, { bold: true, align: 'center', base });
+          if (first) {
+            p.text(x - bigW / 2 - 0.2 * fs, ty + (d.side === 'top' ? -1.4 : 0) * fs, prefix, smallPt, { align: 'right', base });
+            p.text(x + bigW / 2 + 0.2 * fs, ty + (d.side === 'top' ? -1.4 : 0) * fs, '000m E.', smallPt, { base });
+          }
+        } else {
+          const tx = d.side === 'left' ? x - 2.1 * fs : x + 2.1 * fs;
+          const align = d.side === 'left' ? 'right' : 'left';
+          if (first) {
+            // Valeur complète en ligne : exposant, chiffres principaux, « 000m N. »
+            const suf = '000m N.';
+            const sufW = p.w(suf, smallPt);
+            const preW = p.w(prefix, smallPt);
+            const total = preW + 0.2 * fs + bigW + 0.3 * fs + sufW;
+            const x0 = d.side === 'left' ? tx - total : tx;
+            p.text(x0, y - 1.2 * fs, prefix, smallPt, { base: 'middle' });
+            p.text(x0 + preW + 0.2 * fs, y, main, bigPt, { bold: true, base: 'middle' });
+            p.text(x0 + preW + 0.5 * fs + bigW, y + 0.4 * fs, suf, smallPt, { base: 'middle' });
+          } else {
+            p.text(tx, y, main, bigPt, { bold: true, align, base: 'middle' });
+          }
+        }
+        first = false;
+      }
+    }
   }
 }
 
@@ -418,11 +586,13 @@ function drawCornerCoordinates(p: Painter, ctx: MarginaliaContext): void {
 // 2. Bandeau supérieur et pied de feuille
 // ============================================================================
 
-function sheetIdentity(cfg: PrintLayoutConfig): Array<[string, string]> {
+function sheetIdentity(ctx: MarginaliaContext): Array<[string, string]> {
+  const cfg = ctx.config;
   const out: Array<[string, string]> = [];
   if (cfg.milEdition.trim()) out.push(['ÉDITION', cfg.milEdition.trim()]);
   if (cfg.milSeries.trim()) out.push(['SÉRIE', cfg.milSeries.trim()]);
-  if (cfg.milSheetNumber.trim()) out.push(['FEUILLE', cfg.milSheetNumber.trim()]);
+  const num = sheetNumberOf(ctx);
+  if (num) out.push(['FEUILLE', num]);
   return out;
 }
 
@@ -451,7 +621,7 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
 
   // Droite : édition, série, feuille
   let xr = R;
-  const ids = sheetIdentity(cfg);
+  const ids = sheetIdentity(ctx);
   for (let i = ids.length - 1; i >= 0; i--) {
     const [lab, val] = ids[i];
     p.text(xr, yBase, val, 9, { bold: true, align: 'right', base: 'alphabetic' });
@@ -478,7 +648,7 @@ function drawFooter(p: Painter, ctx: MarginaliaContext): void {
 
   const parts = [
     [cfg.mapTitle.trim().toUpperCase(), cfg.milCountry.trim().toUpperCase()].filter(Boolean).join(', '),
-    cfg.milSheetNumber.trim(),
+    sheetNumberOf(ctx),
     cfg.milSeries.trim(),
     cfg.milEdition.trim() ? `ÉDITION ${cfg.milEdition.trim()}` : '',
   ].filter(Boolean);
@@ -771,7 +941,21 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   };
 }
 
-// ----- Diagramme de déclinaison (Nord géographique / quadrillage / magnétique) -----
+// ----- Diagramme de déclinaison (façon NGA) -------------------------------------
+
+function arcPts(cx: number, cy: number, r: number, a0: number, a1: number): MmPt[] {
+  const out: MmPt[] = [];
+  const n = Math.max(4, Math.ceil(Math.abs(a1 - a0) / 2));
+  for (let i = 0; i <= n; i++) {
+    const a = (a0 + ((a1 - a0) * i) / n) * DEG;
+    out.push([cx + Math.sin(a) * r, cy - Math.cos(a) * r]);
+  }
+  return out;
+}
+
+function eastWest(deg: number): string {
+  return deg >= 0 ? 'EST' : 'OUEST';
+}
 
 function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null {
   const fs = p.fs;
@@ -779,81 +963,116 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
   const center = ctx.sheetMmToLonLat(sheet.mapLeftMm + sheet.mapWidthMm / 2, sheet.mapTopMm + sheet.mapHeightMm / 2);
   if (!center) return null;
   const [lon, lat] = center;
-  const conv = gridConvergenceDeg(lon, lat, ctx.projection.isUtm ? ctx.projection.zone : null);
+  const isUtm = ctx.projection.isUtm;
+  const conv = isUtm ? gridConvergenceDeg(lon, lat, ctx.projection.zone) : 0;
   const mag = declinationDeg(lon, lat, ctx.date);
 
   return {
     id: 'declination',
-    dropRank: 2,
-    width: 42 * fs,
+    dropRank: 3,
+    width: 72 * fs,
     draw: (x, y, w, h) => {
       const year = ctx.date.getFullYear();
-      let cy = blockTitle(p, x, y, w, `DÉCLINAISON ${year}`);
-      const textLines: string[] = [];
-      if (mag) {
-        const gm = mag.decl - conv;
-        textLines.push(`Nm/NG : ${formatAngleShort(mag.decl)} ${mag.decl >= 0 ? 'E' : 'O'} (${toMils(mag.decl)} ‰)`);
-        if (ctx.projection.isUtm) {
-          textLines.push(`Nq/NG : ${formatAngleShort(conv)} ${conv >= 0 ? 'E' : 'O'} (${toMils(conv)} ‰)`);
-          textLines.push(`Nm/Nq : ${formatAngleShort(gm)} ${gm >= 0 ? 'E' : 'O'} (${toMils(gm)} ‰)`);
-        }
-        const ann = mag.annual * 60;
-        textLines.push(`Variation annuelle : ${ann >= 0 ? '+' : '-'}${Math.abs(ann).toFixed(1).replace('.', ',')}' ${ann >= 0 ? 'E' : 'O'}`);
-        textLines.push(`Modèle ${mag.model.replace('WMM-', 'WMM ')} au centre de la feuille`);
-      } else {
-        textLines.push('Déclinaison indisponible');
-      }
+      const dw = 24 * fs;
+      const baseX = x + dw / 2;
+      const baseY = y + h - 1.5 * fs;
+      const len = h - 7 * fs;
 
-      const lineH = 5 * PT_TO_MM * fs + 0.7 * fs;
-      const textH = textLines.length * lineH;
-      const diagH = Math.max(8 * fs, h - (cy - y) - textH - 1.5 * fs);
-      const baseX = x + w / 2;
-      const baseY = cy + diagH;
-      const len = diagH - 3.2 * fs;
-
-      // Angles exagérés pour la lisibilité lorsqu'ils sont trop faibles
-      const minSep = 7;
+      // Angles affichés : exagérés lorsqu'ils sont trop faibles pour être lisibles
+      const minSep = 9;
       const show = (a: number) => (Math.abs(a) < 0.02 ? 0 : Math.sign(a) * Math.max(Math.abs(a), minSep));
-      let aGrid = ctx.projection.isUtm ? show(conv) : 0;
+      let aGrid = isUtm ? show(conv) : 0;
       let aMag = mag ? show(mag.decl) : 0;
-      if (mag && ctx.projection.isUtm && Math.abs(aMag - aGrid) < minSep) {
-        aMag = aGrid + (mag.decl - conv >= 0 ? minSep : -minSep);
-      }
-      if (aGrid === 0 && ctx.projection.isUtm && Math.abs(conv) >= 0.02) aGrid = Math.sign(conv) * minSep;
+      if (isUtm && Math.abs(conv) >= 0.02 && aGrid === 0) aGrid = Math.sign(conv) * minSep;
+      if (mag && isUtm && Math.abs(aMag - aGrid) < minSep) aMag = aGrid + (mag.decl - conv >= 0 ? minSep : -minSep);
       const exaggerated =
-        (mag && Math.abs(Math.abs(aMag) - Math.abs(mag.decl)) > 0.5) || Math.abs(Math.abs(aGrid) - Math.abs(conv)) > 0.5;
-
+        (mag !== null && Math.abs(Math.abs(aMag) - Math.abs(mag.decl)) > 0.5) || Math.abs(Math.abs(aGrid) - Math.abs(conv)) > 0.5;
       const tip = (a: number, l: number): MmPt => [baseX + Math.sin(a * DEG) * l, baseY - Math.cos(a * DEG) * l];
 
-      // Nord géographique : filet + étoile
+      // Nord géographique (étoile)
       const tTop = tip(0, len);
-      p.line([[baseX, baseY], tTop], 0.25);
-      drawStar(p, tTop[0], tTop[1] - 1.3 * fs, 1.2 * fs);
-      p.text(tTop[0], tTop[1] - 2.9 * fs, 'NG', 5, { align: 'center', base: 'bottom', bold: true });
+      p.line([[baseX, baseY], tTop], 0.3);
+      drawStar(p, tTop[0], tTop[1] - 1.4 * fs, 1.3 * fs);
 
-      if (ctx.projection.isUtm) {
-        const g = tip(aGrid, len * 0.92);
-        p.line([[baseX, baseY], g], 0.25, BLUE);
-        p.text(g[0] + (aGrid >= 0 ? 0.8 : -0.8) * fs, g[1] - 0.4 * fs, 'Nq', 5, { align: aGrid >= 0 ? 'left' : 'right', base: 'bottom', bold: true, color: BLUE });
+      // Nord du quadrillage
+      if (isUtm) {
+        const g = tip(aGrid, len * 0.95);
+        p.line([[baseX, baseY], g], 0.3);
+        p.text(g[0], g[1] - 0.6 * fs, 'Nq', 5.6, { align: 'center', base: 'bottom', bold: true });
+        const arc = arcPts(baseX, baseY, len * 0.38, 0, aGrid);
+        p.line(arc, 0.15);
+        const mid = arc[Math.floor(arc.length / 2)];
+        const side = aGrid >= 0 ? 1 : -1;
+        p.text(mid[0] + side * 0.8 * fs, mid[1], formatAngleShort(conv), 4.4, { align: side > 0 ? 'left' : 'right', base: 'bottom' });
+        p.text(mid[0] + side * 0.8 * fs, mid[1] + 0.3 * fs, `${toMils(conv)} ‰`, 4.4, { align: side > 0 ? 'left' : 'right', base: 'top' });
       }
+
+      // Nord magnétique (demi-flèche)
       if (mag) {
-        const m = tip(aMag, len * 0.84);
-        p.line([[baseX, baseY], m], 0.25);
-        // Demi-flèche magnétique
-        const back = tip(aMag, len * 0.84 - 2.4 * fs);
-        const perp: MmPt = [Math.cos(aMag * DEG) * 0.9 * fs, Math.sin(aMag * DEG) * 0.9 * fs];
-        p.poly([m, back, [back[0] + perp[0] * (aMag >= 0 ? -1 : 1), back[1] + perp[1] * (aMag >= 0 ? -1 : 1)]], { fill: INK, stroke: INK, lw: 0.1 });
-        p.text(m[0] + (aMag >= 0 ? 0.8 : -0.8) * fs, m[1], 'Nm', 5, { align: aMag >= 0 ? 'left' : 'right', base: 'middle', bold: true });
-      }
-      if (exaggerated) {
-        p.text(x + w / 2, baseY + 0.5 * fs, '(angles non à l’échelle)', 4.4, { align: 'center', base: 'top', italic: true, color: INK_SOFT });
+        const m = tip(aMag, len * 0.82);
+        p.line([[baseX, baseY], m], 0.3);
+        const back = tip(aMag, len * 0.82 - 2.6 * fs);
+        const s = aMag >= 0 ? -1 : 1;
+        const perp: MmPt = [Math.cos(aMag * DEG) * 1 * fs * s, Math.sin(aMag * DEG) * 1 * fs * s];
+        p.poly([m, back, [back[0] + perp[0], back[1] + perp[1]]], { fill: INK, stroke: INK, lw: 0.1 });
+        p.text(m[0] + (aMag >= 0 ? 0.9 : -0.9) * fs, m[1] + 0.6 * fs, 'Nm', 5.6, { align: aMag >= 0 ? 'left' : 'right', base: 'middle', bold: true });
+        const gm = mag.decl - conv;
+        const arc = arcPts(baseX, baseY, len * 0.6, isUtm ? aGrid : 0, aMag);
+        p.line(arc, 0.15);
+        const mid = arc[Math.floor(arc.length / 2)];
+        const side = aMag - (isUtm ? aGrid : 0) >= 0 ? 1 : -1;
+        p.text(mid[0] + side * 0.8 * fs, mid[1], formatAngleShort(isUtm ? gm : mag.decl), 4.4, { align: side > 0 ? 'left' : 'right', base: 'bottom' });
+        p.text(mid[0] + side * 0.8 * fs, mid[1] + 0.3 * fs, `${toMils(isUtm ? gm : mag.decl)} ‰`, 4.4, { align: side > 0 ? 'left' : 'right', base: 'top' });
       }
 
-      let ty = baseY + 2.6 * fs;
-      for (const l of textLines) {
-        p.text(x + w / 2, ty, truncateToWidth(l, 5 * fs, w), 5, { align: 'center', base: 'top' });
-        ty += lineH;
+      // Texte explicatif et règles de conversion
+      const tx = x + dw + 2 * fs;
+      const tw = x + w - tx;
+      const lh = 4.8 * PT_TO_MM * fs + 0.55 * fs;
+      let cy = y;
+      const para = (s: string, opts: Omit<MgText, 'k' | 'x' | 'y' | 's' | 'pt'> = {}) => {
+        for (const l of wrapText(s, 4.8 * fs, tw, { bold: opts.bold })) {
+          p.text(tx, cy, l, 4.8, { base: 'top', ...opts });
+          cy += lh;
+        }
+        cy += 0.6 * fs;
+      };
+      if (!mag) {
+        para('DÉCLINAISON MAGNÉTIQUE INDISPONIBLE POUR CETTE DATE.');
+        return;
       }
+      const gm = mag.decl - conv;
+      const ref = isUtm ? 'Nq' : 'NG';
+      const ann = mag.annual * 60;
+      para(
+        `DÉCLINAISON MAGNÉTIQUE ${year} AU CENTRE DE LA FEUILLE : ${formatAngleShort(mag.decl)} ${eastWest(mag.decl)} (${toMils(mag.decl)} ‰). ` +
+          `VARIATION ANNUELLE : ${Math.abs(ann).toFixed(1).replace('.', ',')}' ${eastWest(ann)}.`,
+        { bold: true },
+      );
+      if (isUtm) {
+        para(`CONVERGENCE DU QUADRILLAGE AU CENTRE DE LA FEUILLE : ${formatAngleShort(conv)} ${eastWest(conv)} (${toMils(conv)} ‰).`);
+        para(`ANGLE Nq-Nm : ${formatAngleShort(gm)} ${eastWest(gm)} (${toMils(gm)} ‰).`, { bold: true });
+      }
+      const add = (isUtm ? gm : mag.decl) >= 0;
+      const target = isUtm ? 'UN GISEMENT' : 'UN AZIMUT GÉOGRAPHIQUE';
+      const boxes = [
+        `POUR CONVERTIR UN AZIMUT MAGNÉTIQUE EN ${target.replace('UN ', '')}, ${add ? 'AJOUTER' : 'RETRANCHER'} L'ANGLE ${ref}-Nm.`,
+        `POUR CONVERTIR ${target} EN AZIMUT MAGNÉTIQUE, ${add ? 'RETRANCHER' : 'AJOUTER'} L'ANGLE ${ref}-Nm.`,
+      ];
+      for (const b of boxes) {
+        const lines = wrapText(b, 4.6 * fs, tw - 2 * fs);
+        const bh = lines.length * (4.6 * PT_TO_MM * fs + 0.5 * fs) + 1.2 * fs;
+        if (cy + bh > y + h - 3 * fs) break;
+        p.rect(tx, cy, tw, bh, { stroke: INK, lw: 0.2 });
+        let ly = cy + 0.7 * fs;
+        for (const l of lines) {
+          p.text(tx + tw / 2, ly, l, 4.6, { align: 'center', base: 'top' });
+          ly += 4.6 * PT_TO_MM * fs + 0.5 * fs;
+        }
+        cy += bh + 1 * fs;
+      }
+      const foot = `Modèle ${mag.model.replace('WMM-', 'WMM ')}${exaggerated ? ' — angles non à l’échelle' : ''}.`;
+      p.text(tx, y + h, truncateToWidth(foot, 4.2 * fs, tw), 4.2, { base: 'bottom', italic: true, color: INK_SOFT });
     },
   };
 }
@@ -868,7 +1087,7 @@ function drawStar(p: Painter, cx: number, cy: number, r: number): void {
   p.poly(pts, { fill: INK, stroke: INK, lw: 0.05 });
 }
 
-// ----- Référence de carroyage MGRS ---------------------------------------------
+// ----- Référence de carroyage (encadré NGA) -------------------------------------
 
 function parseMgrs(s: string): { gzd: string; sq: string; e: string; n: string } | null {
   const m = /^(\d{1,2}[C-X])([A-Z]{2})(\d*)$/.exec(s.replace(/\s+/g, ''));
@@ -882,8 +1101,12 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
   if (!ctx.projection.isUtm) return null;
   const fs = p.fs;
   const { sheet, config: cfg } = ctx;
-  const precision = cfg.scaleDenominator <= 15000 ? 4 : cfg.scaleDenominator <= 150000 ? 3 : 2;
-  const center = ctx.sheetMmToLonLat(sheet.mapLeftMm + sheet.mapWidthMm / 2, sheet.mapTopMm + sheet.mapHeightMm / 2);
+  const precision = cfg.scaleDenominator <= 15000 ? 4 : 3;
+  const L = sheet.mapLeftMm;
+  const T = sheet.mapTopMm;
+  const W = sheet.mapWidthMm;
+  const H = sheet.mapHeightMm;
+  const center = ctx.sheetMmToLonLat(L + W / 2, T + H / 2);
   if (!center) return null;
   let sample: ReturnType<typeof parseMgrs> = null;
   try {
@@ -892,80 +1115,154 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
     sample = null;
   }
   if (!sample) return null;
+  const smp = sample;
 
-  // Inventaire des zones et carrés de 100 km présents dans l'emprise
-  const squares = new Map<string, Set<string>>();
-  for (let i = 0; i <= 6; i++) {
-    for (let j = 0; j <= 6; j++) {
-      const ll = ctx.sheetMmToLonLat(
-        sheet.mapLeftMm + (sheet.mapWidthMm * i) / 6,
-        sheet.mapTopMm + (sheet.mapHeightMm * j) / 6,
-      );
-      if (!ll) continue;
+  // Limites de carrés de 100 km traversant le cadre et lettres de chaque sous-cellule
+  const [eMin, nMax] = ctx.sheetMmToProjected(L, T);
+  const [eMax, nMin] = ctx.sheetMmToProjected(L + W, T + H);
+  const eLines: number[] = [];
+  const nLines: number[] = [];
+  for (let v = Math.ceil(eMin / 100000) * 100000; v < eMax; v += 100000) eLines.push(v);
+  for (let v = Math.ceil(nMin / 100000) * 100000; v < nMax; v += 100000) nLines.push(v);
+  const eCuts = [eMin, ...eLines, eMax];
+  const nCuts = [nMax, ...[...nLines].reverse(), nMin];
+  const cells: Array<{ c: number; r: number; sq: string }> = [];
+  for (let r = 0; r < nCuts.length - 1; r++) {
+    for (let c = 0; c < eCuts.length - 1; c++) {
+      const xm = L + (((eCuts[c] + eCuts[c + 1]) / 2 - eMin) / (eMax - eMin)) * W;
+      const ym = T + ((nMax - (nCuts[r] + nCuts[r + 1]) / 2) / (nMax - nMin)) * H;
+      const ll = ctx.sheetMmToLonLat(xm, ym);
+      let sq = '';
       try {
-        const r = parseMgrs(toMgrs(ll, 0));
-        if (!r) continue;
-        if (!squares.has(r.gzd)) squares.set(r.gzd, new Set());
-        squares.get(r.gzd)!.add(r.sq);
+        sq = ll ? (parseMgrs(toMgrs(ll, 0))?.sq ?? '') : '';
       } catch {
-        /* hors domaine MGRS */
+        sq = '';
       }
+      cells.push({ c, r, sq });
     }
   }
 
-  const unitLabel = precision === 4 ? '10 m' : precision === 3 ? '100 m' : '1 km';
+  const unit = precision === 4 ? '10 M' : '100 M';
   return {
     id: 'gridref',
-    dropRank: 3,
-    width: 54 * fs,
+    dropRank: 4,
+    width: 86 * fs,
     draw: (x, y, w, h) => {
-      let cy = blockTitle(p, x, y, w, 'RÉFÉRENCE DE CARROYAGE');
-      const lh = 5 * PT_TO_MM * fs + 0.75 * fs;
+      p.rect(x, y, w, h, { stroke: INK, lw: 0.3 });
+      const lw = w * 0.4;
+      p.line([[x + lw, y], [x + lw, y + h]], 0.3);
+      const h1 = h * 0.44;
+      const h2 = h * 0.34;
+      p.line([[x, y + h1], [x + lw, y + h1]], 0.2);
+      p.line([[x, y + h1 + h2], [x + lw, y + h1 + h2]], 0.2);
+      const titleStyle = { bold: true, align: 'center' as const, base: 'top' as const };
+      /** Titre de cellule centré, sur deux lignes au besoin ; renvoie l'ordonnée sous le titre. */
+      const cellTitle = (ty: number, txt: string): number => {
+        const lines = wrapText(txt, 4.2 * fs, lw - 2 * fs, { bold: true });
+        lines.forEach((l, i) => p.text(x + lw / 2, ty + i * (4.2 * PT_TO_MM * fs + 0.4 * fs), l, 4.2, titleStyle));
+        return ty + lines.length * (4.2 * PT_TO_MM * fs + 0.4 * fs);
+      };
 
-      // Désignation des zones et carrés de 100 000 m (cases encadrées)
-      p.text(x, cy, 'Zone et carrés de 100 000 m :', 5, { base: 'top', italic: true, color: INK_SOFT });
-      cy += lh;
-      let bx = x;
-      const boxH = 4.2 * fs;
-      for (const [gzd, sqs] of squares) {
-        const gw = p.w(gzd, 7, { bold: true }) + 2.4 * fs;
-        p.rect(bx, cy, gw, boxH, { stroke: INK, lw: 0.2 });
-        p.text(bx + gw / 2, cy + boxH / 2, gzd, 7, { bold: true, align: 'center', base: 'middle' });
-        bx += gw + 1 * fs;
-        for (const sq of [...sqs].sort()) {
-          const sw = p.w(sq, 7, { bold: true }) + 2.4 * fs;
-          if (bx + sw > x + w) break;
-          p.rect(bx, cy, sw, boxH, { stroke: INK, lw: 0.2, fill: '#ececec' });
-          p.text(bx + sw / 2, cy + boxH / 2, sq, 7, { bold: true, align: 'center', base: 'middle' });
-          bx += sw + 1 * fs;
+      // 1. Exemple de carré de 1 000 m
+      const sqTop = cellTitle(y + 0.9 * fs, 'EXEMPLE DE CARRÉ DE 1 000 M') + 2 * fs;
+      const sqSize = Math.max(4 * fs, Math.min(lw * 0.5, y + h1 - sqTop - 4.4 * fs));
+      const sqX = x + (lw - sqSize) / 2 - 1.5 * fs;
+      const ext = 1.4 * fs;
+      p.line([[sqX - ext, sqTop], [sqX + sqSize + ext, sqTop]], 0.2);
+      p.line([[sqX - ext, sqTop + sqSize], [sqX + sqSize + ext, sqTop + sqSize]], 0.2);
+      p.line([[sqX, sqTop - ext], [sqX, sqTop + sqSize + ext]], 0.2);
+      p.line([[sqX + sqSize, sqTop - ext], [sqX + sqSize, sqTop + sqSize + ext]], 0.2);
+      const e2 = parseInt(smp.e.slice(0, 2), 10);
+      const n2 = parseInt(smp.n.slice(0, 2), 10);
+      const fx = parseInt(smp.e.slice(2) || '5', 10) / 10 ** Math.max(1, smp.e.length - 2);
+      const fy = parseInt(smp.n.slice(2) || '5', 10) / 10 ** Math.max(1, smp.n.length - 2);
+      const ptx = sqX + fx * sqSize;
+      const pty = sqTop + sqSize - fy * sqSize;
+      p.text(ptx, pty, '×', 6, { align: 'center', base: 'middle', bold: true });
+      p.text(ptx + 1.4 * fs, pty - 0.6 * fs, 'Point', 4.4, { base: 'bottom', italic: true });
+      const two = (v: number) => String(((v % 100) + 100) % 100).padStart(2, '0');
+      p.text(sqX, sqTop + sqSize + ext + 0.4 * fs, two(e2), 5, { align: 'center', base: 'top' });
+      p.text(sqX + sqSize, sqTop + sqSize + ext + 0.4 * fs, two(e2 + 1), 5, { align: 'center', base: 'top' });
+      p.text(sqX + sqSize + ext + 0.6 * fs, sqTop + sqSize, two(n2), 5, { base: 'middle' });
+      p.text(sqX + sqSize + ext + 0.6 * fs, sqTop, two(n2 + 1), 5, { base: 'middle' });
+
+      // 2. Identification des carrés de 100 000 m
+      const y2 = y + h1;
+      const by = cellTitle(y2 + 0.9 * fs, 'IDENTIFICATION DU CARRÉ DE 100 000 M') + 0.8 * fs;
+      const boxW = lw * 0.62;
+      const boxH = Math.max(3 * fs, y2 + h2 - by - 3 * fs);
+      const bx = x + (lw - boxW) / 2;
+      const cxOf = (e: number) => bx + ((e - eMin) / (eMax - eMin)) * boxW;
+      const cyOf = (n: number) => by + ((nMax - n) / (nMax - nMin)) * boxH;
+      for (const ev of eLines) {
+        const lx = cxOf(ev);
+        p.line([[lx, by], [lx, by + boxH]], 0.3);
+        const { prefix, main } = gridKmParts(ev);
+        p.text(lx, by + boxH + 0.4 * fs, main, 5, { align: 'left', base: 'top' });
+        p.text(lx - 0.2 * fs, by + boxH + 0.1 * fs, prefix, 3.8, { align: 'right', base: 'top' });
+      }
+      for (const nv of nLines) {
+        const ly = cyOf(nv);
+        p.line([[bx, ly], [bx + boxW, ly]], 0.3);
+        const { prefix, main } = gridKmParts(nv);
+        p.text(bx + boxW + 0.6 * fs, ly, `${prefix}${main}`, 4.4, { base: 'middle' });
+      }
+      for (const cell of cells) {
+        const cx0 = cxOf(eCuts[cell.c]);
+        const cx1 = cxOf(eCuts[cell.c + 1]);
+        const cy0 = cyOf(nCuts[cell.r]);
+        const cy1 = cyOf(nCuts[cell.r + 1]);
+        if (cx1 - cx0 < 3 * fs || cy1 - cy0 < 2.5 * fs) continue;
+        p.text((cx0 + cx1) / 2, (cy0 + cy1) / 2, cell.sq, 7.5, { align: 'center', base: 'middle', bold: true });
+      }
+
+      // 3. Désignation de la zone
+      const y3 = y + h1 + h2;
+      const h3 = h - h1 - h2;
+      cellTitle(y3 + 0.9 * fs, 'DÉSIGNATION DE LA ZONE');
+      p.text(x + lw / 2, y3 + h3 / 2 + 1.6 * fs, smp.gzd, 8.5, { align: 'center', base: 'middle', bold: true });
+
+      // Colonne droite : mode opératoire
+      const rx = x + lw + 2 * fs;
+      const rw = w - lw - 4 * fs;
+      const lh = 4.6 * PT_TO_MM * fs + 0.5 * fs;
+      let cy = y + 0.9 * fs;
+      const title = `RÉFÉRENCE À ${unit}`;
+      p.text(rx + rw / 2, cy, title, 5, { align: 'center', base: 'top', bold: true });
+      const tw = p.w(title, 5, { bold: true });
+      p.line([[rx + rw / 2 - tw / 2, cy + 5 * PT_TO_MM * fs + 0.3 * fs], [rx + rw / 2 + tw / 2, cy + 5 * PT_TO_MM * fs + 0.3 * fs]], 0.15);
+      cy += 5 * PT_TO_MM * fs + 1.4 * fs;
+      const write = (s: string, indent = 0) => {
+        for (const l of wrapText(s, 4.6 * fs, rw - indent)) {
+          p.text(rx + indent, cy, l, 4.6, { base: 'top' });
+          cy += lh;
         }
-        bx += 2 * fs;
-      }
-      cy += boxH + 1.6 * fs;
-
-      // Exemple de lecture (point au centre de la feuille)
-      p.text(x, cy, `EXEMPLE — centre de la feuille, précision ${unitLabel} :`, 5, { base: 'top', bold: true });
-      cy += lh;
-      const steps = [
-        `1. Abscisse (ligne verticale à gauche + estimation) : ${sample.e}`,
-        `2. Ordonnée (ligne horizontale au-dessous + estimation) : ${sample.n}`,
-        `3. Référence dans le carré : ${sample.sq} ${sample.e} ${sample.n}`,
-      ];
-      for (const s of steps) {
-        if (cy + lh > y + h - lh * 1.4) break;
-        p.text(x, cy, truncateToWidth(s, 5 * fs, w), 5, { base: 'top' });
-        cy += lh;
-      }
-      const full = `${sample.gzd} ${sample.sq} ${sample.e} ${sample.n}`;
-      const fw = p.w(full, 7, { bold: true }) + 3 * fs;
-      p.rect(x, cy + 0.2 * fs, fw, 4.2 * fs, { stroke: INK, lw: 0.25 });
-      p.text(x + fw / 2, cy + 2.3 * fs, full, 7, { bold: true, align: 'center', base: 'middle' });
-      p.text(x + fw + 1.5 * fs, cy + 2.3 * fs, 'référence complète', 4.8, { base: 'middle', italic: true, color: INK_SOFT });
+      };
+      const example = (s: string) => {
+        p.text(rx + rw / 2, cy + 0.2 * fs, `Exemple : ${s}`, 5.2, { align: 'center', base: 'top', bold: true });
+        cy += 5.2 * PT_TO_MM * fs + 1.2 * fs;
+      };
+      const rule = () => {
+        p.line([[rx, cy], [rx + rw, cy]], 0.2);
+        cy += 1 * fs;
+      };
+      const tenths = precision === 4 ? 'centièmes' : 'dixièmes';
+      p.text(rx, cy, '1.', 4.6, { base: 'top' });
+      write(`Lire le nombre principal de la ligne VERTICALE à gauche du point et estimer les ${tenths} jusqu’au point.`, 2.6 * fs);
+      p.text(rx, cy, '2.', 4.6, { base: 'top' });
+      write(`Lire le nombre principal de la ligne HORIZONTALE au-dessous du point et estimer les ${tenths} jusqu’au point.`, 2.6 * fs);
+      example(`${smp.e}${smp.n}`);
+      rule();
+      write('Au-delà d’une limite de carré de 100 000 m, préfixer l’identification du carré dans lequel se trouve le point.');
+      example(`${smp.sq}${smp.e}${smp.n}`);
+      rule();
+      write('Hors de la zone de désignation, préfixer la désignation de zone.');
+      example(`${smp.gzd}${smp.sq}${smp.e}${smp.n}`);
     },
   };
 }
 
-// ----- Guide des pentes ------------------------------------------------------
+// ----- Guide des pentes (façon NGA) ---------------------------------------------
 
 function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null {
   const cfg = ctx.config;
@@ -973,39 +1270,400 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null 
   const fs = p.fs;
   const CI = cfg.milContourInterval;
   const scale = cfg.scaleDenominator;
-  const distMm = (deg: number) => ((CI / Math.tan(deg * DEG)) * 1000) / scale;
-  const candidates = [0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45];
+  /** Écart papier (mm) entre deux courbes maîtresses (5 équidistances) pour une pente en %. */
+  const widthAC = (pct: number) => ((5 * CI) / (pct / 100) / scale) * 1000;
+  const candidates = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100];
 
   return {
     id: 'slope',
-    dropRank: 4,
-    width: 40 * fs,
+    dropRank: 6,
+    width: 42 * fs,
     draw: (x, y, w, h) => {
       let cy = blockTitle(p, x, y, w, 'GUIDE DES PENTES');
-      p.text(x + w / 2, cy, 'écart entre deux courbes consécutives', 4.6, { align: 'center', base: 'top', italic: true, color: INK_SOFT });
-      cy += 4.6 * PT_TO_MM * fs + 3.2 * fs;
-      const bottomPad = 6.2 * fs;
-      const maxH = y + h - cy - bottomPad;
-      const slopes = candidates.filter((d) => distMm(d) <= maxH && distMm(d) >= 0.5 * fs).slice(0, 10);
-      if (slopes.length < 2) {
-        p.text(x + w / 2, cy + 2 * fs, 'Non représentable à cette échelle', 5, { align: 'center', base: 'top', italic: true });
+      p.text(x + 1 * fs, cy, 'POURCENTAGE', 3.8, { base: 'top' });
+      p.text(x + w - 1 * fs, cy, 'DEGRÉ', 3.8, { base: 'top', align: 'right' });
+      cy += 3.8 * PT_TO_MM * fs + 1.6 * fs;
+      const gx = x + 7 * fs;
+      const gW = w - 14 * fs;
+      const yb = y + h - 7.6 * fs;
+      const startIdx = candidates.findIndex((c) => widthAC(c) <= gW);
+      if (startIdx < 0 || yb - cy < 8 * fs) {
+        p.text(x + w / 2, cy + 2 * fs, 'Non représentable à cette échelle', 4.6, { align: 'center', base: 'top', italic: true });
         return;
       }
-      const baseY = cy + maxH;
-      const x0 = x + 4 * fs;
-      const step = (w - 8 * fs) / (slopes.length - 1);
-      const tops: MmPt[] = [];
-      slopes.forEach((d, i) => {
-        const lx = x0 + i * step;
-        const top = baseY - distMm(d);
-        p.line([[lx, baseY], [lx, top]], 0.18);
-        tops.push([lx, top]);
-        p.text(lx, baseY + 0.8 * fs, `${String(d).replace('.', ',')}°`, 4.6, { align: 'center', base: 'top' });
-        const pct = Math.round(Math.tan(d * DEG) * 100);
-        p.text(lx, baseY + 3.2 * fs, `${pct}%`, 4.2, { align: 'center', base: 'top', color: INK_SOFT });
+      const rows = candidates.slice(startIdx, startIdx + 11).filter((c) => widthAC(c) >= 1.2 * fs);
+      if (rows.length < 3) {
+        p.text(x + w / 2, cy + 2 * fs, 'Non représentable à cette échelle', 4.6, { align: 'center', base: 'top', italic: true });
+        return;
+      }
+      const rowY = (i: number) => yb - (i * (yb - cy)) / (rows.length - 1);
+      rows.forEach((pct, i) => {
+        const ry = rowY(i);
+        const wr = widthAC(pct);
+        p.line([[gx, ry], [gx + wr, ry]], 0.15);
+        p.text(gx - 1 * fs, ry, `${pct}%`, 4.2, { align: 'right', base: 'middle' });
+        const deg = Math.atan(pct / 100) / DEG;
+        p.text(gx + gW + 1 * fs, ry, `${deg.toFixed(1).replace('.', ',')}°`, 4.2, { base: 'middle' });
       });
-      p.line([[x0, baseY], [x0 + step * (slopes.length - 1), baseY]], 0.25);
-      p.line(tops, 0.2, BROWN);
+      p.line([[gx, rowY(0)], [gx, rowY(rows.length - 1)]], 0.2);
+      for (let k = 1; k <= 5; k++) {
+        p.line(rows.map((pct, i) => [gx + (widthAC(pct) * k) / 5, rowY(i)] as MmPt), k === 5 ? 0.22 : 0.12);
+      }
+      const w0 = widthAC(rows[0]);
+      const lblY = yb + 0.7 * fs;
+      p.text(gx, lblY, 'A', 4.4, { align: 'center', base: 'top', bold: true });
+      p.text(gx + w0 / 5, lblY, 'B', 4.4, { align: 'center', base: 'top', bold: true });
+      p.text(gx + w0, lblY, 'C', 4.4, { align: 'center', base: 'top', bold: true });
+      p.text(x, y + h - 2.6 * fs, 'AB : écart horizontal entre deux courbes', 3.8, { base: 'bottom' });
+      p.text(x, y + h, 'AC : écart horizontal entre deux courbes maîtresses', 3.8, { base: 'bottom' });
+    },
+  };
+}
+
+// ----- Guide des altitudes ------------------------------------------------------
+
+function niceStep(raw: number): number {
+  const pow = 10 ** Math.floor(Math.log10(Math.max(1e-6, raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (raw <= m * pow) return m * pow;
+  return 10 * pow;
+}
+
+/** Segments d'isoligne (marching squares) chaînés en polylignes. */
+function contourPolylines(
+  values: Float32Array,
+  cols: number,
+  rows: number,
+  t: number,
+  at: (i: number, j: number) => MmPt,
+): MmPt[][] {
+  const v = (i: number, j: number) => values[j * cols + i];
+  const lerp = (p0: MmPt, p1: MmPt, a: number, b: number): MmPt => {
+    const k = a === b ? 0.5 : (t - a) / (b - a);
+    return [p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k];
+  };
+  const segs: Array<[MmPt, MmPt]> = [];
+  for (let j = 0; j < rows - 1; j++) {
+    for (let i = 0; i < cols - 1; i++) {
+      const a = v(i, j);
+      const b = v(i + 1, j);
+      const c = v(i + 1, j + 1);
+      const d = v(i, j + 1);
+      if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c) || Number.isNaN(d)) continue;
+      const idx = (a >= t ? 8 : 0) | (b >= t ? 4 : 0) | (c >= t ? 2 : 0) | (d >= t ? 1 : 0);
+      if (idx === 0 || idx === 15) continue;
+      const pa = at(i, j);
+      const pb = at(i + 1, j);
+      const pc = at(i + 1, j + 1);
+      const pd = at(i, j + 1);
+      const top = () => lerp(pa, pb, a, b);
+      const right = () => lerp(pb, pc, b, c);
+      const bottom = () => lerp(pd, pc, d, c);
+      const left = () => lerp(pa, pd, a, d);
+      switch (idx) {
+        case 1: case 14: segs.push([left(), bottom()]); break;
+        case 2: case 13: segs.push([bottom(), right()]); break;
+        case 3: case 12: segs.push([left(), right()]); break;
+        case 4: case 11: segs.push([top(), right()]); break;
+        case 6: case 9: segs.push([top(), bottom()]); break;
+        case 7: case 8: segs.push([left(), top()]); break;
+        case 5: segs.push([left(), top()], [bottom(), right()]); break;
+        case 10: segs.push([top(), right()], [left(), bottom()]); break;
+      }
+    }
+  }
+  // Chaînage des segments par extrémités communes
+  const key = (q: MmPt) => `${q[0].toFixed(3)},${q[1].toFixed(3)}`;
+  const byEnd = new Map<string, number[]>();
+  segs.forEach((s, k) => {
+    for (const q of s) {
+      const kk = key(q);
+      const arr = byEnd.get(kk);
+      if (arr) arr.push(k);
+      else byEnd.set(kk, [k]);
+    }
+  });
+  const used = new Uint8Array(segs.length);
+  const lines: MmPt[][] = [];
+  for (let k = 0; k < segs.length; k++) {
+    if (used[k]) continue;
+    used[k] = 1;
+    const line: MmPt[] = [segs[k][0], segs[k][1]];
+    for (const dir of [1, -1]) {
+      for (;;) {
+        const endPt = dir === 1 ? line[line.length - 1] : line[0];
+        const next = (byEnd.get(key(endPt)) ?? []).find((n) => !used[n]);
+        if (next === undefined) break;
+        used[next] = 1;
+        const s = segs[next];
+        const other = key(s[0]) === key(endPt) ? s[1] : s[0];
+        if (dir === 1) line.push(other);
+        else line.unshift(other);
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function miniBox(ctx: MarginaliaContext, x: number, y: number, w: number, h: number): { bx: number; by: number; bw: number; bh: number } {
+  const aspect = ctx.sheet.mapWidthMm / ctx.sheet.mapHeightMm;
+  let bw = w;
+  let bh = bw / aspect;
+  if (bh > h) {
+    bh = h;
+    bw = bh * aspect;
+  }
+  return { bx: x + (w - bw) / 2, by: y, bw, bh };
+}
+
+function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
+  const fs = p.fs;
+  const { sheet } = ctx;
+  return {
+    id: 'elevation',
+    dropRank: 5,
+    width: 50 * fs,
+    draw: (x, y, w, h) => {
+      const cy = blockTitle(p, x, y, w, 'GUIDE DES ALTITUDES');
+      const legendH = 7.5 * fs;
+      const { bx, by, bw, bh } = miniBox(ctx, x + 5 * fs, cy, w - 7 * fs, h - (cy - y) - legendH - 3.4 * fs);
+      const g = ctx.data?.elevation ?? null;
+      if (!g) {
+        p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
+        p.text(bx + bw / 2, by + bh / 2, ctx.data ? 'Altitudes indisponibles' : 'Chargement des altitudes…', 4.6, {
+          align: 'center',
+          base: 'middle',
+          italic: true,
+          color: INK_SOFT,
+        });
+        return;
+      }
+
+      // Classes haut / moyen / bas (seuils arrondis aux tertiles)
+      const sorted = Array.from(g.values).filter((v) => !Number.isNaN(v) && v > 0).sort((a, b) => a - b);
+      const q = (f: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))] : 0);
+      const step = niceStep(Math.max(1, (g.max - Math.max(0, g.min)) / 12));
+      let t1 = Math.round(q(1 / 3) / step) * step;
+      let t2 = Math.round(q(2 / 3) / step) * step;
+      if (t2 <= t1) t2 = t1 + step;
+      if (t1 <= 0) t1 = step;
+      const cls = (v: number) => (Number.isNaN(v) ? -1 : v <= 0 ? 3 : v >= t2 ? 0 : v >= t1 ? 1 : 2);
+      const fills = ['#9a9a9a', '#d4d4d4', '#ffffff', '#9fc4e6'];
+      const cw = bw / g.cols;
+      const ch = bh / g.rows;
+      for (let j = 0; j < g.rows; j++) {
+        let i = 0;
+        while (i < g.cols) {
+          const k = cls(g.values[j * g.cols + i]);
+          let i2 = i + 1;
+          while (i2 < g.cols && cls(g.values[j * g.cols + i2]) === k) i2++;
+          if (k === 0 || k === 1 || k === 3) {
+            p.rect(bx + i * cw, by + j * ch, (i2 - i) * cw + 0.02, ch + 0.02, { fill: fills[k], lw: 0 });
+          }
+          i = i2;
+        }
+      }
+      const at = (i: number, j: number): MmPt => [bx + (i + 0.5) * cw, by + (j + 0.5) * ch];
+      for (const t of [t1, t2]) {
+        for (const line of contourPolylines(g.values, g.cols, g.rows, t, at)) {
+          if (line.length > 1) p.line(line, 0.18);
+        }
+      }
+
+      // Quadrillage kilométrique de 10 km (projection UTM)
+      if (ctx.projection.isUtm) {
+        const [eMin, nMax] = ctx.sheetMmToProjected(sheet.mapLeftMm, sheet.mapTopMm);
+        const [eMax, nMin] = ctx.sheetMmToProjected(sheet.mapLeftMm + sheet.mapWidthMm, sheet.mapTopMm + sheet.mapHeightMm);
+        const gstep = (eMax - eMin) > 60000 ? 20000 : 10000;
+        for (let e = Math.ceil(eMin / gstep) * gstep; e < eMax; e += gstep) {
+          const lx = bx + ((e - eMin) / (eMax - eMin)) * bw;
+          p.line([[lx, by], [lx, by + bh]], 0.2);
+          const { prefix, main } = gridKmParts(e);
+          p.text(lx, by + bh + 0.5 * fs, main, 4.8, { align: 'left', base: 'top' });
+          p.text(lx - 0.1 * fs, by + bh + 0.2 * fs, prefix, 3.6, { align: 'right', base: 'top' });
+        }
+        for (let n = Math.ceil(nMin / gstep) * gstep; n < nMax; n += gstep) {
+          const ly = by + ((nMax - n) / (nMax - nMin)) * bh;
+          p.line([[bx, ly], [bx + bw, ly]], 0.2);
+          const { prefix, main } = gridKmParts(n);
+          p.text(bx - 0.6 * fs, ly, main, 4.8, { align: 'right', base: 'middle' });
+          p.text(bx - 0.6 * fs - p.w(main, 4.8), ly - 0.9 * fs, prefix, 3.6, { align: 'right', base: 'middle' });
+        }
+      }
+
+      // Points cotés : maxima locaux bien répartis
+      const blocks = 5;
+      const maxima: Array<{ i: number; j: number; v: number }> = [];
+      for (let bj = 0; bj < blocks; bj++) {
+        for (let bi = 0; bi < blocks; bi++) {
+          let best: { i: number; j: number; v: number } | null = null;
+          for (let j = Math.floor((bj * g.rows) / blocks); j < Math.floor(((bj + 1) * g.rows) / blocks); j++) {
+            for (let i = Math.floor((bi * g.cols) / blocks); i < Math.floor(((bi + 1) * g.cols) / blocks); i++) {
+              const v = g.values[j * g.cols + i];
+              if (!Number.isNaN(v) && (!best || v > best.v)) best = { i, j, v };
+            }
+          }
+          if (best) maxima.push(best);
+        }
+      }
+      maxima.sort((a, b) => b.v - a.v);
+      const chosen: typeof maxima = [];
+      for (const m of maxima) {
+        if (chosen.length >= 6) break;
+        const [mx, my] = at(m.i, m.j);
+        if (chosen.every((c) => Math.hypot(at(c.i, c.j)[0] - mx, at(c.i, c.j)[1] - my) > bw * 0.2)) chosen.push(m);
+      }
+      for (const m of chosen) {
+        const [mx, my] = at(m.i, m.j);
+        p.circle(mx, my, 0.32 * fs, { fill: INK });
+        p.text(mx + 0.6 * fs, my, String(Math.round(m.v)), 4.2, { base: 'middle', italic: true, bold: true, halo: '#ffffff' });
+      }
+      p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.3 });
+
+      // Légende Haut / Moyen / Bas
+      const ly = y + h - legendH + 2.6 * fs;
+      const lw = (w - 4 * fs) / 3;
+      const labels = [
+        ['HAUT', `> ${t2} m`],
+        ['MOYEN', `${t1} – ${t2} m`],
+        ['BAS', `< ${t1} m`],
+      ];
+      labels.forEach(([lab, rng], k) => {
+        const lx = x + 2 * fs + k * lw;
+        p.text(lx + lw / 2, ly - 0.4 * fs, lab, 4.4, { align: 'center', base: 'bottom', bold: true });
+        p.rect(lx, ly, lw, 2.4 * fs, { fill: fills[k], stroke: INK, lw: 0.2 });
+        p.text(lx + lw / 2, ly + 2.8 * fs, rng, 4, { align: 'center', base: 'top' });
+      });
+    },
+  };
+}
+
+// ----- Schéma des limites -----------------------------------------------------
+
+function clipSegment(a: MmPt, b: MmPt, x0: number, y0: number, x1: number, y1: number): [MmPt, MmPt] | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const checks: Array<[number, number]> = [
+    [-dx, a[0] - x0],
+    [dx, x1 - a[0]],
+    [-dy, a[1] - y0],
+    [dy, y1 - a[1]],
+  ];
+  for (const [pp, qq] of checks) {
+    if (pp === 0) {
+      if (qq < 0) return null;
+      continue;
+    }
+    const r = qq / pp;
+    if (pp < 0) {
+      if (r > t1) return null;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return null;
+      if (r < t1) t1 = r;
+    }
+  }
+  return [
+    [a[0] + t0 * dx, a[1] + t0 * dy],
+    [a[0] + t1 * dx, a[1] + t1 * dy],
+  ];
+}
+
+const BOUNDARY_STYLE: Record<number, { lw: number; dash: number[]; label: string }> = {
+  2: { lw: 0.55, dash: [1.8, 0.5, 0.4, 0.5], label: 'Frontière d’État' },
+  4: { lw: 0.35, dash: [1.4, 0.6], label: 'Limite de région / province' },
+  6: { lw: 0.25, dash: [0.5, 0.5], label: 'Limite de département / district' },
+};
+
+function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
+  const fs = p.fs;
+  const { sheet } = ctx;
+  return {
+    id: 'boundaries',
+    dropRank: 7,
+    width: 36 * fs,
+    draw: (x, y, w, h) => {
+      const cy = blockTitle(p, x, y, w, 'LIMITES');
+      const list = ctx.data?.boundaries ?? null;
+      const legendH = list && list.length ? 9 * fs : 0;
+      const { bx, by, bw, bh } = miniBox(ctx, x + 1 * fs, cy, w - 2 * fs, h - (cy - y) - legendH - 1 * fs);
+      p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
+      if (!list) {
+        p.text(bx + bw / 2, by + bh / 2, ctx.data ? 'Limites indisponibles' : 'Chargement…', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+        return;
+      }
+      const toBox = (lon: number, lat: number): MmPt | null => {
+        const q = ctx.lonLatToSheetMm(lon, lat);
+        if (!q) return null;
+        return [bx + ((q[0] - sheet.mapLeftMm) / sheet.mapWidthMm) * bw, by + ((q[1] - sheet.mapTopMm) / sheet.mapHeightMm) * bh];
+      };
+      const areas: Array<{ name: string; sx: number; sy: number; n: number; level: number }> = [];
+      const levels = new Set<number>();
+      for (const f of [...list].sort((a, b) => b.level - a.level)) {
+        const st = BOUNDARY_STYLE[f.level];
+        if (!st) continue;
+        let sx = 0;
+        let sy = 0;
+        let n = 0;
+        for (const line of f.lines) {
+          let run: MmPt[] = [];
+          let prev: MmPt | null = null;
+          const flush = () => {
+            if (run.length > 1) {
+              p.prims.push({ k: 'path', pts: run, stroke: INK, lw: st.lw * fs, dash: st.dash.map((d) => d * fs) });
+              levels.add(f.level);
+            }
+            run = [];
+          };
+          for (const [lon, lat] of line) {
+            const q = toBox(lon, lat);
+            if (!q) continue;
+            if (prev) {
+              const c = clipSegment(prev, q, bx, by, bx + bw, by + bh);
+              if (c) {
+                const last = run[run.length - 1];
+                if (!last || Math.hypot(last[0] - c[0][0], last[1] - c[0][1]) > 0.01) {
+                  flush();
+                  run.push(c[0]);
+                }
+                const exits = q[0] < bx || q[0] > bx + bw || q[1] < by || q[1] > by + bh;
+                if (exits || Math.hypot(run[run.length - 1][0] - c[1][0], run[run.length - 1][1] - c[1][1]) > 0.25) run.push(c[1]);
+                sx += c[1][0];
+                sy += c[1][1];
+                n++;
+              } else {
+                flush();
+              }
+            }
+            prev = q;
+          }
+          flush();
+        }
+        if (n > 0 && f.name) areas.push({ name: f.name, sx, sy, n, level: f.level });
+      }
+      // Numérotation des entités du niveau le plus fin présent
+      const finest = Math.max(...areas.map((a) => a.level), 0);
+      const named = areas.filter((a) => a.level === finest).slice(0, 6);
+      named.forEach((a, k) => {
+        const px = Math.min(bx + bw - 1.5 * fs, Math.max(bx + 1.5 * fs, a.sx / a.n));
+        const py = Math.min(by + bh - 1.5 * fs, Math.max(by + 1.5 * fs, a.sy / a.n));
+        p.text(px, py, String(k + 1), 5, { align: 'center', base: 'middle', bold: true, halo: '#ffffff' });
+      });
+      let ly = by + bh + 1.4 * fs;
+      const lh = 4 * PT_TO_MM * fs + 0.45 * fs;
+      for (const lvl of [2, 4, 6]) {
+        if (!levels.has(lvl)) continue;
+        const st = BOUNDARY_STYLE[lvl];
+        p.prims.push({ k: 'path', pts: [[x + 1 * fs, ly + lh / 2], [x + 6 * fs, ly + lh / 2]], stroke: INK, lw: st.lw * fs, dash: st.dash.map((d) => d * fs) });
+        p.text(x + 7 * fs, ly, truncateToWidth(st.label, 4 * fs, w - 7 * fs), 4, { base: 'top' });
+        ly += lh;
+      }
+      for (let k = 0; k < named.length && ly + lh <= y + h + 0.5 * fs; k++) {
+        p.text(x + 1 * fs, ly, truncateToWidth(`${k + 1}  ${named[k].name.toUpperCase()}`, 4 * fs, w - 1 * fs), 4, { base: 'top' });
+        ly += lh;
+      }
     },
   };
 }
@@ -1015,9 +1673,10 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null 
 function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   const cfg = ctx.config;
+  const adjoining = ctx.mtm?.adjoining ?? cfg.milAdjoining;
   return {
     id: 'adjoining',
-    dropRank: 5,
+    dropRank: 7,
     width: 30 * fs,
     draw: (x, y, w, h) => {
       const cy = blockTitle(p, x, y, w, 'ASSEMBLAGE');
@@ -1031,9 +1690,9 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         const cyy = cy + r * cell;
         const isCenter = idx === -1;
         p.rect(cx, cyy, cell, cell, { stroke: INK, lw: isCenter ? 0.35 : 0.18, fill: isCenter ? '#d9d9d9' : undefined });
-        const label = isCenter ? cfg.milSheetNumber.trim() : (cfg.milAdjoining[idx] ?? '').trim();
+        const label = isCenter ? sheetNumberOf(ctx) : (adjoining[idx] ?? '').trim();
         if (label) {
-          const pt = isCenter ? 5.6 : 5;
+          const pt = isCenter ? 5.4 : 4.8;
           p.text(cx + cell / 2, cyy + cell / 2, truncateToWidth(label, pt * fs, cell - 0.8 * fs, { bold: isCenter }), pt, {
             align: 'center',
             base: 'middle',
@@ -1041,6 +1700,20 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
           });
         }
       });
+    },
+  };
+}
+
+/** Empile verticalement plusieurs petits blocs dans une même colonne. */
+function stackBlocks(id: string, blocks: MarginBlock[], dropRank: number): MarginBlock {
+  return {
+    id,
+    dropRank,
+    width: Math.max(...blocks.map((b) => b.width)),
+    draw: (x, y, w, h) => {
+      const gap = 2.5;
+      const each = (h - gap * (blocks.length - 1)) / blocks.length;
+      blocks.forEach((b, i) => b.draw(x, y + i * (each + gap), w, each));
     },
   };
 }
@@ -1061,7 +1734,7 @@ function makeNotesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   return {
     id: 'notes',
-    dropRank: 6,
+    dropRank: 9,
     width: 44 * fs,
     draw: (x, y, w, h) => {
       let cy = blockTitle(p, x, y, w, 'NOTES');
@@ -1086,16 +1759,17 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   const { sheet, config: cfg } = ctx;
   const fs = sheet.formatScale;
   const p = new Painter(fs);
-  const L = sheet.mapLeftMm;
   const T = sheet.mapTopMm;
-  const W = sheet.mapWidthMm;
   const H = sheet.mapHeightMm;
+  const L = sheet.mapLeftMm;
+  const W = sheet.mapWidthMm;
 
-  // Filet du cadre (neatline) noir
-  p.rect(L, T, W, H, { stroke: INK, lw: 0.35 });
-
-  if (cfg.milBlocks.graticuleTicks) drawGraticuleTicks(p, ctx);
-  if (cfg.milBlocks.cornerCoords) drawCornerCoordinates(p, ctx);
+  // Filet (rectangle ou quadrilatère géographique MTM) et masque hors coupure
+  const edges = neatlineEdges(ctx);
+  drawNeatlineAndMask(p, ctx, edges);
+  if (cfg.milBlocks.graticuleTicks) drawGraticuleTicks(p, ctx, edges);
+  if (ctx.mtm && ctx.projection.isUtm) drawGridNeatLabels(p, ctx, edges, 1000);
+  if (cfg.milBlocks.cornerCoords) drawCornerCoordinates(p, ctx, edges);
   drawHeader(p, ctx);
   drawFooter(p, ctx);
 
@@ -1105,6 +1779,10 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   const bandH = bandBottom - bandTop;
   if (bandH < 12 * fs) return p.prims;
 
+  const small: MarginBlock[] = [];
+  if (cfg.milBlocks.boundaries) small.push(makeBoundariesBlock(p, ctx));
+  if (cfg.milBlocks.adjoiningSheets) small.push(makeAdjoiningBlock(p, ctx));
+
   let notesDropped = false;
   const candidates: Array<MarginBlock | null> = [
     makeLegendBlock(p, ctx, () => notesDropped),
@@ -1112,7 +1790,8 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
     cfg.milBlocks.declination ? makeDeclinationBlock(p, ctx) : null,
     cfg.milBlocks.gridReference ? makeGridRefBlock(p, ctx) : null,
     cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx) : null,
-    cfg.milBlocks.adjoiningSheets ? makeAdjoiningBlock(p, ctx) : null,
+    cfg.milBlocks.elevationGuide ? makeElevationBlock(p, ctx) : null,
+    small.length > 1 ? stackBlocks('stack', small, 7) : (small[0] ?? null),
     cfg.milBlocks.notes ? makeNotesBlock(p, ctx) : null,
   ];
   let blocks = candidates.filter((b): b is MarginBlock => b !== null);
@@ -1133,7 +1812,6 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
     b.draw(x, bandTop, b.width, bandH);
     x += b.width;
     if (i < blocks.length - 1) {
-      // Filet vertical discret entre deux blocs
       const sepX = x + gap / 2;
       p.line([[sepX, bandTop], [sepX, bandBottom]], 0.12, '#9a9a9a');
       x += gap;

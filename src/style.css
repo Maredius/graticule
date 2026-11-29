@@ -2149,3 +2149,10 @@ dialog.sig-modal.ui-modal::backdrop {
   min-height: 44px;
   font-family: inherit;
 }
+
+.sig-mtm-box {
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-subtle);
+}

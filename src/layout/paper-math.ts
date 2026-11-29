@@ -1,7 +1,17 @@
 import type Map from 'ol/Map.js';
 import type { Extent } from 'ol/extent.js';
 import { getPointResolution } from 'ol/proj.js';
-import type { PaperFormat, PaperOrientation, SheetTemplate } from '../types.ts';
+import type { PaperFormat, PaperOrientation, SheetGeometry, SheetTemplate } from '../types.ts';
+
+export type SheetGeometryArg = SheetTemplate | SheetGeometry;
+
+function geomOf(arg: SheetGeometryArg | undefined): SheetGeometry {
+  if (!arg) return { template: 'standard' };
+  return typeof arg === 'string' ? { template: arg } : arg;
+}
+
+/** Coefficient typographique des feuilles calées sur une coupure MTM (format calculé). */
+export const MTM_FORMAT_SCALE = 1.1;
 
 /** Dimensions ISO 216 [petit côté, grand côté] en millimètres */
 const PAPER_ISO_MM: Record<PaperFormat, readonly [number, number]> = {
@@ -79,29 +89,36 @@ export function getPaperSizeMm(
 }
 
 /**
- * Source unique de vérité géométrique entre l'écran (cadre & cadenas) et l'export PDF :
- * distingue la feuille ISO complète (`widthMm × heightMm`) et le cadre utile imprimé
- * (`mapWidthMm × mapHeightMm` = feuille moins les marges blanches ISO portant les coordonnées).
- */
-/**
  * Marges du gabarit « feuille militaire » (type série AMS/NGA V7xx, M7xx) à l'échelle A3 (×formatScale) :
  * bandeau de titre en tête, marges latérales accueillant les coordonnées de bordure et
  * large bande inférieure d'habillage (échelles, déclinaison, carroyage, légende…).
  */
 const MILITARY_MARGINS_MM = { top: 21, right: 14, bottom: 60, left: 14 } as const;
+/** Bande inférieure plus haute pour les feuilles MTM (format libre, habillage complet). */
+const MTM_BOTTOM_MM = 72;
 
 export function getSheetMarginsMm(
   format: PaperFormat,
   orientation: PaperOrientation,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): { top: number; right: number; bottom: number; left: number } {
-  if (template !== 'military') {
+  const g = geomOf(template);
+  const r = (v: number) => Math.round(v * 10) / 10;
+  if (g.template !== 'military') {
     const m = getPaperMarginMm(format);
     return { top: m, right: m, bottom: m, left: m };
   }
+  if (g.frameMm) {
+    const fs = MTM_FORMAT_SCALE;
+    return {
+      top: r(MILITARY_MARGINS_MM.top * fs),
+      right: r(MILITARY_MARGINS_MM.right * fs),
+      bottom: r(MTM_BOTTOM_MM * fs),
+      left: r(MILITARY_MARGINS_MM.left * fs),
+    };
+  }
   const fs = FORMAT_PRINT_SCALE[format];
   const { heightMm } = getPaperSizeMm(format, orientation);
-  const r = (v: number) => Math.round(v * 10) / 10;
   // La bande inférieure ne dépasse jamais 27 % de la hauteur (A4 paysage notamment).
   const bottom = Math.min(MILITARY_MARGINS_MM.bottom * fs, heightMm * 0.27);
   return {
@@ -120,11 +137,28 @@ export function getSheetMarginsMm(
 export function getPrintableSheetMetricsMm(
   format: PaperFormat,
   orientation: PaperOrientation,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): PrintableSheetMetricsMm {
-  const { widthMm, heightMm } = getPaperSizeMm(format, orientation);
-  const m = getSheetMarginsMm(format, orientation, template);
-  const formatScale = FORMAT_PRINT_SCALE[format];
+  const g = geomOf(template);
+  const m = getSheetMarginsMm(format, orientation, g);
+  let widthMm: number;
+  let heightMm: number;
+  let mapWidthMm: number;
+  let mapHeightMm: number;
+  let formatScale: number;
+  if (g.template === 'military' && g.frameMm) {
+    // Feuille MTM : le cadre utile est imposé par la coupure, le papier en découle.
+    mapWidthMm = Math.round(g.frameMm.w * 10) / 10;
+    mapHeightMm = Math.round(g.frameMm.h * 10) / 10;
+    widthMm = Math.round((mapWidthMm + m.left + m.right) * 10) / 10;
+    heightMm = Math.round((mapHeightMm + m.top + m.bottom) * 10) / 10;
+    formatScale = MTM_FORMAT_SCALE;
+  } else {
+    ({ widthMm, heightMm } = getPaperSizeMm(format, orientation));
+    mapWidthMm = Math.round((widthMm - m.left - m.right) * 10) / 10;
+    mapHeightMm = Math.round((heightMm - m.top - m.bottom) * 10) / 10;
+    formatScale = FORMAT_PRINT_SCALE[format];
+  }
   return {
     widthMm,
     heightMm,
@@ -135,8 +169,8 @@ export function getPrintableSheetMetricsMm(
     marginLeftMm: m.left,
     mapLeftMm: m.left,
     mapTopMm: m.top,
-    mapWidthMm: Math.round((widthMm - m.left - m.right) * 10) / 10,
-    mapHeightMm: Math.round((heightMm - m.top - m.bottom) * 10) / 10,
+    mapWidthMm,
+    mapHeightMm,
     formatScale,
   };
 }
@@ -145,7 +179,7 @@ export function getPaperPixelsAtDpi(
   format: PaperFormat,
   orientation: PaperOrientation,
   dpi: number,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): { widthPx: number; heightPx: number; mapWidthPx: number; mapHeightPx: number } {
   const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
     format,
@@ -182,7 +216,7 @@ export function getGroundSizeMeters(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): { widthM: number; heightM: number } {
   const { mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(format, orientation, template);
   const safeScale = Math.max(100, scaleDenominator);
@@ -215,7 +249,7 @@ export function computeSheetExtent(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): Extent {
   const { widthM, heightM } = getGroundSizeMeters(format, orientation, scaleDenominator, template);
   const k = getMetersPerMapUnit(center, projection);
@@ -238,7 +272,7 @@ export function computeSheetExtent3857(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): Extent {
   return computeSheetExtent(
     center3857,
@@ -305,7 +339,7 @@ export function computeFitResolutionForSheet(
   leftSafeInset = 360,
   rightSafeInset = 340,
   fillRatio = 0.84,
-  template: SheetTemplate = 'standard',
+  template: SheetGeometryArg = 'standard',
 ): number {
   const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
     format,
