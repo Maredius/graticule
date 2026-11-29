@@ -1,7 +1,7 @@
 import type Map from 'ol/Map.js';
 import type { Extent } from 'ol/extent.js';
 import { getPointResolution } from 'ol/proj.js';
-import type { PaperFormat, PaperOrientation } from '../types.ts';
+import type { PaperFormat, PaperOrientation, SheetTemplate } from '../types.ts';
 
 /** Dimensions ISO 216 [petit côté, grand côté] en millimètres */
 const PAPER_ISO_MM: Record<PaperFormat, readonly [number, number]> = {
@@ -41,7 +41,15 @@ export const LOUPE_PIXEL_RATIO = PDF_DPI / CSS_DPI;
 export interface PrintableSheetMetricsMm {
   widthMm: number;
   heightMm: number;
+  /** Marge gauche (conservée pour compatibilité : égale à `marginLeftMm`). */
   marginMm: number;
+  marginTopMm: number;
+  marginRightMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  /** Origine du cadre utile dans le repère de la feuille (coin supérieur gauche). */
+  mapLeftMm: number;
+  mapTopMm: number;
   mapWidthMm: number;
   mapHeightMm: number;
   formatScale: number;
@@ -75,19 +83,60 @@ export function getPaperSizeMm(
  * distingue la feuille ISO complète (`widthMm × heightMm`) et le cadre utile imprimé
  * (`mapWidthMm × mapHeightMm` = feuille moins les marges blanches ISO portant les coordonnées).
  */
+/**
+ * Marges du gabarit « feuille militaire » (type série AMS/NGA V7xx, M7xx) à l'échelle A3 (×formatScale) :
+ * bandeau de titre en tête, marges latérales accueillant les coordonnées de bordure et
+ * large bande inférieure d'habillage (échelles, déclinaison, carroyage, légende…).
+ */
+const MILITARY_MARGINS_MM = { top: 21, right: 14, bottom: 60, left: 14 } as const;
+
+export function getSheetMarginsMm(
+  format: PaperFormat,
+  orientation: PaperOrientation,
+  template: SheetTemplate = 'standard',
+): { top: number; right: number; bottom: number; left: number } {
+  if (template !== 'military') {
+    const m = getPaperMarginMm(format);
+    return { top: m, right: m, bottom: m, left: m };
+  }
+  const fs = FORMAT_PRINT_SCALE[format];
+  const { heightMm } = getPaperSizeMm(format, orientation);
+  const r = (v: number) => Math.round(v * 10) / 10;
+  // La bande inférieure ne dépasse jamais 27 % de la hauteur (A4 paysage notamment).
+  const bottom = Math.min(MILITARY_MARGINS_MM.bottom * fs, heightMm * 0.27);
+  return {
+    top: r(MILITARY_MARGINS_MM.top * fs),
+    right: r(MILITARY_MARGINS_MM.right * fs),
+    bottom: r(bottom),
+    left: r(MILITARY_MARGINS_MM.left * fs),
+  };
+}
+
+/**
+ * Source unique de vérité géométrique entre l'écran (cadre & cadenas) et l'export PDF :
+ * distingue la feuille ISO complète (`widthMm × heightMm`) et le cadre utile imprimé
+ * (`mapWidthMm × mapHeightMm` = feuille moins les marges portant coordonnées et habillage).
+ */
 export function getPrintableSheetMetricsMm(
   format: PaperFormat,
   orientation: PaperOrientation,
+  template: SheetTemplate = 'standard',
 ): PrintableSheetMetricsMm {
   const { widthMm, heightMm } = getPaperSizeMm(format, orientation);
-  const marginMm = getPaperMarginMm(format);
+  const m = getSheetMarginsMm(format, orientation, template);
   const formatScale = FORMAT_PRINT_SCALE[format];
   return {
     widthMm,
     heightMm,
-    marginMm,
-    mapWidthMm: Math.round((widthMm - marginMm * 2) * 10) / 10,
-    mapHeightMm: Math.round((heightMm - marginMm * 2) * 10) / 10,
+    marginMm: m.left,
+    marginTopMm: m.top,
+    marginRightMm: m.right,
+    marginBottomMm: m.bottom,
+    marginLeftMm: m.left,
+    mapLeftMm: m.left,
+    mapTopMm: m.top,
+    mapWidthMm: Math.round((widthMm - m.left - m.right) * 10) / 10,
+    mapHeightMm: Math.round((heightMm - m.top - m.bottom) * 10) / 10,
     formatScale,
   };
 }
@@ -96,10 +145,12 @@ export function getPaperPixelsAtDpi(
   format: PaperFormat,
   orientation: PaperOrientation,
   dpi: number,
+  template: SheetTemplate = 'standard',
 ): { widthPx: number; heightPx: number; mapWidthPx: number; mapHeightPx: number } {
   const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
     format,
     orientation,
+    template,
   );
   return {
     widthPx: Math.round((widthMm / 25.4) * dpi),
@@ -131,8 +182,9 @@ export function getGroundSizeMeters(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
+  template: SheetTemplate = 'standard',
 ): { widthM: number; heightM: number } {
-  const { mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(format, orientation);
+  const { mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(format, orientation, template);
   const safeScale = Math.max(100, scaleDenominator);
   return {
     widthM: (mapWidthMm / 1000) * safeScale,
@@ -163,8 +215,9 @@ export function computeSheetExtent(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
+  template: SheetTemplate = 'standard',
 ): Extent {
-  const { widthM, heightM } = getGroundSizeMeters(format, orientation, scaleDenominator);
+  const { widthM, heightM } = getGroundSizeMeters(format, orientation, scaleDenominator, template);
   const k = getMetersPerMapUnit(center, projection);
   const halfSpanX = widthM / (2 * k);
   const halfSpanY = heightM / (2 * k);
@@ -185,6 +238,7 @@ export function computeSheetExtent3857(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
+  template: SheetTemplate = 'standard',
 ): Extent {
   return computeSheetExtent(
     center3857,
@@ -192,6 +246,7 @@ export function computeSheetExtent3857(
     format,
     orientation,
     scaleDenominator,
+    template,
   );
 }
 
@@ -250,10 +305,12 @@ export function computeFitResolutionForSheet(
   leftSafeInset = 360,
   rightSafeInset = 340,
   fillRatio = 0.84,
+  template: SheetTemplate = 'standard',
 ): number {
   const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
     format,
     orientation,
+    template,
   );
   const corridorW = Math.max(220, viewportWidth - leftSafeInset - rightSafeInset);
   const corridorH = Math.max(180, viewportHeight - 84);

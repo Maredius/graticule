@@ -29,6 +29,14 @@ Application de cartographie et d'édition vectorielle **100 % côté client**, a
 - Flèche du Nord (3 styles), légende automatique éditable, cartouche, barre d'échelle et repères de coupe.
 - Loupe 1:1 affichant un extrait papier à l'échelle réelle du PDF final.
 
+### Gabarit « carte topographique militaire »
+- Bascule *Standard / Carte militaire* dans la mise en page : marges asymétriques (bandeau de titre, marges de coordonnées, large bande d’habillage inférieure) inspirées des séries AMS / NGA (V7xx, L7xxx) et des cartes OTAN au 1:50 000.
+- Bandeau supérieur : pays ou région et échelle, nom de la feuille en romain espacé, édition, série et numéro de feuille ; mention de protection (« NON PROTÉGÉ » par défaut) en tête et en pied.
+- Cadre : filet noir, coordonnées géographiques des quatre angles, graduations géographiques (minutes / secondes selon l’échelle) le long du filet, en plus du carroyage MGRS / UTM / WGS84 existant.
+- Bande inférieure, mise en page automatique selon la largeur disponible : producteur et date des informations, légende, échelles graphiques (kilomètres, miles terrestres, milles nautiques) avec talon subdivisé, équidistance des courbes, notes géodésiques (ellipsoïde, système, projection, carroyage, référence altimétrique), diagramme de déclinaison NG / Nq / Nm (modèle WMM 2025, convergence des méridiens, millièmes OTAN, variation annuelle), référence de carroyage MGRS avec exemple de lecture, guide des pentes calculé depuis l’équidistance et l’échelle, tableau d’assemblage des feuilles adjacentes, notes et sources.
+- Chaque élément est activable ; les blocs les moins prioritaires sont retirés automatiquement sur les petits formats (les notes passent alors sous la légende).
+- Rendu strictement identique entre l’aperçu et le PDF : l’habillage est calculé une seule fois sous forme de primitives en millimètres (`src/layout/military-marginalia.ts`), puis peint sur le canevas ou en vectoriel jsPDF (`src/export/pdf-marginalia.ts`).
+
 ### Export PDF haute résolution
 - Export aux dimensions ISO exactes, à 150, 200 ou 300 DPI, fond de carte compris.
 - Rendu par blocs dans un Web Worker pour absorber les grands formats (jusqu'à A0) sans saturer la mémoire.
@@ -39,7 +47,7 @@ Application de cartographie et d'édition vectorielle **100 % côté client**, a
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`).
 - **Vite** pour le développement et le build.
 - **OpenLayers** pour la carte, les interactions et le rendu vectoriel.
-- **proj4** pour les projections UTM, **mgrs** pour le carroyage militaire, **@turf/turf** pour les calculs géométriques.
+- **proj4** pour les projections UTM, **mgrs** pour le carroyage militaire, **@turf/turf** pour les calculs géométriques, **geomagnetism** (WMM) pour la déclinaison magnétique.
 - **jsPDF** pour l'assemblage des PDF, exécuté dans un module Worker.
 - **Charte Graticule autonome** : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework UI externe.
 

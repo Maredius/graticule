@@ -47,6 +47,12 @@
 - Aperçu à l'échelle réelle (loupe PDF) : encart fixe sur le côté affichant un extrait réel (ex. 5 cm x 5 cm papier) rendu exactement à la résolution et à l'échelle physique du PDF final, quel que soit le niveau de zoom sur l'interface principale.
 - Prévisualisation des habillages à l'échelle réelle : la légende, le cartouche, la barre d'échelle et la flèche du Nord sont dimensionnés à leur taille physique exacte en millimètres proportionnellement au format papier choisi, identique au rendu du PDF final (vérifiable en zoomant sur la feuille une fois l'emprise figée).
 
+## 5 bis. Gabarit de feuille topographique militaire
+- Sélecteur de gabarit « Standard » / « Carte militaire ». Le gabarit militaire remplace les marges ISO homogènes par des marges asymétriques (haut 21 mm, côtés 14 mm, bas 60 mm à l'échelle A3, ×coefficient de format, bande basse plafonnée à 27 % de la hauteur) ; le cadre utile, l'emprise terrain, le centrage dans le corridor et l'export suivent cette géométrie.
+- Habillage hors-cadre : bandeau (pays, échelle, nom de feuille, édition, série, numéro), mention de protection, coordonnées des angles, graduations géographiques, légende, échelles graphiques km / mi / NM, équidistance, notes géodésiques, déclinaison WMM (NG / Nq / Nm), référence MGRS, guide des pentes, assemblage, notes, pied de feuille.
+- Dans ce gabarit, le cartouche et la légende intérieurs au cadre ne sont pas dessinés ; la flèche du Nord est désactivée au passage en gabarit militaire (réactivable).
+- Habillage calculé en primitives millimétriques uniques, peintes à l'identique sur l'aperçu Canvas et dans le PDF vectoriel.
+
 ## 6. Export PDF
 - Génération d'un fichier PDF aux dimensions exactes choisies (A4 à A0) à 300 DPI intégrant le fond de carte à l'échelle exacte
 - Texte vectoriel sélectionnable avec la famille PDF standard Helvetica (aucune police externe embarquée), pipeline raster/vectoriel inchangé.

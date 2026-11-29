@@ -21,8 +21,9 @@ import type {
   PaperOrientation,
   PdfExportDpi,
   PrintLayoutConfig,
+  SheetTemplate,
 } from '../types.ts';
-import { createExportBasemapLayer } from '../map/basemaps.ts';
+import { BASEMAP_ATTRIBUTIONS_TEXT, createExportBasemapLayer } from '../map/basemaps.ts';
 import { getContrastSafeSwatchBg, getFeatureStyle } from '../map/styles.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
 import {
@@ -54,6 +55,7 @@ import {
   drawCoordinateGridOnCanvas,
 } from './grid-engine.ts';
 import {
+  type LegendEntry,
   type OccupiedCornerBox,
   applyLegendOrder,
   createLegendSwatchSvg,
@@ -65,6 +67,11 @@ import {
   filterHiddenLegendEntries,
   getNorthArrowPreviewSvg,
 } from './carto-furniture.ts';
+import {
+  type MgPrim,
+  buildMilitaryMarginalia,
+  paintMarginaliaOnCanvas,
+} from './military-marginalia.ts';
 import {
   type PdfExportResult,
   MAX_EXPORT_TILES_WARNING,
@@ -126,10 +133,36 @@ export class PrintLayoutController {
     mapTitle: 'Document cartographique',
     mapCredits: '',
 
+    sheetTemplate: 'standard',
+    milCountry: 'FRANCE',
+    milSheetNumber: '',
+    milSeries: '',
+    milEdition: '1-GRT',
+    milClassification: 'NON PROTÉGÉ',
+    milContourInterval: 10,
+    milVerticalDatum: 'NGF-IGN69',
+    milInfoDate: String(new Date().getFullYear()),
+    milAdjoining: ['', '', '', '', '', '', '', ''],
+    milNotes: '',
+    milBlocks: {
+      graticuleTicks: true,
+      cornerCoords: true,
+      legend: true,
+      scaleBars: true,
+      geodetic: true,
+      declination: true,
+      gridReference: true,
+      slopeGuide: true,
+      adjoiningSheets: true,
+      notes: true,
+    },
+
     loupeEnabled: true,
     loupeNormalizedOffset: [0, 0],
   };
 
+  private cachedMarginalia: MgPrim[] | null = null;
+  private cachedMarginaliaKey = '';
   private userToggledLoupeManually = false;
   private legendCustomLabels = new Map<string, string>();
   private lastLegendSignatureHash = '';
@@ -354,6 +387,7 @@ export class PrintLayoutController {
       leftSafeInset,
       rightSafeInset,
       0.82,
+      this.config.sheetTemplate,
     );
 
     const [corridorCx, corridorCy] = computeFreeCorridorCenterPx(
@@ -362,8 +396,21 @@ export class PrintLayoutController {
       leftSafeInset,
       rightSafeInset,
     );
+    const { marginTopMm, marginBottomMm } = getPrintableSheetMetricsMm(
+      this.config.format,
+      this.config.orientation,
+      this.config.sheetTemplate,
+    );
+    const { widthM } = getGroundSizeMeters(
+      this.config.format,
+      this.config.orientation,
+      this.config.scaleDenominator,
+      this.config.sheetTemplate,
+    );
+    const frameWidthPx = (ext[2] - ext[0]) / targetRes;
+    const offsetPx = ((marginBottomMm - marginTopMm) / 2) * (frameWidthPx / ((widthM * 1000) / this.config.scaleDenominator));
     const dxPx = size[0] / 2 - corridorCx;
-    const dyPx = size[1] / 2 - corridorCy;
+    const dyPx = size[1] / 2 - (corridorCy - offsetPx);
     const viewCenter: [number, number] = [
       sheetCenter[0] + dxPx * targetRes,
       sheetCenter[1] - dyPx * targetRes,
@@ -435,13 +482,40 @@ export class PrintLayoutController {
         leftSafeInset,
         rightSafeInset,
       );
-      const coord = this.map.getCoordinateFromPixel(corridorCenterPx);
+      // Gabarit à marges asymétriques : c'est la feuille entière (et non le seul cadre
+      // utile) qui est centrée dans le corridor libre.
+      const coord = this.map.getCoordinateFromPixel([
+        corridorCenterPx[0],
+        corridorCenterPx[1] - this.getPaperCenterOffsetPx(),
+      ]);
       if (coord) {
         return this.to3857(coord);
       }
     }
     const c = this.map.getView().getCenter() ?? [246428, 5877530];
     return this.to3857(c);
+  }
+
+  /**
+   * Décalage vertical (px écran) entre le centre du cadre utile et le centre de la feuille
+   * complète, non nul pour le gabarit militaire (bande d'habillage inférieure plus haute).
+   */
+  private getPaperCenterOffsetPx(): number {
+    const { marginTopMm, marginBottomMm } = getPrintableSheetMetricsMm(
+      this.config.format,
+      this.config.orientation,
+      this.config.sheetTemplate,
+    );
+    const dMm = (marginBottomMm - marginTopMm) / 2;
+    if (Math.abs(dMm) < 0.01) return 0;
+    const view = this.map.getView();
+    const res = view.getResolution();
+    const center = view.getCenter();
+    if (!res || !center) return 0;
+    const metersPerPx = res * getPointResolution(view.getProjection(), 1, center);
+    if (!(metersPerPx > 0)) return 0;
+    const pxPerMm = this.config.scaleDenominator / 1000 / metersPerPx;
+    return dMm * pxPerMm;
   }
 
   /** Convertit une coordonnée de la vue courante vers EPSG:3857. */
@@ -481,6 +555,7 @@ export class PrintLayoutController {
         this.config.format,
         this.config.orientation,
         this.config.scaleDenominator,
+        this.config.sheetTemplate,
       );
     }
     return computeSheetExtent(
@@ -489,6 +564,7 @@ export class PrintLayoutController {
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
+      this.config.sheetTemplate,
     );
   }
 
@@ -535,6 +611,7 @@ export class PrintLayoutController {
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
+      this.config.sheetTemplate,
     );
   }
 
@@ -550,6 +627,7 @@ export class PrintLayoutController {
     const { widthMm, mapWidthMm } = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
+      this.config.sheetTemplate,
     );
     const paperRatio = widthMm / mapWidthMm;
     const res = this.map.getView().getResolution() ?? 1;
@@ -569,6 +647,7 @@ export class PrintLayoutController {
         leftSafeInset,
         rightSafeInset,
         0.82,
+        this.config.sheetTemplate,
       );
       this.map.getView().setResolution(fitRes);
     }
@@ -723,6 +802,67 @@ export class PrintLayoutController {
         this.refreshLegendEditor(false);
         this.syncControlsFromState();
         this.renderAll();
+      });
+    });
+
+    // Gabarit de feuille (standard / carte militaire) et champs de l'habillage hors-cadre
+    document.querySelectorAll<HTMLButtonElement>('[data-sheet-template]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tpl = btn.dataset.sheetTemplate as SheetTemplate | undefined;
+        if (!tpl || this.config.sheetTemplate === tpl) return;
+        this.config.sheetTemplate = tpl;
+        // Le diagramme de déclinaison de la marge remplace la flèche du Nord dans le cadre.
+        if (tpl === 'military') this.config.northEnabled = false;
+        if (!this.config.extentLocked) {
+          this.fitMapToSheet();
+        }
+        this.refreshLegendEditor(false);
+        this.syncControlsFromState();
+        this.renderAll();
+      });
+    });
+
+    const bindMilText = (
+      id: string,
+      apply: (value: string) => void,
+    ) => {
+      const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+      el?.addEventListener('input', () => {
+        apply(el.value);
+        this.syncMilitaryCenterBadge();
+        this.renderOverlayCanvas();
+      });
+    };
+    bindMilText('mil-country', (v) => (this.config.milCountry = v));
+    bindMilText('mil-sheet-number', (v) => (this.config.milSheetNumber = v));
+    bindMilText('mil-series', (v) => (this.config.milSeries = v));
+    bindMilText('mil-edition', (v) => (this.config.milEdition = v));
+    bindMilText('mil-classification', (v) => (this.config.milClassification = v));
+    bindMilText('mil-info-date', (v) => (this.config.milInfoDate = v));
+    bindMilText('mil-vdatum', (v) => (this.config.milVerticalDatum = v));
+    bindMilText('mil-notes', (v) => (this.config.milNotes = v));
+    bindMilText('mil-contour', (v) => {
+      const n = parseFloat(v.replace(',', '.'));
+      this.config.milContourInterval = Number.isFinite(n) && n > 0 ? Math.min(500, n) : 0;
+    });
+
+    document.querySelectorAll<HTMLInputElement>('#mil-adjoining [data-adj]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = parseInt(inp.dataset.adj ?? '', 10);
+        if (!Number.isInteger(idx) || idx < 0 || idx > 7) return;
+        const next = [...this.config.milAdjoining];
+        next[idx] = inp.value;
+        this.config.milAdjoining = next;
+        this.renderOverlayCanvas();
+      });
+    });
+
+    document.querySelectorAll<HTMLInputElement>('[data-mil-block]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const key = chk.dataset.milBlock as keyof PrintLayoutConfig['milBlocks'] | undefined;
+        if (!key || !(key in this.config.milBlocks)) return;
+        this.config.milBlocks = { ...this.config.milBlocks, [key]: chk.checked };
+        this.renderOverlayCanvas();
       });
     });
 
@@ -1163,6 +1303,37 @@ export class PrintLayoutController {
       inpMapCredits.value = c.mapCredits;
     }
 
+    // Gabarit militaire
+    document.querySelectorAll<HTMLButtonElement>('[data-sheet-template]').forEach((btn) => {
+      const on = btn.dataset.sheetTemplate === c.sheetTemplate;
+      btn.classList.toggle('is-selected', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    const milFields = document.getElementById('layout-military-fields');
+    if (milFields) milFields.hidden = c.sheetTemplate !== 'military';
+    const setVal = (id: string, value: string) => {
+      const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
+      if (el && document.activeElement !== el) el.value = value;
+    };
+    setVal('mil-country', c.milCountry);
+    setVal('mil-sheet-number', c.milSheetNumber);
+    setVal('mil-series', c.milSeries);
+    setVal('mil-edition', c.milEdition);
+    setVal('mil-classification', c.milClassification);
+    setVal('mil-info-date', c.milInfoDate);
+    setVal('mil-vdatum', c.milVerticalDatum);
+    setVal('mil-notes', c.milNotes);
+    setVal('mil-contour', c.milContourInterval > 0 ? String(c.milContourInterval) : '');
+    document.querySelectorAll<HTMLInputElement>('#mil-adjoining [data-adj]').forEach((inp) => {
+      const idx = parseInt(inp.dataset.adj ?? '', 10);
+      if (document.activeElement !== inp) inp.value = c.milAdjoining[idx] ?? '';
+    });
+    document.querySelectorAll<HTMLInputElement>('[data-mil-block]').forEach((chk) => {
+      const key = chk.dataset.milBlock as keyof PrintLayoutConfig['milBlocks'] | undefined;
+      if (key && key in c.milBlocks) chk.checked = c.milBlocks[key];
+    });
+    this.syncMilitaryCenterBadge();
+
     const loupeBody = document.getElementById('loupe-body');
     const btnLoupeToggle = document.getElementById('btn-loupe-collapse');
     const btnLoupePick = document.getElementById('btn-loupe-pick');
@@ -1179,14 +1350,25 @@ export class PrintLayoutController {
     this.updateSummaryLabels();
   }
 
+  private syncMilitaryCenterBadge(): void {
+    const el = document.getElementById('mil-adjoining-center');
+    if (el) el.textContent = this.config.milSheetNumber.trim() || '—';
+  }
+
   private updateSummaryLabels(): void {
     const c = this.config;
     const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
       c.format,
       c.orientation,
+      c.sheetTemplate,
     );
-    const { widthM, heightM } = getGroundSizeMeters(c.format, c.orientation, c.scaleDenominator);
-    const { widthPx, heightPx } = getPaperPixelsAtDpi(c.format, c.orientation, c.dpi);
+    const { widthM, heightM } = getGroundSizeMeters(
+      c.format,
+      c.orientation,
+      c.scaleDenominator,
+      c.sheetTemplate,
+    );
+    const { widthPx, heightPx } = getPaperPixelsAtDpi(c.format, c.orientation, c.dpi, c.sheetTemplate);
     const orientFr = c.orientation === 'landscape' ? 'Paysage' : 'Portrait';
     const scaleStr = formatScaleDenominator(c.scaleDenominator);
 
@@ -1403,6 +1585,7 @@ export class PrintLayoutController {
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
+      this.config.sheetTemplate,
     );
     const longSideM = Math.max(widthM, heightM);
     const projection = this.getActiveProjection();
@@ -1454,6 +1637,7 @@ export class PrintLayoutController {
     const { mapWidthMm, formatScale } = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
+      this.config.sheetTemplate,
     );
     const sheetBox = extentToScreenBox(this.map, this.getSheetExtentActive());
     if (!sheetBox || sheetBox.width < 12) return 1;
@@ -1513,10 +1697,13 @@ export class PrintLayoutController {
     const sheetBox = extentToScreenBox(this.map, sheetExtent);
     if (!sheetBox || sheetBox.width < 12 || sheetBox.height < 12) return;
 
-    const { marginMm, mapWidthMm, formatScale } = getPrintableSheetMetricsMm(
+    const sheetMetrics = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
+      this.config.sheetTemplate,
     );
+    const { marginMm, mapWidthMm, formatScale } = sheetMetrics;
+    const isMilitary = this.config.sheetTemplate === 'military';
     const screenPxPerMm = sheetBox.width / Math.max(1, mapWidthMm);
     const marginPx = marginMm * screenPxPerMm;
     const screenPixelScale = (screenPxPerMm / (96 / 25.4)) * formatScale;
@@ -1537,6 +1724,13 @@ export class PrintLayoutController {
     // 1. Masque extérieur + marge blanche ISO WYSIWYG + filet du cadre utile + réticule 1:1
     drawSheetMaskAndFrame(ctx, w, h, sheetBox, {
       marginPx,
+      marginsPx: {
+        top: sheetMetrics.marginTopMm * screenPxPerMm,
+        right: sheetMetrics.marginRightMm * screenPxPerMm,
+        bottom: sheetMetrics.marginBottomMm * screenPxPerMm,
+        left: sheetMetrics.marginLeftMm * screenPxPerMm,
+      },
+      frameColor: isMilitary ? '#1a1a1a' : undefined,
       extentLocked: this.config.extentLocked,
       loupeScreenBox: loupeBox,
     });
@@ -1570,21 +1764,41 @@ export class PrintLayoutController {
     const occupied: OccupiedCornerBox[] = [];
     const furnitureOpts = { pxPerMm: screenPxPerMm, formatScale };
 
-    // 3. Cartouche Graticule WYSIWYG + Échelle graphique exacte (Bas droite)
-    const cartoucheMeta = buildCartoucheMeta(
-      this.config,
-      this.currentBasemap,
-      this.getActiveProjection(),
+    const orderedEntries = this.config.legendEnabled || isMilitary
+      ? applyLegendOrder(
+          extractLegendEntries(
+            this.vectorSource.getFeatures(),
+            this.legendCustomLabels,
+            this.config.legendFilterExtent ? this.getSheetExtent3857() : null,
+            this.getActiveProjection().code,
+          ),
+          this.config.legendOrder,
+        )
+      : [];
+    const entries = filterHiddenLegendEntries(
+      orderedEntries,
+      this.config.hiddenLegendSignatures,
     );
-    const cartoucheRect = drawCartoucheOnCanvas(
-      ctx,
-      sheetBox,
-      cartoucheMeta,
-      occupied,
-      furnitureOpts,
-    );
-    if (cartoucheRect) {
-      occupied.push({ pos: 'bottom-right', rect: cartoucheRect });
+    // Toutes les entrées étant masquées, on n'affiche aucun encadré vide sur la feuille.
+    const allEntriesHidden = orderedEntries.length > 0 && entries.length === 0;
+
+    // 3. Cartouche Graticule WYSIWYG + Échelle graphique exacte (Bas droite) — gabarit standard
+    if (!isMilitary) {
+      const cartoucheMeta = buildCartoucheMeta(
+        this.config,
+        this.currentBasemap,
+        this.getActiveProjection(),
+      );
+      const cartoucheRect = drawCartoucheOnCanvas(
+        ctx,
+        sheetBox,
+        cartoucheMeta,
+        occupied,
+        furnitureOpts,
+      );
+      if (cartoucheRect) {
+        occupied.push({ pos: 'bottom-right', rect: cartoucheRect });
+      }
     }
 
     // 4. Flèche du Nord WYSIWYG
@@ -1603,35 +1817,80 @@ export class PrintLayoutController {
       }
     }
 
-    // 5. Légende dynamique WYSIWYG (filtrée sur l'emprise si activé)
-    if (this.config.legendEnabled) {
-      const orderedEntries = applyLegendOrder(
-        extractLegendEntries(
-          this.vectorSource.getFeatures(),
-          this.legendCustomLabels,
-          this.config.legendFilterExtent ? this.getSheetExtent3857() : null,
-          this.getActiveProjection().code,
-        ),
-        this.config.legendOrder,
+    // 5. Légende dynamique WYSIWYG (filtrée sur l'emprise si activé) — gabarit standard
+    if (!isMilitary && this.config.legendEnabled && !allEntriesHidden) {
+      drawLegendOnCanvas(
+        ctx,
+        sheetBox,
+        this.config.legendTitle,
+        this.config.legendPosition,
+        entries,
+        occupied,
+        furnitureOpts,
       );
-      const entries = filterHiddenLegendEntries(
-        orderedEntries,
-        this.config.hiddenLegendSignatures,
-      );
-      // Toutes les entrées étant masquées, on n'affiche aucun encadré vide sur la feuille.
-      const allEntriesHidden = orderedEntries.length > 0 && entries.length === 0;
-      if (!allEntriesHidden) {
-        drawLegendOnCanvas(
-          ctx,
-          sheetBox,
-          this.config.legendTitle,
-          this.config.legendPosition,
-          entries,
-          occupied,
-          furnitureOpts,
-        );
-      }
     }
+
+    // 6. Habillage hors-cadre de la feuille militaire (identique au PDF)
+    if (isMilitary) {
+      const prims = this.getMilitaryMarginalia(sheetExtent, sheetMetrics, allEntriesHidden ? [] : entries);
+      paintMarginaliaOnCanvas(
+        ctx,
+        prims,
+        sheetBox.left - sheetMetrics.mapLeftMm * screenPxPerMm,
+        sheetBox.top - sheetMetrics.mapTopMm * screenPxPerMm,
+        screenPxPerMm,
+      );
+    }
+  }
+
+  /**
+   * Habillage militaire mis en cache : il ne dépend que de la configuration, de l'emprise
+   * et de la légende, et non du niveau de zoom (seule la peinture est redimensionnée).
+   */
+  private getMilitaryMarginalia(
+    sheetExtent: Extent,
+    metrics: ReturnType<typeof getPrintableSheetMetricsMm>,
+    legendEntries: LegendEntry[],
+  ): MgPrim[] {
+    const projection = this.getActiveProjection();
+    const key = JSON.stringify([
+      sheetExtent.map((n) => Math.round(n)),
+      projection.code,
+      this.config,
+      this.currentBasemap,
+      legendEntries.map((e) => [e.signature, e.displayLabel]),
+      new Date().toDateString(),
+    ]);
+    if (this.cachedMarginalia && this.cachedMarginaliaKey === key) {
+      return this.cachedMarginalia;
+    }
+    const spanX = sheetExtent[2] - sheetExtent[0];
+    const spanY = sheetExtent[3] - sheetExtent[1];
+    const prims = buildMilitaryMarginalia({
+      config: this.config,
+      sheet: {
+        widthMm: metrics.widthMm,
+        heightMm: metrics.heightMm,
+        mapLeftMm: metrics.mapLeftMm,
+        mapTopMm: metrics.mapTopMm,
+        mapWidthMm: metrics.mapWidthMm,
+        mapHeightMm: metrics.mapHeightMm,
+        formatScale: metrics.formatScale,
+      },
+      sheetMmToLonLat: (xMm, yMm) => {
+        const cx = sheetExtent[0] + ((xMm - metrics.mapLeftMm) / metrics.mapWidthMm) * spanX;
+        const cy = sheetExtent[3] - ((yMm - metrics.mapTopMm) / metrics.mapHeightMm) * spanY;
+        const ll = toLonLat([cx, cy], projection.code);
+        return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? [ll[0], ll[1]] : null;
+      },
+      projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
+      legendEntries,
+      basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[this.currentBasemap],
+      date: new Date(),
+    });
+    this.cachedMarginalia = prims;
+    this.cachedMarginaliaKey = key;
+    return prims;
   }
 
   public cancelExportPdf(): void {

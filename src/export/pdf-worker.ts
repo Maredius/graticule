@@ -12,6 +12,7 @@ import type {
   PdfWorkerPayload,
   PdfWorkerResponse,
 } from './pdf-types.ts';
+import { paintMarginaliaOnPdf } from './pdf-marginalia.ts';
 
 /** 1 pixel CSS nominal (96 DPI) en millimètres papier */
 const CSS_PX_TO_MM = 25.4 / 96; // 0.264583333 mm
@@ -65,13 +66,16 @@ function setAlpha(doc: jsPDF, fillAlpha: number, strokeAlpha: number): void {
   );
 }
 
+/** Origine verticale du cadre utile (marges asymétriques du gabarit militaire). */
+let currentMapTopMm: number | null = null;
+
 function applyMapClip(
   doc: jsPDF,
   marginMm: number,
   mapWidthMm: number,
   mapHeightMm: number,
 ): void {
-  doc.rect(marginMm, marginMm, mapWidthMm, mapHeightMm, null);
+  doc.rect(marginMm, currentMapTopMm ?? marginMm, mapWidthMm, mapHeightMm, null);
   doc.clip();
   doc.discardPath();
 }
@@ -548,9 +552,9 @@ function drawVectorGridOnPdf(doc: jsPDF, payload: PdfWorkerPayload): void {
   const tickLenMm = 1.1 * formatScale;
 
   const mapLeft = marginMm;
-  const mapTop = marginMm;
+  const mapTop = payload.mapTopMm;
   const mapRight = marginMm + mapWidthMm;
-  const mapBottom = marginMm + mapHeightMm;
+  const mapBottom = mapTop + mapHeightMm;
 
   // 2a. Repères complets de zone MGRS / UTM dans les angles de la marge (ex. "31T DM")
   let topLeftReservedRight = mapLeft + 5 * formatScale;
@@ -1276,7 +1280,10 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
     features,
     labelDeclutter,
     cartouche,
+    mapTopMm,
   } = payload;
+  currentMapTopMm = mapTopMm;
+  const isMilitary = payload.sheetTemplate === 'military';
 
   // `compress: false` empêche jsPDF de relancer pako.deflate sur les flux JPEG déjà compressés DCTDecode
   const doc = new jsPDF({
@@ -1325,24 +1332,38 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   // 6. Habillage cartographique 100 % vectoriel (Cartouche Graticule, Flèche du Nord, Légende dynamique)
   const mapBoxMm: ScreenBox = {
     left: marginMm,
-    top: marginMm,
+    top: mapTopMm,
     right: marginMm + mapWidthMm,
-    bottom: marginMm + mapHeightMm,
+    bottom: mapTopMm + mapHeightMm,
     width: mapWidthMm,
     height: mapHeightMm,
   };
   const occupied: OccupiedCornerBox[] = [];
-  drawVectorCartoucheOnPdf(doc, mapBoxMm, payload, occupied);
+  if (!isMilitary) {
+    drawVectorCartoucheOnPdf(doc, mapBoxMm, payload, occupied);
+  }
   drawVectorNorthArrowOnPdf(doc, mapBoxMm, payload, occupied);
-  drawVectorLegendOnPdf(doc, mapBoxMm, payload, occupied);
+  if (!isMilitary) {
+    drawVectorLegendOnPdf(doc, mapBoxMm, payload, occupied);
+  }
 
-  // 7. Filet de cadre vectoriel accent Graticule (#1b4965) et hirondelles de coupe ISO
+  // 6 bis. Habillage hors-cadre de la feuille militaire (bandeau, graduations, bloc inférieur)
+  if (isMilitary && payload.marginalia) {
+    paintMarginaliaOnPdf(doc, payload.marginalia);
+  }
+
+  // 7. Filet de cadre vectoriel (accent Graticule ou noir militaire) et hirondelles de coupe ISO
   doc.saveGraphicsState();
   setAlpha(doc, 1, 1);
   doc.setLineDashPattern([], 0);
-  doc.setDrawColor(27, 73, 101);
-  doc.setLineWidth(0.45 * formatScale);
-  doc.rect(marginMm, marginMm, mapWidthMm, mapHeightMm, 'S');
+  if (isMilitary) {
+    doc.setDrawColor(26, 26, 26);
+    doc.setLineWidth(0.35 * formatScale);
+  } else {
+    doc.setDrawColor(27, 73, 101);
+    doc.setLineWidth(0.45 * formatScale);
+  }
+  doc.rect(marginMm, mapTopMm, mapWidthMm, mapHeightMm, 'S');
 
   doc.setDrawColor(120, 120, 130);
   doc.setLineWidth(0.18 * formatScale);

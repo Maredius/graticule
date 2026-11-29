@@ -2113,3 +2113,39 @@ dialog.sig-modal.ui-modal::backdrop {
   font-size: 0.8125rem;
   color: var(--text-secondary);
 }
+
+
+/* Gabarit militaire : grille 3×3 des feuilles adjacentes et liste d'éléments */
+.sig-adjoining-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.sig-adjoining-grid .ui-input {
+  text-align: center;
+  min-width: 0;
+}
+.sig-adjoining-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  font: 600 11px/1.2 'JetBrains Mono', ui-monospace, monospace;
+  color: var(--text-primary);
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sig-check-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+.sig-textarea {
+  resize: vertical;
+  min-height: 44px;
+  font-family: inherit;
+}

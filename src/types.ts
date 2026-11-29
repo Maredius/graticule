@@ -78,6 +78,23 @@ export type CornerPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-
 
 export type GridType = 'mgrs' | 'utm' | 'wgs84';
 
+/** Gabarit de feuille : marges ISO homogènes ou habillage de carte topographique militaire. */
+export type SheetTemplate = 'standard' | 'military';
+
+/** Blocs d'habillage hors-cadre de la feuille militaire (activables individuellement). */
+export interface MilitaryMarginBlocks {
+  graticuleTicks: boolean;
+  cornerCoords: boolean;
+  legend: boolean;
+  scaleBars: boolean;
+  geodetic: boolean;
+  declination: boolean;
+  gridReference: boolean;
+  slopeGuide: boolean;
+  adjoiningSheets: boolean;
+  notes: boolean;
+}
+
 export type GridStepChoice =
   | 'auto'
   | '100'
@@ -143,6 +160,22 @@ export interface PrintLayoutConfig {
   mapIssuer: string;
   mapTitle: string;
   mapCredits: string;
+
+  // Gabarit de feuille militaire (habillage hors-cadre type série AMS/NGA)
+  sheetTemplate: SheetTemplate;
+  milCountry: string;
+  milSheetNumber: string;
+  milSeries: string;
+  milEdition: string;
+  milClassification: string;
+  /** Équidistance des courbes de niveau en mètres (0 = non renseignée). */
+  milContourInterval: number;
+  milVerticalDatum: string;
+  milInfoDate: string;
+  /** Numéros des 8 feuilles adjacentes : NO, N, NE, O, E, SO, S, SE. */
+  milAdjoining: string[];
+  milNotes: string;
+  milBlocks: MilitaryMarginBlocks;
 
   // Loupe 1:1 (extrait réel 5 cm x 5 cm du PDF final)
   loupeEnabled: boolean;
