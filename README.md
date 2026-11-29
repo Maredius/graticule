@@ -31,7 +31,7 @@ Application de cartographie et d'édition vectorielle **100 % côté client**, a
 
 ### Gabarit « carte topographique militaire »
 - Bascule *Standard / Carte militaire* dans la mise en page : marges asymétriques (bandeau de titre, marges de coordonnées, large bande d’habillage inférieure) inspirées des séries AMS / NGA (V7xx, L7xxx) et des cartes OTAN au 1:50 000.
-- Bandeau supérieur : pays ou région et échelle, nom de la feuille en romain espacé, édition, série et numéro de feuille ; mention de protection (ex. *Diffusion restreinte*) en tête et en pied.
+- Bandeau supérieur : pays ou région et échelle, nom de la feuille en romain espacé, édition, série et numéro de feuille ; mention de protection (« NON PROTÉGÉ » par défaut) en tête et en pied.
 - Cadre : filet noir, coordonnées géographiques des quatre angles, graduations géographiques (minutes / secondes selon l’échelle) le long du filet, en plus du carroyage MGRS / UTM / WGS84 existant.
 - Bande inférieure, mise en page automatique selon la largeur disponible : producteur et date des informations, légende, échelles graphiques (kilomètres, miles terrestres, milles nautiques) avec talon subdivisé, équidistance des courbes, notes géodésiques (ellipsoïde, système, projection, carroyage, référence altimétrique), diagramme de déclinaison NG / Nq / Nm (modèle WMM 2025, convergence des méridiens, millièmes OTAN, variation annuelle), référence de carroyage MGRS avec exemple de lecture, guide des pentes calculé depuis l’équidistance et l’échelle, tableau d’assemblage des feuilles adjacentes, notes et sources.
 - Chaque élément est activable ; les blocs les moins prioritaires sont retirés automatiquement sur les petits formats (les notes passent alors sous la légende).

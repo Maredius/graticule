@@ -138,7 +138,7 @@ export class PrintLayoutController {
     milSheetNumber: '',
     milSeries: '',
     milEdition: '1-GRT',
-    milClassification: '',
+    milClassification: 'NON PROTÉGÉ',
     milContourInterval: 10,
     milVerticalDatum: 'NGF-IGN69',
     milInfoDate: String(new Date().getFullYear()),
