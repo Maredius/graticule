@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@turf/turf": "^7.4.0",
+    "geomagnetism": "^0.2.0",
     "jspdf": "^4.2.1",
     "mgrs": "^2.2.0",
     "ol": "^10.11.0",

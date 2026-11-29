@@ -6,7 +6,9 @@ import type {
   NorthArrowStyle,
   PaperFormat,
   PaperOrientation,
+  SheetTemplate,
 } from '../types.ts';
+import type { MgPrim } from '../layout/military-marginalia.ts';
 import type { BorderSide, GridCornerBadge } from '../layout/grid-engine.ts';
 import type { CartoucheMeta, LegendEntry } from '../layout/carto-furniture.ts';
 
@@ -56,6 +58,11 @@ export interface PdfWorkerPayload {
   widthMm: number;
   heightMm: number;
   marginMm: number;
+  /** Ordonnée du bord supérieur du cadre utile (marges asymétriques). */
+  mapTopMm: number;
+  sheetTemplate: SheetTemplate;
+  /** Habillage hors-cadre pré-calculé (primitives en mm) du gabarit militaire. */
+  marginalia?: MgPrim[];
   mapWidthMm: number;
   mapHeightMm: number;
   formatScale: number;

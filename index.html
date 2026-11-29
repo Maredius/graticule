@@ -563,6 +563,121 @@
                 </div>
               </section>
 
+              <!-- 1 bis. Gabarit de feuille topographique militaire (habillage hors-cadre) -->
+              <section class="ui-accordion sig-accordion">
+                <h3 class="ui-accordion__title">
+                  <button
+                    type="button"
+                    class="ui-accordion__btn sig-accordion__btn"
+                    aria-expanded="true"
+                    aria-controls="acc-layout-military"
+                  >
+                    <span class="ui-icon-road-map-line ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
+                    <span>Gabarit &amp; habillage militaire</span>
+                  </button>
+                </h3>
+                <div class="ui-accordion__collapse is-expanded sig-accordion__panel" id="acc-layout-military">
+                  <div class="sig-field">
+                    <span class="sig-label">Gabarit de feuille</span>
+                    <div class="sig-segmented-2" role="group" aria-label="Gabarit de feuille">
+                      <button type="button" class="sig-seg-btn is-selected" data-sheet-template="standard" aria-pressed="true">
+                        Standard
+                      </button>
+                      <button type="button" class="sig-seg-btn" data-sheet-template="military" aria-pressed="false">
+                        Carte militaire
+                      </button>
+                    </div>
+                  </div>
+
+                  <div id="layout-military-fields" hidden>
+                    <p class="sig-lock-hint ui-mt-1">
+                      Habillage type série AMS / NGA : bandeau titre, coordonnées des angles, graduations géographiques,
+                      échelles graphiques, déclinaison (WMM), référence de carroyage, guide des pentes et assemblage.
+                      Le nom de la feuille et l’émetteur se règlent dans « Cartouche &amp; mentions ».
+                    </p>
+
+                    <div class="sig-form-grid-2 ui-mt-2">
+                      <div class="sig-field">
+                        <label class="sig-label" for="mil-country">Pays / région</label>
+                        <input type="text" id="mil-country" class="ui-input sig-input-sm" maxlength="40" placeholder="FRANCE">
+                      </div>
+                      <div class="sig-field">
+                        <label class="sig-label" for="mil-sheet-number">N° de feuille</label>
+                        <input type="text" id="mil-sheet-number" class="ui-input sig-input-sm" maxlength="20" placeholder="Ex. 2431 III">
+                      </div>
+                      <div class="sig-field">
+                        <label class="sig-label" for="mil-series">Série</label>
+                        <input type="text" id="mil-series" class="ui-input sig-input-sm" maxlength="20" placeholder="Ex. M761">
+                      </div>
+                      <div class="sig-field">
+                        <label class="sig-label" for="mil-edition">Édition</label>
+                        <input type="text" id="mil-edition" class="ui-input sig-input-sm" maxlength="20" placeholder="Ex. 1-GRT">
+                      </div>
+                    </div>
+
+                    <div class="sig-field ui-mt-2">
+                      <label class="sig-label" for="mil-classification">Mention de protection / diffusion</label>
+                      <input type="text" id="mil-classification" class="ui-input sig-input-sm" maxlength="60" placeholder="Ex. DIFFUSION RESTREINTE (vide = aucune)">
+                    </div>
+
+                    <div class="sig-form-grid-2 ui-mt-2">
+                      <div class="sig-field">
+                        <label class="sig-label" for="mil-contour">Équidistance (m)</label>
+                        <input type="number" id="mil-contour" class="ui-input sig-input-sm" min="0" max="500" step="1">
+                      </div>
+                      <div class="sig-field">
+                        <label class="sig-label" for="mil-info-date">Informations à jour de</label>
+                        <input type="text" id="mil-info-date" class="ui-input sig-input-sm" maxlength="30">
+                      </div>
+                    </div>
+
+                    <div class="sig-field ui-mt-2">
+                      <label class="sig-label" for="mil-vdatum">Référence altimétrique</label>
+                      <input type="text" id="mil-vdatum" class="ui-input sig-input-sm" maxlength="60" placeholder="Ex. NGF-IGN69, niveau moyen des mers">
+                    </div>
+
+                    <div class="sig-field ui-mt-2">
+                      <span class="sig-label">Feuilles adjacentes (assemblage)</span>
+                      <div class="sig-adjoining-grid" id="mil-adjoining">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="0" maxlength="14" aria-label="Feuille nord-ouest" placeholder="NO">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="1" maxlength="14" aria-label="Feuille nord" placeholder="N">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="2" maxlength="14" aria-label="Feuille nord-est" placeholder="NE">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="3" maxlength="14" aria-label="Feuille ouest" placeholder="O">
+                        <span class="sig-adjoining-center" id="mil-adjoining-center">—</span>
+                        <input type="text" class="ui-input sig-input-sm" data-adj="4" maxlength="14" aria-label="Feuille est" placeholder="E">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="5" maxlength="14" aria-label="Feuille sud-ouest" placeholder="SO">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="6" maxlength="14" aria-label="Feuille sud" placeholder="S">
+                        <input type="text" class="ui-input sig-input-sm" data-adj="7" maxlength="14" aria-label="Feuille sud-est" placeholder="SE">
+                      </div>
+                    </div>
+
+                    <div class="sig-field ui-mt-2">
+                      <label class="sig-label" for="mil-notes">Notes de marge</label>
+                      <textarea id="mil-notes" class="ui-input sig-input-sm sig-textarea" rows="2" maxlength="400" placeholder="Avertissements, sources complémentaires…"></textarea>
+                    </div>
+
+                    <div class="sig-field ui-mt-2">
+                      <span class="sig-label">Éléments d’habillage</span>
+                      <div class="sig-check-list">
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="graticuleTicks"><span>Graduations géographiques</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="cornerCoords"><span>Coordonnées des angles</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="legend"><span>Légende</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="scaleBars"><span>Échelles graphiques (km, mi, NM)</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="geodetic"><span>Notes géodésiques</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="declination"><span>Diagramme de déclinaison</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="gridReference"><span>Référence de carroyage MGRS</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="slopeGuide"><span>Guide des pentes</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="adjoiningSheets"><span>Tableau d’assemblage</span></label>
+                        <label class="sig-check-row"><input type="checkbox" class="ui-checkbox" data-mil-block="notes"><span>Notes &amp; sources</span></label>
+                      </div>
+                      <p class="sig-lock-hint ui-mt-1">
+                        Les blocs les moins prioritaires sont retirés automatiquement si la largeur de la feuille ne suffit pas.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               <!-- 2. Grille de coordonnées (MGRS / UTM / WGS84) -->
               <section class="ui-accordion sig-accordion">
                 <h3 class="ui-accordion__title">

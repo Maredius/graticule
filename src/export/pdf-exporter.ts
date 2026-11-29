@@ -9,7 +9,7 @@ import Polygon from 'ol/geom/Polygon.js';
 import Circle from 'ol/geom/Circle.js';
 import type { Extent } from 'ol/extent.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
-import { getPointResolution, transform } from 'ol/proj.js';
+import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
 import type { BasemapId, PrintLayoutConfig } from '../types.ts';
 import {
@@ -35,6 +35,7 @@ import {
   extractLegendEntries,
   filterHiddenLegendEntries,
 } from '../layout/carto-furniture.ts';
+import { buildMilitaryMarginalia } from '../layout/military-marginalia.ts';
 import {
   type LayoutProjection,
   projectionLabel,
@@ -249,13 +250,14 @@ function serializeFeaturesForPdf(
   marginMm: number,
   mapWidthMm: number,
   mapHeightMm: number,
+  mapTopMm: number = marginMm,
 ): PdfVectorFeature[] {
   const spanX = mapExtent[2] - mapExtent[0];
   const spanY = mapExtent[3] - mapExtent[1];
 
   const toMm = (c: number[]): [number, number] => [
     marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
-    marginMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
+    mapTopMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
   ];
 
   const sortedAsc = [...features].sort(
@@ -272,7 +274,7 @@ function serializeFeaturesForPdf(
     const centroid = getFeatureCentroid(feat);
     const labelAnchorMm: [number, number] = centroid
       ? toMm(centroid)
-      : [marginMm + mapWidthMm / 2, marginMm + mapHeightMm / 2];
+      : [marginMm + mapWidthMm / 2, mapTopMm + mapHeightMm / 2];
 
     if (geom instanceof Point) {
       out.push({
@@ -424,8 +426,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   throwIfAborted(abortSignal);
   await nextAnimationFrame();
 
-  const { widthMm, heightMm, marginMm, mapWidthMm, mapHeightMm, formatScale } =
-    getPrintableSheetMetricsMm(config.format, config.orientation);
+  const template = config.sheetTemplate;
+  const { widthMm, heightMm, marginMm, mapTopMm, mapWidthMm, mapHeightMm, formatScale } =
+    getPrintableSheetMetricsMm(config.format, config.orientation, template);
 
   const pxPerMm = dpi / 25.4;
   const totalPxW = Math.round(mapWidthMm * pxPerMm);
@@ -436,6 +439,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     config.format,
     config.orientation,
     safeScale,
+    template,
   );
 
   // Projection active du mode mise en page (Web Mercator ou fuseau UTM/MGRS majoritaire).
@@ -451,6 +455,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     config.format,
     config.orientation,
     safeScale,
+    template,
   );
 
   const spanX = mapExtent[2] - mapExtent[0];
@@ -632,7 +637,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         blocks.push({
           jpegBytes,
           xMm: marginMm + (px0 / totalPxW) * mapWidthMm,
-          yMm: marginMm + (py0 / totalPxH) * mapHeightMm,
+          yMm: mapTopMm + (py0 / totalPxH) * mapHeightMm,
           wMm: ((px1 - px0) / totalPxW) * mapWidthMm,
           hMm: ((py1 - py0) / totalPxH) * mapHeightMm,
         });
@@ -654,7 +659,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   const toSheetMm = (c: [number, number]): [number, number] => [
     marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
-    marginMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
+    mapTopMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
   ];
 
   const allFeatures = vectorSource.getFeatures();
@@ -664,6 +669,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     marginMm,
     mapWidthMm,
     mapHeightMm,
+    mapTopMm,
   );
 
   // Le filtrage topologique de légende opère en WGS84 à partir de l'emprise Web Mercator
@@ -673,6 +679,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     config.format,
     config.orientation,
     safeScale,
+    template,
   );
   const orderedLegendEntries = applyLegendOrder(
     extractLegendEntries(
@@ -691,6 +698,33 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const allLegendEntriesHidden =
     orderedLegendEntries.length > 0 && legendEntries.length === 0;
 
+  // Habillage hors-cadre du gabarit militaire, calculé ici (mesure des textes, WMM, MGRS)
+  const marginalia =
+    template === 'military'
+      ? buildMilitaryMarginalia({
+          config,
+          sheet: {
+            widthMm,
+            heightMm,
+            mapLeftMm: marginMm,
+            mapTopMm,
+            mapWidthMm,
+            mapHeightMm,
+            formatScale,
+          },
+          sheetMmToLonLat: (xMm, yMm) => {
+            const cx = mapExtent[0] + ((xMm - marginMm) / mapWidthMm) * spanX;
+            const cy = mapExtent[3] - ((yMm - mapTopMm) / mapHeightMm) * spanY;
+            const ll = toLonLat([cx, cy], epsgCode);
+            return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? [ll[0], ll[1]] : null;
+          },
+          projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
+          legendEntries: allLegendEntriesHidden ? [] : legendEntries,
+          basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[basemapId],
+          date: now,
+        })
+      : undefined;
+
   const workerPayload: PdfWorkerPayload = {
     format: config.format,
     orientation: config.orientation,
@@ -701,6 +735,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     widthMm,
     heightMm,
     marginMm,
+    mapTopMm,
+    sheetTemplate: template,
+    marginalia,
     mapWidthMm,
     mapHeightMm,
     formatScale,

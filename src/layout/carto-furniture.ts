@@ -351,15 +351,20 @@ export function drawSheetMaskAndFrame(
   box: ScreenBox,
   options: {
     marginPx: number;
+    /** Marges asymétriques (gabarit militaire) ; à défaut, `marginPx` sur les 4 côtés. */
+    marginsPx?: { top: number; right: number; bottom: number; left: number };
+    /** Couleur du filet du cadre utile (accent Graticule par défaut). */
+    frameColor?: string;
     extentLocked: boolean;
     loupeScreenBox: ScreenBox | null;
   },
 ): void {
   const m = Math.max(2, options.marginPx);
-  const paperLeft = box.left - m;
-  const paperTop = box.top - m;
-  const paperW = box.width + m * 2;
-  const paperH = box.height + m * 2;
+  const mg = options.marginsPx ?? { top: m, right: m, bottom: m, left: m };
+  const paperLeft = box.left - Math.max(2, mg.left);
+  const paperTop = box.top - Math.max(2, mg.top);
+  const paperW = box.width + Math.max(2, mg.left) + Math.max(2, mg.right);
+  const paperH = box.height + Math.max(2, mg.top) + Math.max(2, mg.bottom);
   const paperRight = paperLeft + paperW;
   const paperBottom = paperTop + paperH;
 
@@ -443,7 +448,7 @@ export function drawSheetMaskAndFrame(
 
   // 4. Filet cartographique accent Graticule du cadre utile + hirondelles de coupe ISO
   ctx.save();
-  ctx.strokeStyle = '#1b4965';
+  ctx.strokeStyle = options.frameColor ?? '#1b4965';
   ctx.lineWidth = options.extentLocked ? 1.8 : 1.4;
   ctx.strokeRect(box.left, box.top, box.width, box.height);
 
