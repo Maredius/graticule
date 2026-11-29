@@ -51,6 +51,8 @@
 - Sélecteur de gabarit « Standard » / « Carte militaire ». Le gabarit militaire remplace les marges ISO homogènes par des marges asymétriques (haut 21 mm, côtés 14 mm, bas 60 mm à l'échelle A3, ×coefficient de format, bande basse plafonnée à 27 % de la hauteur) ; le cadre utile, l'emprise terrain, le centrage dans le corridor et l'export suivent cette géométrie.
 - Habillage hors-cadre : bandeau (pays, échelle, nom de feuille, édition, série, numéro), mention de protection, coordonnées des angles, graduations géographiques, légende, échelles graphiques km / mi / NM, équidistance, notes géodésiques, déclinaison WMM (NG / Nq / Nm), référence MGRS, guide des pentes, assemblage, notes, pied de feuille.
 - Dans ce gabarit, le cartouche et la légende intérieurs au cadre ne sont pas dessinés ; la flèche du Nord est désactivée au passage en gabarit militaire (réactivable).
+- Coupure MTM (DGIWG DTM50) : échelles 1:50 000 / 1:100 000, calage de la feuille sur la coupure contenant le centre du corridor, cadre utile circonscrit au quadrilatère géographique (masque blanc hors coupure, filet sur méridiens et parallèles), papier calculé (cadre + marges), feuilles adjacentes automatiques, origine de série paramétrable (défaut 6° O / 41° N).
+- Données d'habillage externes : Terrain Tiles (Terrarium, AWS) pour le guide des altitudes, Overpass (OSM, admin_level 2/4/6) pour le schéma des limites ; échec silencieux avec mention « indisponible ».
 - Habillage calculé en primitives millimétriques uniques, peintes à l'identique sur l'aperçu Canvas et dans le PDF vectoriel.
 
 ## 6. Export PDF

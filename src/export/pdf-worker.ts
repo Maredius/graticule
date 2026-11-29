@@ -1286,8 +1286,9 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   const isMilitary = payload.sheetTemplate === 'military';
 
   // `compress: false` empêche jsPDF de relancer pako.deflate sur les flux JPEG déjà compressés DCTDecode
+  // Le format MTM est calculé : l'orientation suit les dimensions réelles de la feuille.
   const doc = new jsPDF({
-    orientation,
+    orientation: widthMm > heightMm ? 'landscape' : widthMm < heightMm ? 'portrait' : orientation,
     unit: 'mm',
     format: [widthMm, heightMm],
     compress: false,
@@ -1363,7 +1364,9 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
     doc.setDrawColor(27, 73, 101);
     doc.setLineWidth(0.45 * formatScale);
   }
-  doc.rect(marginMm, mapTopMm, mapWidthMm, mapHeightMm, 'S');
+  if (!payload.neatlineInMarginalia) {
+    doc.rect(marginMm, mapTopMm, mapWidthMm, mapHeightMm, 'S');
+  }
 
   doc.setDrawColor(120, 120, 130);
   doc.setLineWidth(0.18 * formatScale);

@@ -21,8 +21,11 @@ import type {
   PaperOrientation,
   PdfExportDpi,
   PrintLayoutConfig,
+  SheetGeometry,
   SheetTemplate,
 } from '../types.ts';
+import { type MtmScale, type MtmSheet, mtmAdjoining, mtmIndexLines, mtmSheetAt } from './mtm-index.ts';
+import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from './margin-data.ts';
 import { BASEMAP_ATTRIBUTIONS_TEXT, createExportBasemapLayer } from '../map/basemaps.ts';
 import { getContrastSafeSwatchBg, getFeatureStyle } from '../map/styles.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
@@ -70,6 +73,7 @@ import {
 import {
   type MgPrim,
   buildMilitaryMarginalia,
+  createSheetTransforms,
   paintMarginaliaOnCanvas,
 } from './military-marginalia.ts';
 import {
@@ -155,12 +159,29 @@ export class PrintLayoutController {
       slopeGuide: true,
       adjoiningSheets: true,
       notes: true,
+      elevationGuide: true,
+      boundaries: true,
     },
+    milMtmSnap: true,
+    milMtmOriginLon: -6,
+    milMtmOriginLat: 41,
+    milMtmQuarterStyle: 'arabic',
 
     loupeEnabled: true,
     loupeNormalizedOffset: [0, 0],
   };
 
+  private cachedMtm: {
+    sheet: MtmSheet;
+    adjoining: string[];
+    center3857: [number, number];
+    frameMm: { w: number; h: number };
+  } | null = null;
+  private cachedMtmKey = '';
+  /** Dernières données d'habillage chargées, affichées pendant l'actualisation d'une nouvelle emprise. */
+  private lastMarginData: MarginData | null = null;
+  private marginDataTimer: number | null = null;
+  private pendingMarginDataKey = '';
   private cachedMarginalia: MgPrim[] | null = null;
   private cachedMarginaliaKey = '';
   private userToggledLoupeManually = false;
@@ -387,7 +408,7 @@ export class PrintLayoutController {
       leftSafeInset,
       rightSafeInset,
       0.82,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
 
     const [corridorCx, corridorCy] = computeFreeCorridorCenterPx(
@@ -399,13 +420,13 @@ export class PrintLayoutController {
     const { marginTopMm, marginBottomMm } = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const { widthM } = getGroundSizeMeters(
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const frameWidthPx = (ext[2] - ext[0]) / targetRes;
     const offsetPx = ((marginBottomMm - marginTopMm) / 2) * (frameWidthPx / ((widthM * 1000) / this.config.scaleDenominator));
@@ -463,6 +484,99 @@ export class PrintLayoutController {
     return true;
   }
 
+  /** Centre brut du corridor libre (sans calage), en EPSG:3857. */
+  private getRawCorridorCenter3857(): [number, number] {
+    if (this.config.extentLocked && this.config.lockedCenter3857) {
+      return this.config.lockedCenter3857;
+    }
+    const size = this.map.getSize();
+    if (size && size[0] > 100 && size[1] > 100) {
+      const { leftSafeInset, rightSafeInset } = this.getSafeCorridorInsets();
+      const px = computeFreeCorridorCenterPx(size[0], size[1], leftSafeInset, rightSafeInset);
+      const coord = this.map.getCoordinateFromPixel(px);
+      if (coord) return this.to3857(coord);
+    }
+    return this.to3857(this.map.getView().getCenter() ?? [246428, 5877530]);
+  }
+
+  private isMtmSnapActive(): boolean {
+    return this.config.active && this.config.sheetTemplate === 'military' && this.config.milMtmSnap;
+  }
+
+  /**
+   * Feuille MTM (1:50 000 ou 1:100 000) contenant le centre du corridor, avec l'emprise
+   * rectangulaire (projection active) circonscrite à son quadrilatère géographique et les
+   * dimensions papier du cadre utile qui en découlent.
+   */
+  private getMtmContext(): {
+    sheet: MtmSheet;
+    adjoining: string[];
+    center3857: [number, number];
+    frameMm: { w: number; h: number };
+  } | null {
+    if (!this.isMtmSnapActive()) return null;
+    const scale: MtmScale = this.config.scaleDenominator >= 75000 ? 100000 : 50000;
+    const [lon, lat] = toLonLat(this.getRawCorridorCenter3857());
+    const origin = { lon: this.config.milMtmOriginLon, lat: this.config.milMtmOriginLat };
+    const sheet = mtmSheetAt(lon, lat, scale, origin, this.config.milMtmQuarterStyle);
+    const key = [sheet.number, scale, this.config.gridType, origin.lon, origin.lat, sheet.west.toFixed(6), sheet.south.toFixed(6)].join('|');
+    if (this.cachedMtm && this.cachedMtmKey === key) return this.cachedMtm;
+
+    const sheetCenter3857 = fromLonLat([(sheet.west + sheet.east) / 2, (sheet.south + sheet.north) / 2]) as [number, number];
+    const projection = resolveLayoutProjection(this.config.gridType, sheetCenter3857);
+    const code = projection.code;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const N = 16;
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      for (const [lo, la] of [
+        [sheet.west + (sheet.east - sheet.west) * t, sheet.north],
+        [sheet.west + (sheet.east - sheet.west) * t, sheet.south],
+        [sheet.west, sheet.south + (sheet.north - sheet.south) * t],
+        [sheet.east, sheet.south + (sheet.north - sheet.south) * t],
+      ]) {
+        const c = fromLonLat([lo, la], code);
+        minX = Math.min(minX, c[0]);
+        maxX = Math.max(maxX, c[0]);
+        minY = Math.min(minY, c[1]);
+        maxY = Math.max(maxY, c[1]);
+      }
+    }
+    const centerActive: [number, number] = [(minX + maxX) / 2, (minY + maxY) / 2];
+    const k = getPointResolution(code, 1, centerActive);
+    const frameMm = {
+      w: (((maxX - minX) * k) / scale) * 1000,
+      h: (((maxY - minY) * k) / scale) * 1000,
+    };
+    const center3857 =
+      code === EPSG_WGS84_WEB_MERCATOR
+        ? centerActive
+        : (transformCoords(centerActive, code, EPSG_WGS84_WEB_MERCATOR) as [number, number]);
+    this.cachedMtm = {
+      sheet,
+      adjoining: mtmAdjoining(sheet, origin, this.config.milMtmQuarterStyle),
+      center3857,
+      frameMm,
+    };
+    this.cachedMtmKey = key;
+    return this.cachedMtm;
+  }
+
+  /** Géométrie de feuille courante (gabarit + cadre imposé par une coupure MTM). */
+  public getSheetGeometry(): SheetGeometry {
+    const mtm = this.getMtmContext();
+    return { template: this.config.sheetTemplate, frameMm: mtm ? mtm.frameMm : null };
+  }
+
+  /** Configuration effective transmise à l'export (pas de grille imposé en coupure MTM). */
+  private getEffectiveConfig(): PrintLayoutConfig {
+    if (!this.isMtmSnapActive()) return { ...this.config };
+    return { ...this.config, gridStep: '1000', gridLabelsEnabled: false };
+  }
+
   /**
    * En mode non verrouillé, centre dynamiquement la feuille au milieu du corridor libre
    * entre les panneaux latéraux afin que la feuille et ses marges ne passent jamais sous les docks.
@@ -473,6 +587,8 @@ export class PrintLayoutController {
     if (this.config.extentLocked && this.config.lockedCenter3857) {
       return this.config.lockedCenter3857;
     }
+    const mtm = this.getMtmContext();
+    if (mtm) return mtm.center3857;
     const size = this.map.getSize();
     if (size && size[0] > 100 && size[1] > 100) {
       const { leftSafeInset, rightSafeInset } = this.getSafeCorridorInsets();
@@ -504,7 +620,7 @@ export class PrintLayoutController {
     const { marginTopMm, marginBottomMm } = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const dMm = (marginBottomMm - marginTopMm) / 2;
     if (Math.abs(dMm) < 0.01) return 0;
@@ -555,7 +671,7 @@ export class PrintLayoutController {
         this.config.format,
         this.config.orientation,
         this.config.scaleDenominator,
-        this.config.sheetTemplate,
+        this.getSheetGeometry(),
       );
     }
     return computeSheetExtent(
@@ -564,7 +680,7 @@ export class PrintLayoutController {
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
   }
 
@@ -611,7 +727,7 @@ export class PrintLayoutController {
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
   }
 
@@ -627,7 +743,7 @@ export class PrintLayoutController {
     const { widthMm, mapWidthMm } = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const paperRatio = widthMm / mapWidthMm;
     const res = this.map.getView().getResolution() ?? 1;
@@ -647,7 +763,7 @@ export class PrintLayoutController {
         leftSafeInset,
         rightSafeInset,
         0.82,
-        this.config.sheetTemplate,
+        this.getSheetGeometry(),
       );
       this.map.getView().setResolution(fitRes);
     }
@@ -811,8 +927,15 @@ export class PrintLayoutController {
         const tpl = btn.dataset.sheetTemplate as SheetTemplate | undefined;
         if (!tpl || this.config.sheetTemplate === tpl) return;
         this.config.sheetTemplate = tpl;
-        // Le diagramme de déclinaison de la marge remplace la flèche du Nord dans le cadre.
-        if (tpl === 'military') this.config.northEnabled = false;
+        // Le diagramme de déclinaison de la marge remplace la flèche du Nord dans le cadre ;
+        // les cartes militaires (MTM) n'existent qu'au 1:50 000 et au 1:100 000.
+        if (tpl === 'military') {
+          this.config.northEnabled = false;
+          if (this.config.scaleDenominator !== 50000 && this.config.scaleDenominator !== 100000) {
+            this.config.scaleDenominator = this.config.scaleDenominator > 75000 ? 100000 : 50000;
+          }
+        }
+        this.cachedMtmKey = '';
         if (!this.config.extentLocked) {
           this.fitMapToSheet();
         }
@@ -844,6 +967,46 @@ export class PrintLayoutController {
     bindMilText('mil-contour', (v) => {
       const n = parseFloat(v.replace(',', '.'));
       this.config.milContourInterval = Number.isFinite(n) && n > 0 ? Math.min(500, n) : 0;
+    });
+
+    // Coupure MTM : calage, échelle 1:50 000 / 1:100 000, origine de série, quarts
+    const refreshMtm = () => {
+      this.cachedMtmKey = '';
+      this.cachedMarginaliaKey = '';
+      if (!this.config.extentLocked) this.fitMapToSheet();
+      this.refreshLegendEditor(false);
+      this.syncControlsFromState();
+      this.renderAll();
+      this.callbacks.onStatusUpdate();
+    };
+    const chkMtm = document.getElementById('mil-mtm-snap') as HTMLInputElement | null;
+    chkMtm?.addEventListener('change', () => {
+      this.config.milMtmSnap = chkMtm.checked;
+      refreshMtm();
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-mil-scale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = parseInt(btn.dataset.milScale ?? '', 10);
+        if (v !== 50000 && v !== 100000) return;
+        this.config.scaleDenominator = v;
+        refreshMtm();
+      });
+    });
+    const inpOriginLon = document.getElementById('mil-mtm-origin-lon') as HTMLInputElement | null;
+    const inpOriginLat = document.getElementById('mil-mtm-origin-lat') as HTMLInputElement | null;
+    const applyOrigin = () => {
+      const lo = parseFloat(inpOriginLon?.value ?? '');
+      const la = parseFloat(inpOriginLat?.value ?? '');
+      if (Number.isFinite(lo)) this.config.milMtmOriginLon = Math.max(-180, Math.min(174, Math.floor(lo / 6) * 6));
+      if (Number.isFinite(la)) this.config.milMtmOriginLat = Math.max(-84, Math.min(84, Math.floor(la * 2) / 2));
+      refreshMtm();
+    };
+    inpOriginLon?.addEventListener('change', applyOrigin);
+    inpOriginLat?.addEventListener('change', applyOrigin);
+    const selQuarter = document.getElementById('mil-mtm-quarter') as HTMLSelectElement | null;
+    selQuarter?.addEventListener('change', () => {
+      this.config.milMtmQuarterStyle = selQuarter.value === 'roman' ? 'roman' : 'arabic';
+      refreshMtm();
     });
 
     document.querySelectorAll<HTMLInputElement>('#mil-adjoining [data-adj]').forEach((inp) => {
@@ -1334,6 +1497,36 @@ export class PrintLayoutController {
     });
     this.syncMilitaryCenterBadge();
 
+    const isMil = c.sheetTemplate === 'military';
+    const mtmOn = isMil && c.milMtmSnap;
+    const chkMtm = document.getElementById('mil-mtm-snap') as HTMLInputElement | null;
+    if (chkMtm) chkMtm.checked = c.milMtmSnap;
+    document.querySelectorAll<HTMLButtonElement>('[data-mil-scale]').forEach((btn) => {
+      const on = parseInt(btn.dataset.milScale ?? '', 10) === c.scaleDenominator;
+      btn.classList.toggle('is-selected', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+    const mtmOptions = document.getElementById('mil-mtm-options');
+    if (mtmOptions) mtmOptions.hidden = !c.milMtmSnap;
+    setVal('mil-mtm-origin-lon', String(c.milMtmOriginLon));
+    setVal('mil-mtm-origin-lat', String(c.milMtmOriginLat));
+    const selQuarter = document.getElementById('mil-mtm-quarter') as HTMLSelectElement | null;
+    if (selQuarter) selQuarter.value = c.milMtmQuarterStyle;
+    // Échelle limitée au 1:50 000 / 1:100 000 et format calculé en gabarit militaire
+    const selScale = document.getElementById('layout-scale-preset') as HTMLSelectElement | null;
+    selScale?.querySelectorAll('option').forEach((opt) => {
+      opt.disabled = isMil && opt.value !== '50000' && opt.value !== '100000';
+    });
+    const inpScaleCustom = document.getElementById('layout-scale-custom') as HTMLInputElement | null;
+    if (inpScaleCustom) inpScaleCustom.disabled = isMil;
+    const selFormat = document.getElementById('layout-format') as HTMLSelectElement | null;
+    if (selFormat) selFormat.disabled = mtmOn;
+    document.querySelectorAll<HTMLButtonElement>('[data-orientation]').forEach((b) => (b.disabled = mtmOn));
+    const inpSheetNum = document.getElementById('mil-sheet-number') as HTMLInputElement | null;
+    if (inpSheetNum) inpSheetNum.disabled = mtmOn;
+    document.querySelectorAll<HTMLInputElement>('#mil-adjoining [data-adj]').forEach((inp) => (inp.disabled = mtmOn));
+    this.syncMtmInfo();
+
     const loupeBody = document.getElementById('loupe-body');
     const btnLoupeToggle = document.getElementById('btn-loupe-collapse');
     const btnLoupePick = document.getElementById('btn-loupe-pick');
@@ -1350,6 +1543,49 @@ export class PrintLayoutController {
     this.updateSummaryLabels();
   }
 
+  private lastMtmNumber = '';
+
+  /** Met à jour l'encart d'information de la coupure MTM et les champs dérivés. */
+  private syncMtmInfo(): void {
+    const info = document.getElementById('mil-mtm-info');
+    const mtm = this.getMtmContext();
+    if (!info) return;
+    if (!mtm) {
+      info.hidden = true;
+      this.lastMtmNumber = '';
+      return;
+    }
+    const s = mtm.sheet;
+    const dm = (v: number, pos: string, neg: string) => {
+      const a = Math.abs(v);
+      let d = Math.floor(a);
+      let m = Math.round((a - d) * 60);
+      if (m === 60) {
+        d += 1;
+        m = 0;
+      }
+      return `${d}°${String(m).padStart(2, '0')}′ ${v >= 0 ? pos : neg}`;
+    };
+    const metrics = getPrintableSheetMetricsMm(this.config.format, this.config.orientation, this.getSheetGeometry());
+    info.hidden = false;
+    info.textContent =
+      `Feuille ${s.number} • 1:${s.scale === 50000 ? '50 000' : '100 000'} • ` +
+      `${dm(s.west, 'E', 'O')} – ${dm(s.east, 'E', 'O')} • ${dm(s.south, 'N', 'S')} – ${dm(s.north, 'N', 'S')} • ` +
+      `papier ${Math.round(metrics.widthMm)} × ${Math.round(metrics.heightMm)} mm`;
+    const inpSheetNum = document.getElementById('mil-sheet-number') as HTMLInputElement | null;
+    if (inpSheetNum) inpSheetNum.value = s.number;
+    document.querySelectorAll<HTMLInputElement>('#mil-adjoining [data-adj]').forEach((inp) => {
+      const idx = parseInt(inp.dataset.adj ?? '', 10);
+      inp.value = mtm.adjoining[idx] ?? '';
+    });
+    const center = document.getElementById('mil-adjoining-center');
+    if (center) center.textContent = s.number;
+    if (this.lastMtmNumber !== s.number) {
+      this.lastMtmNumber = s.number;
+      this.updateSummaryLabels();
+    }
+  }
+
   private syncMilitaryCenterBadge(): void {
     const el = document.getElementById('mil-adjoining-center');
     if (el) el.textContent = this.config.milSheetNumber.trim() || '—';
@@ -1360,21 +1596,24 @@ export class PrintLayoutController {
     const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
       c.format,
       c.orientation,
-      c.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const { widthM, heightM } = getGroundSizeMeters(
       c.format,
       c.orientation,
       c.scaleDenominator,
-      c.sheetTemplate,
+      this.getSheetGeometry(),
     );
-    const { widthPx, heightPx } = getPaperPixelsAtDpi(c.format, c.orientation, c.dpi, c.sheetTemplate);
+    const { widthPx, heightPx } = getPaperPixelsAtDpi(c.format, c.orientation, c.dpi, this.getSheetGeometry());
     const orientFr = c.orientation === 'landscape' ? 'Paysage' : 'Portrait';
     const scaleStr = formatScaleDenominator(c.scaleDenominator);
 
     const floatingTitle = document.getElementById('layout-floating-summary');
+    const mtmSheet = this.getMtmContext()?.sheet;
     if (floatingTitle) {
-      floatingTitle.textContent = `${c.format} ${orientFr} • ${scaleStr} • ${formatDistance(widthM)} × ${formatDistance(heightM)}`;
+      floatingTitle.textContent = mtmSheet
+        ? `MTM ${mtmSheet.number} • ${scaleStr} • ${formatDistance(widthM)} × ${formatDistance(heightM)}`
+        : `${c.format} ${orientFr} • ${scaleStr} • ${formatDistance(widthM)} × ${formatDistance(heightM)}`;
     }
 
     const floatingEl = this.floatingBar;
@@ -1585,7 +1824,7 @@ export class PrintLayoutController {
       this.config.format,
       this.config.orientation,
       this.config.scaleDenominator,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const longSideM = Math.max(widthM, heightM);
     const projection = this.getActiveProjection();
@@ -1594,7 +1833,7 @@ export class PrintLayoutController {
       projection.code,
       sheetExtent.map((n) => n.toFixed(2)).join(','),
       this.config.gridType,
-      this.config.gridStep,
+      this.getEffectiveConfig().gridStep,
       Math.round(longSideM),
     ].join('|');
 
@@ -1607,7 +1846,7 @@ export class PrintLayoutController {
           sheetExtent,
           longSideM,
           this.config.gridType as 'mgrs' | 'utm',
-          this.config.gridStep,
+          this.getEffectiveConfig().gridStep,
           projection.zone as number,
           projection.hemisphere as 'N' | 'S',
         )
@@ -1615,7 +1854,7 @@ export class PrintLayoutController {
           sheetExtent,
           longSideM,
           this.config.gridType,
-          this.config.gridStep,
+          this.getEffectiveConfig().gridStep,
         );
     this.cachedGridKey = key;
     this.cachedGrid = computed;
@@ -1637,7 +1876,7 @@ export class PrintLayoutController {
     const { mapWidthMm, formatScale } = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const sheetBox = extentToScreenBox(this.map, this.getSheetExtentActive());
     if (!sheetBox || sheetBox.width < 12) return 1;
@@ -1662,6 +1901,7 @@ export class PrintLayoutController {
 
   public renderAll(): void {
     if (!this.config.active) return;
+    this.syncMtmInfo();
     this.renderOverlayCanvas();
     this.syncLoupeView();
     this.syncFeaturePreviewScale();
@@ -1700,7 +1940,7 @@ export class PrintLayoutController {
     const sheetMetrics = getPrintableSheetMetricsMm(
       this.config.format,
       this.config.orientation,
-      this.config.sheetTemplate,
+      this.getSheetGeometry(),
     );
     const { marginMm, mapWidthMm, formatScale } = sheetMetrics;
     const isMilitary = this.config.sheetTemplate === 'military';
@@ -1730,10 +1970,20 @@ export class PrintLayoutController {
         bottom: sheetMetrics.marginBottomMm * screenPxPerMm,
         left: sheetMetrics.marginLeftMm * screenPxPerMm,
       },
-      frameColor: isMilitary ? '#1a1a1a' : undefined,
+      frameColor: this.isMtmSnapActive() ? 'rgba(0,0,0,0)' : isMilitary ? '#1a1a1a' : undefined,
       extentLocked: this.config.extentLocked,
       loupeScreenBox: loupeBox,
     });
+
+    // 1 bis. Grille d'assemblage MTM autour de la feuille (dans la zone masquée)
+    if (this.isMtmSnapActive()) {
+      this.drawMtmIndexOverlay(ctx, w, h, {
+        left: sheetBox.left - sheetMetrics.marginLeftMm * screenPxPerMm,
+        top: sheetBox.top - sheetMetrics.marginTopMm * screenPxPerMm,
+        right: sheetBox.right + sheetMetrics.marginRightMm * screenPxPerMm,
+        bottom: sheetBox.bottom + sheetMetrics.marginBottomMm * screenPxPerMm,
+      });
+    }
 
     // 2. Grille de coordonnées (MGRS / UTM / WGS84) + étiquettes latérales ±90° dans la marge blanche
     let computedGrid: ComputedGrid | null = null;
@@ -1752,7 +2002,7 @@ export class PrintLayoutController {
           opacity: this.config.gridOpacity,
           lineStyle: this.config.gridLineStyle,
           haloEnabled: this.config.gridHaloEnabled,
-          labelsEnabled: this.config.gridLabelsEnabled,
+          labelsEnabled: this.config.gridLabelsEnabled && !this.isMtmSnapActive(),
           font: this.config.gridFont,
           labelSize: this.config.gridLabelSize,
           pixelScale: screenPixelScale,
@@ -1844,6 +2094,114 @@ export class PrintLayoutController {
   }
 
   /**
+   * Trace la grille d'assemblage MTM (coupures voisines et leurs numéros) dans la zone masquée
+   * autour de la feuille, pour visualiser le découpage pendant la navigation.
+   */
+  private drawMtmIndexOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    paper: { left: number; top: number; right: number; bottom: number },
+  ): void {
+    const mtm = this.getMtmContext();
+    if (!mtm) return;
+    const view = this.map.getView();
+    const code = view.getProjection().getCode();
+    const extent = view.calculateExtent([w, h]);
+    const ll0 = toLonLat([extent[0], extent[1]], code);
+    const ll1 = toLonLat([extent[2], extent[3]], code);
+    const bbox = {
+      west: Math.min(ll0[0], ll1[0]),
+      east: Math.max(ll0[0], ll1[0]),
+      south: Math.min(ll0[1], ll1[1]),
+      north: Math.max(ll0[1], ll1[1]),
+    };
+    const origin = { lon: this.config.milMtmOriginLon, lat: this.config.milMtmOriginLat };
+    const sheets = mtmIndexLines(bbox, mtm.sheet.scale, origin, this.config.milMtmQuarterStyle, 80);
+    const px = (lon: number, lat: number) => this.map.getPixelFromCoordinate(fromLonLat([lon, lat], code));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.rect(paper.left, paper.top, paper.right - paper.left, paper.bottom - paper.top);
+    ctx.clip('evenodd');
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.font = '600 11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const sh of sheets) {
+      const ring: Array<[number, number]> = [];
+      const N = 8;
+      for (let i = 0; i <= N; i++) ring.push([sh.west + ((sh.east - sh.west) * i) / N, sh.north]);
+      for (let i = 1; i <= N; i++) ring.push([sh.east, sh.north - ((sh.north - sh.south) * i) / N]);
+      for (let i = 1; i <= N; i++) ring.push([sh.east - ((sh.east - sh.west) * i) / N, sh.south]);
+      for (let i = 1; i < N; i++) ring.push([sh.west, sh.south + ((sh.north - sh.south) * i) / N]);
+      ctx.beginPath();
+      ring.forEach(([lo, la], i) => {
+        const q = px(lo, la);
+        if (!q) return;
+        if (i === 0) ctx.moveTo(q[0], q[1]);
+        else ctx.lineTo(q[0], q[1]);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      const c = px((sh.west + sh.east) / 2, (sh.south + sh.north) / 2);
+      if (c) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.fillText(sh.number, c[0], c[1]);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Charge (après un court délai d'inactivité) les altitudes et limites d'une emprise. */
+  private scheduleMarginDataLoad(
+    dataKey: string,
+    transforms: ReturnType<typeof createSheetTransforms>,
+    metrics: { mapLeftMm: number; mapTopMm: number; mapWidthMm: number; mapHeightMm: number },
+    want: { elevation: boolean; boundaries: boolean },
+  ): void {
+    if (this.pendingMarginDataKey === dataKey) return;
+    this.pendingMarginDataKey = dataKey;
+    if (this.marginDataTimer !== null) window.clearTimeout(this.marginDataTimer);
+    this.marginDataTimer = window.setTimeout(() => {
+      this.marginDataTimer = null;
+      const corners = [
+        transforms.sheetMmToLonLat(metrics.mapLeftMm, metrics.mapTopMm),
+        transforms.sheetMmToLonLat(metrics.mapLeftMm + metrics.mapWidthMm, metrics.mapTopMm + metrics.mapHeightMm),
+        transforms.sheetMmToLonLat(metrics.mapLeftMm, metrics.mapTopMm + metrics.mapHeightMm),
+        transforms.sheetMmToLonLat(metrics.mapLeftMm + metrics.mapWidthMm, metrics.mapTopMm),
+      ].filter((c): c is [number, number] => c !== null);
+      if (corners.length === 0) return;
+      void ensureMarginData(
+        dataKey,
+        (u, v) =>
+          transforms.sheetMmToLonLat(
+            metrics.mapLeftMm + u * metrics.mapWidthMm,
+            metrics.mapTopMm + v * metrics.mapHeightMm,
+          ),
+        {
+          west: Math.min(...corners.map((c) => c[0])),
+          east: Math.max(...corners.map((c) => c[0])),
+          south: Math.min(...corners.map((c) => c[1])),
+          north: Math.max(...corners.map((c) => c[1])),
+        },
+        want,
+        metrics.mapWidthMm / metrics.mapHeightMm,
+      ).then((d) => {
+        // Seule la dernière emprise demandée met à jour l'affichage.
+        if (this.pendingMarginDataKey !== dataKey) return;
+        this.pendingMarginDataKey = '';
+        this.lastMarginData = d;
+        this.cachedMarginaliaKey = '';
+        this.renderOverlayCanvas();
+      });
+    }, 350);
+  }
+
+  /**
    * Habillage militaire mis en cache : il ne dépend que de la configuration, de l'emprise
    * et de la légende, et non du niveau de zoom (seule la peinture est redimensionnée).
    */
@@ -1857,6 +2215,7 @@ export class PrintLayoutController {
       sheetExtent.map((n) => Math.round(n)),
       projection.code,
       this.config,
+      this.getMtmContext()?.sheet.number ?? '',
       this.currentBasemap,
       legendEntries.map((e) => [e.signature, e.displayLabel]),
       new Date().toDateString(),
@@ -1864,8 +2223,28 @@ export class PrintLayoutController {
     if (this.cachedMarginalia && this.cachedMarginaliaKey === key) {
       return this.cachedMarginalia;
     }
-    const spanX = sheetExtent[2] - sheetExtent[0];
-    const spanY = sheetExtent[3] - sheetExtent[1];
+    const transforms = createSheetTransforms(sheetExtent, metrics, projection.code);
+    const want = {
+      elevation: this.config.milBlocks.elevationGuide,
+      boundaries: this.config.milBlocks.boundaries,
+    };
+    let data: MarginData | null = { elevation: null, boundaries: null };
+    let dataStale = false;
+    if (want.elevation || want.boundaries) {
+      const dataKey = marginDataKey(sheetExtent, projection.code, want);
+      const cached = getCachedMarginData(dataKey);
+      if (cached) {
+        data = cached;
+        this.lastMarginData = cached;
+      } else {
+        // Mise à jour dynamique : on conserve le guide précédent pendant que la carte bouge,
+        // puis on rééchantillonne l'emprise dès qu'elle est stable (tuiles déjà en cache).
+        data = this.lastMarginData;
+        dataStale = data !== null;
+        this.scheduleMarginDataLoad(dataKey, transforms, metrics, want);
+      }
+    }
+    const mtm = this.getMtmContext();
     const prims = buildMilitaryMarginalia({
       config: this.config,
       sheet: {
@@ -1877,13 +2256,11 @@ export class PrintLayoutController {
         mapHeightMm: metrics.mapHeightMm,
         formatScale: metrics.formatScale,
       },
-      sheetMmToLonLat: (xMm, yMm) => {
-        const cx = sheetExtent[0] + ((xMm - metrics.mapLeftMm) / metrics.mapWidthMm) * spanX;
-        const cy = sheetExtent[3] - ((yMm - metrics.mapTopMm) / metrics.mapHeightMm) * spanY;
-        const ll = toLonLat([cx, cy], projection.code);
-        return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? [ll[0], ll[1]] : null;
-      },
+      ...transforms,
       projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
+      mtm: mtm ? { sheet: mtm.sheet, adjoining: mtm.adjoining } : null,
+      data,
+      dataStale,
       legendEntries,
       basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[this.currentBasemap],
       date: new Date(),
@@ -1940,8 +2317,11 @@ export class PrintLayoutController {
     updateProgressUi(0, `Initialisation de l’export PDF ${this.config.dpi} DPI…`);
 
     try {
+      const mtm = this.getMtmContext();
       const result = await exportMapToPdf({
-        config: { ...this.config },
+        config: this.getEffectiveConfig(),
+        geometry: this.getSheetGeometry(),
+        mtm: mtm ? { sheet: mtm.sheet, adjoining: mtm.adjoining } : null,
         sheetCenter3857: this.getSheetCenter3857(),
         basemapId: this.currentBasemap,
         vectorSource: this.vectorSource,

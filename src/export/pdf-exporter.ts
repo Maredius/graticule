@@ -9,9 +9,9 @@ import Polygon from 'ol/geom/Polygon.js';
 import Circle from 'ol/geom/Circle.js';
 import type { Extent } from 'ol/extent.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
-import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
+import { getPointResolution, transform } from 'ol/proj.js';
 
-import type { BasemapId, PrintLayoutConfig } from '../types.ts';
+import type { BasemapId, PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
@@ -35,7 +35,9 @@ import {
   extractLegendEntries,
   filterHiddenLegendEntries,
 } from '../layout/carto-furniture.ts';
-import { buildMilitaryMarginalia } from '../layout/military-marginalia.ts';
+import { buildMilitaryMarginalia, createSheetTransforms } from '../layout/military-marginalia.ts';
+import type { MtmSheet } from '../layout/mtm-index.ts';
+import { type MarginData, ensureMarginData, marginDataKey } from '../layout/margin-data.ts';
 import {
   type LayoutProjection,
   projectionLabel,
@@ -60,6 +62,10 @@ export const MAX_EXPORT_TILES_WARNING = 2000;
 
 export interface PdfExportOptions {
   config: PrintLayoutConfig;
+  /** Géométrie de feuille (gabarit, cadre imposé d'une coupure MTM). */
+  geometry?: SheetGeometry;
+  /** Feuille MTM sur laquelle la mise en page est calée, le cas échéant. */
+  mtm?: { sheet: MtmSheet; adjoining: string[] } | null;
   sheetCenter3857: [number, number];
   basemapId: BasemapId;
   vectorSource: VectorSource<Feature<Geometry>>;
@@ -408,6 +414,8 @@ function estimateExportTileCount(
 export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExportResult> {
   const {
     config,
+    geometry,
+    mtm,
     sheetCenter3857,
     basemapId,
     vectorSource,
@@ -426,7 +434,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   throwIfAborted(abortSignal);
   await nextAnimationFrame();
 
-  const template = config.sheetTemplate;
+  const template: SheetGeometry = geometry ?? { template: config.sheetTemplate };
   const { widthMm, heightMm, marginMm, mapTopMm, mapWidthMm, mapHeightMm, formatScale } =
     getPrintableSheetMetricsMm(config.format, config.orientation, template);
 
@@ -698,9 +706,37 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const allLegendEntriesHidden =
     orderedLegendEntries.length > 0 && legendEntries.length === 0;
 
+  // Données d'habillage (altitudes, limites) : chargées si nécessaire avant l'assemblage
+  const sheetMetricsForMarginalia = { mapLeftMm: marginMm, mapTopMm, mapWidthMm, mapHeightMm };
+  const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode);
+  let marginData: MarginData = { elevation: null, boundaries: null };
+  if (template.template === 'military' && (config.milBlocks.elevationGuide || config.milBlocks.boundaries)) {
+    onProgress?.(91, 'Chargement des altitudes et des limites administratives…');
+    const want = { elevation: config.milBlocks.elevationGuide, boundaries: config.milBlocks.boundaries };
+    const corners = [
+      transforms.sheetMmToLonLat(marginMm, mapTopMm),
+      transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm + mapHeightMm),
+      transforms.sheetMmToLonLat(marginMm, mapTopMm + mapHeightMm),
+      transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm),
+    ].filter((c): c is [number, number] => c !== null);
+    marginData = await ensureMarginData(
+      marginDataKey(mapExtent, epsgCode, want),
+      (u, v) => transforms.sheetMmToLonLat(marginMm + u * mapWidthMm, mapTopMm + v * mapHeightMm),
+      {
+        west: Math.min(...corners.map((c) => c[0])),
+        east: Math.max(...corners.map((c) => c[0])),
+        south: Math.min(...corners.map((c) => c[1])),
+        north: Math.max(...corners.map((c) => c[1])),
+      },
+      want,
+      mapWidthMm / mapHeightMm,
+    );
+    throwIfAborted(abortSignal);
+  }
+
   // Habillage hors-cadre du gabarit militaire, calculé ici (mesure des textes, WMM, MGRS)
   const marginalia =
-    template === 'military'
+    template.template === 'military'
       ? buildMilitaryMarginalia({
           config,
           sheet: {
@@ -712,13 +748,10 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
             mapHeightMm,
             formatScale,
           },
-          sheetMmToLonLat: (xMm, yMm) => {
-            const cx = mapExtent[0] + ((xMm - marginMm) / mapWidthMm) * spanX;
-            const cy = mapExtent[3] - ((yMm - mapTopMm) / mapHeightMm) * spanY;
-            const ll = toLonLat([cx, cy], epsgCode);
-            return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? [ll[0], ll[1]] : null;
-          },
+          ...transforms,
           projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
+          mtm: mtm ?? null,
+          data: marginData,
           legendEntries: allLegendEntriesHidden ? [] : legendEntries,
           basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[basemapId],
           date: now,
@@ -736,7 +769,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     heightMm,
     marginMm,
     mapTopMm,
-    sheetTemplate: template,
+    sheetTemplate: template.template,
+    neatlineInMarginalia: Boolean(mtm),
     marginalia,
     mapWidthMm,
     mapHeightMm,

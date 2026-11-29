@@ -61,6 +61,8 @@ export interface PdfWorkerPayload {
   /** Ordonnée du bord supérieur du cadre utile (marges asymétriques). */
   mapTopMm: number;
   sheetTemplate: SheetTemplate;
+  /** Le filet du cadre est tracé par l'habillage (quadrilatère géographique d'une coupure MTM). */
+  neatlineInMarginalia?: boolean;
   /** Habillage hors-cadre pré-calculé (primitives en mm) du gabarit militaire. */
   marginalia?: MgPrim[];
   mapWidthMm: number;
