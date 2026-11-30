@@ -1106,3 +1106,54 @@ export function drawCoordinateGridOnCanvas(
 
   ctx.restore();
 }
+
+/**
+ * Quadrillage UTM (MGRS / UTM) du fuseau `gridCode` tracé dans une projection d'affichage
+ * différente (Mercator transverse locale d'une feuille MTM) : les lignes, densifiées, y
+ * apparaissent légèrement inclinées de la convergence des méridiens. Les étiquettes de bord
+ * sont dessinées par l'habillage (au droit du filet géographique) : aucune graduation ici.
+ */
+export function computeUtmGridInProjection(
+  extent: Extent,
+  displayCode: string,
+  gridCode: string,
+  zone: number,
+  hemisphere: 'N' | 'S',
+  stepM: number,
+): ComputedGrid {
+  const toGrid = (c: [number, number]) => fromLonLat(toLonLat(c, displayCode), gridCode) as [number, number];
+  const toDisplay = (c: [number, number]) => fromLonLat(toLonLat(c, gridCode), displayCode) as [number, number];
+  const corners = [
+    toGrid([extent[0], extent[1]]),
+    toGrid([extent[0], extent[3]]),
+    toGrid([extent[2], extent[1]]),
+    toGrid([extent[2], extent[3]]),
+  ];
+  const pad = stepM;
+  const eMin = Math.min(...corners.map((c) => c[0])) - pad;
+  const eMax = Math.max(...corners.map((c) => c[0])) + pad;
+  const nMin = Math.min(...corners.map((c) => c[1])) - pad;
+  const nMax = Math.max(...corners.map((c) => c[1])) + pad;
+  const N = 24;
+  const polylines: GridPolyline[] = [];
+  const pushLine = (a: [number, number], b: [number, number], isMajor: boolean) => {
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i <= N; i++) {
+      pts.push(toDisplay([a[0] + ((b[0] - a[0]) * i) / N, a[1] + ((b[1] - a[1]) * i) / N]));
+    }
+    for (const pl of clipPolylineToExtent(pts, extent).polylines) polylines.push({ coords: pl, isMajor });
+  };
+  for (let e = Math.ceil(eMin / stepM) * stepM; e <= eMax; e += stepM) {
+    pushLine([e, nMin], [e, nMax], e % 100000 === 0);
+  }
+  for (let n = Math.ceil(nMin / stepM) * stepM; n <= nMax; n += stepM) {
+    pushLine([eMin, n], [eMax, n], n % 100000 === 0);
+  }
+  return {
+    polylines,
+    ticks: [],
+    cornerBadges: [],
+    effectiveStepLabel: formatStepMetersFr(stepM),
+    zoneBadge: `UTM ${zone}${hemisphere}`,
+  };
+}
