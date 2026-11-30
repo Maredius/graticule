@@ -987,14 +987,9 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
   return {
     id: 'declination',
     dropRank: 3,
-    width: 66 * fs,
+    width: 72 * fs,
     draw: (x, y, w, h) => {
       const year = ctx.date.getFullYear();
-      const dw = 24 * fs;
-      const baseX = x + dw / 2;
-      const baseY = y + h - 1.5 * fs;
-      const len = h - 7 * fs;
-
       // Angles affichés : exagérés lorsqu'ils sont trop faibles pour être lisibles
       const minSep = 9;
       const show = (a: number) => (Math.abs(a) < 0.02 ? 0 : Math.sign(a) * Math.max(Math.abs(a), minSep));
@@ -1004,42 +999,75 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
       if (mag && isUtm && Math.abs(aMag - aGrid) < minSep) aMag = aGrid + (mag.decl - conv >= 0 ? minSep : -minSep);
       const exaggerated =
         (mag !== null && Math.abs(Math.abs(aMag) - Math.abs(mag.decl)) > 0.5) || Math.abs(Math.abs(aGrid) - Math.abs(conv)) > 0.5;
+
+      // Mise en page du diagramme : largeur partagée entre les deux côtés du nord géographique
+      // selon les flèches présentes ; chaque valeur d'angle est rangée à l'extérieur, au-delà des
+      // flèches, et reliée à son arc par un trait de rappel. La longueur des flèches est bornée
+      // pour qu'aucune étiquette n'atteigne la colonne de texte.
+      const dw = 32 * fs;
+      const angles = [aGrid, aMag].filter((v) => v !== 0);
+      const valueW = Math.max(p.w('00°00\'', 4.4), p.w('000 ‰', 4.4)) + 1.8 * fs;
+      const nameW = p.w('Nm', 5.6, { bold: true }) + 1.4 * fs;
+      const ngW = p.w('NG', 5, { bold: true }) + 2.4 * fs;
+      const sinSide = (side: number) =>
+        Math.max(0, ...angles.filter((v) => Math.sign(v) === side).map((v) => Math.abs(Math.sin(v * DEG))));
+      const sinL = sinSide(-1);
+      const sinR = sinSide(1);
+      const padL = sinL > 0 ? Math.max(nameW, valueW) : ngW;
+      const padR = sinR > 0 ? Math.max(nameW, valueW) : ngW;
+      const len = Math.max(10 * fs, Math.min(h - 7 * fs, sinL + sinR > 0 ? (dw - padL - padR) / (sinL + sinR) : h));
+      const baseX = x + sinL * len + padL;
+      const baseY = y + h - 1.5 * fs;
       const tip = (a: number, l: number): MmPt => [baseX + Math.sin(a * DEG) * l, baseY - Math.cos(a * DEG) * l];
+      const halo = '#ffffff';
+      /** Abscisse de la flèche la plus extérieure du côté `side` à l'ordonnée `yy`. */
+      const outerX = (side: number, yy: number) =>
+        baseX + side * Math.max(0, ...angles.filter((v) => Math.sign(v) === side).map((v) => Math.abs(Math.tan(v * DEG)) * (baseY - yy)));
+      const angleValue = (arc: MmPt[], a0: number, a1: number, deg: number) => {
+        const mid = arc[Math.floor(arc.length / 2)];
+        const midA = (a0 + a1) / 2;
+        const side = midA >= 0 ? 1 : -1;
+        const lx = outerX(side, mid[1]) + side * 1.2 * fs;
+        p.line([mid, [lx - side * 0.3 * fs, mid[1]]], 0.12, INK_SOFT);
+        const align = side > 0 ? 'left' : 'right';
+        p.text(lx, mid[1] - 0.15 * fs, formatAngleShort(deg), 4.4, { align, base: 'bottom', halo });
+        p.text(lx, mid[1] + 0.15 * fs, `${toMils(deg)} ‰`, 4.4, { align, base: 'top', halo });
+      };
+      const ngSide = sinL === 0 ? -1 : sinR === 0 ? 1 : 0;
 
       // Nord géographique (étoile)
       const tTop = tip(0, len);
       p.line([[baseX, baseY], tTop], 0.3);
       drawStar(p, tTop[0], tTop[1] - 1.4 * fs, 1.3 * fs);
+      if (ngSide === 0) {
+        p.text(tTop[0], tTop[1] - 3 * fs, 'NG', 5, { align: 'center', base: 'bottom', bold: true, halo });
+      } else {
+        p.text(tTop[0] + ngSide * 1.8 * fs, tTop[1] - 1.4 * fs, 'NG', 5, { align: ngSide > 0 ? 'left' : 'right', base: 'middle', bold: true, halo });
+      }
 
       // Nord du quadrillage
       if (isUtm) {
         const g = tip(aGrid, len * 0.95);
         p.line([[baseX, baseY], g], 0.3);
-        p.text(g[0], g[1] - 0.6 * fs, 'Nq', 5.6, { align: 'center', base: 'bottom', bold: true });
-        const arc = arcPts(baseX, baseY, len * 0.38, 0, aGrid);
+        p.text(g[0], g[1] - 0.6 * fs, 'Nq', 5.6, { align: 'center', base: 'bottom', bold: true, halo });
+        const arc = arcPts(baseX, baseY, len * 0.32, 0, aGrid);
         p.line(arc, 0.15);
-        const mid = arc[Math.floor(arc.length / 2)];
-        const side = aGrid >= 0 ? 1 : -1;
-        p.text(mid[0] + side * 0.8 * fs, mid[1], formatAngleShort(conv), 4.4, { align: side > 0 ? 'left' : 'right', base: 'bottom' });
-        p.text(mid[0] + side * 0.8 * fs, mid[1] + 0.3 * fs, `${toMils(conv)} ‰`, 4.4, { align: side > 0 ? 'left' : 'right', base: 'top' });
+        angleValue(arc, 0, aGrid, conv);
       }
 
       // Nord magnétique (demi-flèche)
       if (mag) {
-        const m = tip(aMag, len * 0.82);
+        const m = tip(aMag, len * 0.8);
         p.line([[baseX, baseY], m], 0.3);
-        const back = tip(aMag, len * 0.82 - 2.6 * fs);
+        const back = tip(aMag, len * 0.8 - 2.6 * fs);
         const s = aMag >= 0 ? -1 : 1;
         const perp: MmPt = [Math.cos(aMag * DEG) * 1 * fs * s, Math.sin(aMag * DEG) * 1 * fs * s];
         p.poly([m, back, [back[0] + perp[0], back[1] + perp[1]]], { fill: INK, stroke: INK, lw: 0.1 });
-        p.text(m[0] + (aMag >= 0 ? 0.9 : -0.9) * fs, m[1] + 0.6 * fs, 'Nm', 5.6, { align: aMag >= 0 ? 'left' : 'right', base: 'middle', bold: true });
+        p.text(m[0] + (aMag >= 0 ? 0.9 : -0.9) * fs, m[1] + 0.6 * fs, 'Nm', 5.6, { align: aMag >= 0 ? 'left' : 'right', base: 'middle', bold: true, halo });
         const gm = mag.decl - conv;
-        const arc = arcPts(baseX, baseY, len * 0.6, isUtm ? aGrid : 0, aMag);
+        const arc = arcPts(baseX, baseY, len * 0.58, isUtm ? aGrid : 0, aMag);
         p.line(arc, 0.15);
-        const mid = arc[Math.floor(arc.length / 2)];
-        const side = aMag - (isUtm ? aGrid : 0) >= 0 ? 1 : -1;
-        p.text(mid[0] + side * 0.8 * fs, mid[1], formatAngleShort(isUtm ? gm : mag.decl), 4.4, { align: side > 0 ? 'left' : 'right', base: 'bottom' });
-        p.text(mid[0] + side * 0.8 * fs, mid[1] + 0.3 * fs, `${toMils(isUtm ? gm : mag.decl)} ‰`, 4.4, { align: side > 0 ? 'left' : 'right', base: 'top' });
+        angleValue(arc, isUtm ? aGrid : 0, aMag, isUtm ? gm : mag.decl);
       }
 
       // Texte explicatif et règles de conversion
