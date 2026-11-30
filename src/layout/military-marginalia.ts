@@ -1230,7 +1230,10 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
         const ly = cyOf(nv);
         p.line([[bx, ly], [bx + boxW, ly]], 0.3);
         const { prefix, main } = gridKmParts(nv);
-        p.text(bx + boxW + 0.6 * fs, ly, `${prefix}${main}`, 4.4, { base: 'middle' });
+        // Notation NGA : centaines de km en exposant, chiffres principaux en gros (ex. ⁵³00)
+        const preX = bx + boxW + 0.6 * fs;
+        p.text(preX, ly - 0.8 * fs, prefix, 3.8, { base: 'middle' });
+        p.text(preX + p.w(prefix, 3.8) + 0.15 * fs, ly, main, 5, { base: 'middle' });
       }
       for (const cell of cells) {
         const cx0 = cxOf(eCuts[cell.c]);
