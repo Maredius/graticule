@@ -33,6 +33,7 @@ import {
   EPSG_WGS84_WEB_MERCATOR,
   type LayoutProjection,
   resolveLayoutProjection,
+  resolveLocalTmProjection,
 } from '../map/projection.ts';
 import {
   FORMAT_PRINT_SCALE,
@@ -54,6 +55,7 @@ import {
 import {
   type ComputedGrid,
   computeCoordinateGrid,
+  computeUtmGridInProjection,
   computeUtmNativeGrid,
   drawCoordinateGridOnCanvas,
 } from './grid-engine.ts';
@@ -176,12 +178,14 @@ export class PrintLayoutController {
     adjoining: string[];
     center3857: [number, number];
     frameMm: { w: number; h: number };
+    projection: LayoutProjection;
   } | null = null;
   private cachedMtmKey = '';
-  /** Dernières données d'habillage chargées, affichées pendant l'actualisation d'une nouvelle emprise. */
-  private lastMarginData: MarginData | null = null;
   private marginDataTimer: number | null = null;
   private pendingMarginDataKey = '';
+  /** Animation de l'indicateur d'actualisation (points défilants) pendant un chargement. */
+  private loadingPhase = 0;
+  private loadingAnimTimer: number | null = null;
   private cachedMarginalia: MgPrim[] | null = null;
   private cachedMarginaliaKey = '';
   private userToggledLoupeManually = false;
@@ -393,6 +397,9 @@ export class PrintLayoutController {
   }
 
   public fitMapToSheet(): void {
+    // La projection active peut changer (passage en coupure MTM, autre feuille) : la vue est
+    // d'abord reprojetée pour que l'emprise et le centre visés soient dans le même système.
+    this.syncViewProjection();
     const ext = this.getSheetExtentActive();
     const sheetCenter: [number, number] = [(ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2];
     const size = this.map.getSize();
@@ -513,6 +520,7 @@ export class PrintLayoutController {
     adjoining: string[];
     center3857: [number, number];
     frameMm: { w: number; h: number };
+    projection: LayoutProjection;
   } | null {
     if (!this.isMtmSnapActive()) return null;
     const scale: MtmScale = this.config.scaleDenominator >= 75000 ? 100000 : 50000;
@@ -523,7 +531,12 @@ export class PrintLayoutController {
     if (this.cachedMtm && this.cachedMtmKey === key) return this.cachedMtm;
 
     const sheetCenter3857 = fromLonLat([(sheet.west + sheet.east) / 2, (sheet.south + sheet.north) / 2]) as [number, number];
-    const projection = resolveLayoutProjection(this.config.gridType, sheetCenter3857);
+    // Quadrillage UTM/MGRS : Mercator transverse centrée sur le méridien de la feuille, pour un
+    // filet géographique droit et un quadrillage incliné de la convergence (comme les cartes NGA).
+    const projection =
+      this.config.gridType === 'wgs84'
+        ? resolveLayoutProjection(this.config.gridType, sheetCenter3857)
+        : resolveLocalTmProjection((sheet.west + sheet.east) / 2, (sheet.south + sheet.north) / 2);
     const code = projection.code;
     let minX = Infinity;
     let minY = Infinity;
@@ -560,6 +573,7 @@ export class PrintLayoutController {
       adjoining: mtmAdjoining(sheet, origin, this.config.milMtmQuarterStyle),
       center3857,
       frameMm,
+      projection,
     };
     this.cachedMtmKey = key;
     return this.cachedMtm;
@@ -659,6 +673,8 @@ export class PrintLayoutController {
         isUtm: false,
       };
     }
+    const mtm = this.getMtmContext();
+    if (mtm) return mtm.projection;
     return resolveLayoutProjection(this.config.gridType, this.getSheetCenter3857());
   }
 
@@ -1841,7 +1857,16 @@ export class PrintLayoutController {
       return this.cachedGrid;
     }
 
-    const computed = projection.isUtm
+    const computed = projection.isLocalTm && projection.gridCode
+      ? computeUtmGridInProjection(
+          sheetExtent,
+          projection.code,
+          projection.gridCode,
+          projection.zone as number,
+          projection.hemisphere as 'N' | 'S',
+          1000,
+        )
+      : projection.isUtm
       ? computeUtmNativeGrid(
           sheetExtent,
           longSideM,
@@ -2156,6 +2181,23 @@ export class PrintLayoutController {
     ctx.restore();
   }
 
+  private startLoadingAnimation(): void {
+    if (this.loadingAnimTimer !== null) return;
+    this.loadingAnimTimer = window.setInterval(() => {
+      if (!this.config.active || this.pendingMarginDataKey === '') {
+        this.stopLoadingAnimation();
+        return;
+      }
+      this.loadingPhase = (this.loadingPhase + 1) % 3;
+      this.renderOverlayCanvas();
+    }, 280);
+  }
+
+  private stopLoadingAnimation(): void {
+    if (this.loadingAnimTimer !== null) window.clearInterval(this.loadingAnimTimer);
+    this.loadingAnimTimer = null;
+  }
+
   /** Charge (après un court délai d'inactivité) les altitudes et limites d'une emprise. */
   private scheduleMarginDataLoad(
     dataKey: string,
@@ -2190,11 +2232,11 @@ export class PrintLayoutController {
         },
         want,
         metrics.mapWidthMm / metrics.mapHeightMm,
-      ).then((d) => {
+      ).then(() => {
         // Seule la dernière emprise demandée met à jour l'affichage.
         if (this.pendingMarginDataKey !== dataKey) return;
         this.pendingMarginDataKey = '';
-        this.lastMarginData = d;
+        this.stopLoadingAnimation();
         this.cachedMarginaliaKey = '';
         this.renderOverlayCanvas();
       });
@@ -2216,6 +2258,7 @@ export class PrintLayoutController {
       projection.code,
       this.config,
       this.getMtmContext()?.sheet.number ?? '',
+      this.loadingAnimTimer !== null ? this.loadingPhase : -1,
       this.currentBasemap,
       legendEntries.map((e) => [e.signature, e.displayLabel]),
       new Date().toDateString(),
@@ -2223,25 +2266,20 @@ export class PrintLayoutController {
     if (this.cachedMarginalia && this.cachedMarginaliaKey === key) {
       return this.cachedMarginalia;
     }
-    const transforms = createSheetTransforms(sheetExtent, metrics, projection.code);
+    const transforms = createSheetTransforms(sheetExtent, metrics, projection.code, projection.gridCode);
     const want = {
       elevation: this.config.milBlocks.elevationGuide,
       boundaries: this.config.milBlocks.boundaries,
     };
     let data: MarginData | null = { elevation: null, boundaries: null };
-    let dataStale = false;
     if (want.elevation || want.boundaries) {
       const dataKey = marginDataKey(sheetExtent, projection.code, want);
-      const cached = getCachedMarginData(dataKey);
-      if (cached) {
-        data = cached;
-        this.lastMarginData = cached;
-      } else {
-        // Mise à jour dynamique : on conserve le guide précédent pendant que la carte bouge,
-        // puis on rééchantillonne l'emprise dès qu'elle est stable (tuiles déjà en cache).
-        data = this.lastMarginData;
-        dataStale = data !== null;
+      data = getCachedMarginData(dataKey);
+      if (!data) {
+        // Mise à jour dynamique : aucune donnée de l'emprise précédente n'est réaffichée ;
+        // un indicateur animé s'affiche jusqu'au rééchantillonnage de la nouvelle emprise.
         this.scheduleMarginDataLoad(dataKey, transforms, metrics, want);
+        this.startLoadingAnimation();
       }
     }
     const mtm = this.getMtmContext();
@@ -2260,7 +2298,7 @@ export class PrintLayoutController {
       projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
       mtm: mtm ? { sheet: mtm.sheet, adjoining: mtm.adjoining } : null,
       data,
-      dataStale,
+      loadingPhase: this.loadingPhase,
       legendEntries,
       basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[this.currentBasemap],
       date: new Date(),
@@ -2322,6 +2360,7 @@ export class PrintLayoutController {
         config: this.getEffectiveConfig(),
         geometry: this.getSheetGeometry(),
         mtm: mtm ? { sheet: mtm.sheet, adjoining: mtm.adjoining } : null,
+        projection: mtm ? mtm.projection : undefined,
         sheetCenter3857: this.getSheetCenter3857(),
         basemapId: this.currentBasemap,
         vectorSource: this.vectorSource,

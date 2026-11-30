@@ -171,13 +171,15 @@ export interface MarginaliaContext {
   lonLatToSheetMm: (lon: number, lat: number) => MmPt | null;
   /** Coordonnées projetées (mètres de la projection active) d'un point de la feuille. */
   sheetMmToProjected: (xMm: number, yMm: number) => [number, number];
+  /** Inverse : coordonnées du quadrillage (E, N) → point de la feuille (mm). */
+  projectedToSheetMm: (e: number, n: number) => MmPt;
   projection: { isUtm: boolean; zone: number | null; hemisphere: 'N' | 'S' | null };
   /** Feuille MTM sur laquelle la mise en page est calée (sinon cadre rectangulaire libre). */
   mtm: { sheet: MtmSheet; adjoining: string[] } | null;
   /** Données d'altitude et de limites ; `null` tant que le chargement est en cours. */
   data: MarginData | null;
-  /** Les données affichées proviennent de l'emprise précédente : actualisation en cours. */
-  dataStale?: boolean;
+  /** Phase de l'animation d'actualisation (points défilants) pendant le chargement. */
+  loadingPhase?: number;
   legendEntries: LegendEntry[];
   basemapCredits: string;
   date: Date;
@@ -191,15 +193,31 @@ export function createSheetTransforms(
   extent: [number, number, number, number] | number[],
   metrics: { mapLeftMm: number; mapTopMm: number; mapWidthMm: number; mapHeightMm: number },
   projCode: string,
-): Pick<MarginaliaContext, 'sheetMmToLonLat' | 'lonLatToSheetMm' | 'sheetMmToProjected'> {
+  /** Fuseau UTM du quadrillage, si différent de la projection d'affichage. */
+  gridCode?: string,
+): Pick<MarginaliaContext, 'sheetMmToLonLat' | 'lonLatToSheetMm' | 'sheetMmToProjected' | 'projectedToSheetMm'> {
   const spanX = extent[2] - extent[0];
   const spanY = extent[3] - extent[1];
   const toProj = (xMm: number, yMm: number): [number, number] => [
     extent[0] + ((xMm - metrics.mapLeftMm) / metrics.mapWidthMm) * spanX,
     extent[3] - ((yMm - metrics.mapTopMm) / metrics.mapHeightMm) * spanY,
   ];
+  const fromProj = (c: number[]): MmPt => [
+    metrics.mapLeftMm + ((c[0] - extent[0]) / spanX) * metrics.mapWidthMm,
+    metrics.mapTopMm + ((extent[3] - c[1]) / spanY) * metrics.mapHeightMm,
+  ];
+  const foreignGrid = gridCode && gridCode !== projCode ? gridCode : null;
   return {
-    sheetMmToProjected: toProj,
+    sheetMmToProjected: (xMm, yMm) => {
+      const c = toProj(xMm, yMm);
+      if (!foreignGrid) return c;
+      const g = fromLonLat(toLonLat(c, projCode), foreignGrid);
+      return [g[0], g[1]];
+    },
+    projectedToSheetMm: (e, n) => {
+      const c = foreignGrid ? fromLonLat(toLonLat([e, n], foreignGrid), projCode) : [e, n];
+      return fromProj(c);
+    },
     sheetMmToLonLat: (xMm, yMm) => {
       const ll = toLonLat(toProj(xMm, yMm), projCode);
       return Number.isFinite(ll[0]) && Number.isFinite(ll[1]) ? [ll[0], ll[1]] : null;
@@ -207,10 +225,7 @@ export function createSheetTransforms(
     lonLatToSheetMm: (lon, lat) => {
       const c = fromLonLat([lon, lat], projCode);
       if (!Number.isFinite(c[0]) || !Number.isFinite(c[1])) return null;
-      return [
-        metrics.mapLeftMm + ((c[0] - extent[0]) / spanX) * metrics.mapWidthMm,
-        metrics.mapTopMm + ((extent[3] - c[1]) / spanY) * metrics.mapHeightMm,
-      ];
+      return fromProj(c);
     },
   };
 }
@@ -1120,8 +1135,16 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
   const smp = sample;
 
   // Limites de carrés de 100 km traversant le cadre et lettres de chaque sous-cellule
-  const [eMin, nMax] = ctx.sheetMmToProjected(L, T);
-  const [eMax, nMin] = ctx.sheetMmToProjected(L + W, T + H);
+  const cornersEN = [
+    ctx.sheetMmToProjected(L, T),
+    ctx.sheetMmToProjected(L + W, T),
+    ctx.sheetMmToProjected(L, T + H),
+    ctx.sheetMmToProjected(L + W, T + H),
+  ];
+  const eMin = Math.min(...cornersEN.map((c) => c[0]));
+  const eMax = Math.max(...cornersEN.map((c) => c[0]));
+  const nMin = Math.min(...cornersEN.map((c) => c[1]));
+  const nMax = Math.max(...cornersEN.map((c) => c[1]));
   const eLines: number[] = [];
   const nLines: number[] = [];
   for (let v = Math.ceil(eMin / 100000) * 100000; v < eMax; v += 100000) eLines.push(v);
@@ -1418,6 +1441,16 @@ function miniBox(ctx: MarginaliaContext, x: number, y: number, w: number, h: num
   return { bx: x + (w - bw) / 2, by: y, bw, bh };
 }
 
+/** Indicateur d'actualisation : libellé et trois points dont l'un s'allume à tour de rôle. */
+function drawLoadingIndicator(p: Painter, cx: number, cy: number, label: string, phase: number): void {
+  const fs = p.fs;
+  p.text(cx, cy - 1.2 * fs, label, 4.6, { align: 'center', base: 'bottom', italic: true, color: INK_SOFT });
+  const active = ((phase % 3) + 3) % 3;
+  for (let i = 0; i < 3; i++) {
+    p.circle(cx + (i - 1) * 2.2 * fs, cy + 0.9 * fs, 0.55 * fs, { fill: i === active ? INK : '#c4c4c4' });
+  }
+}
+
 function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   const { sheet } = ctx;
@@ -1432,12 +1465,11 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const g = ctx.data?.elevation ?? null;
       if (!g) {
         p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
-        p.text(bx + bw / 2, by + bh / 2, ctx.data ? 'Altitudes indisponibles' : 'Chargement des altitudes…', 4.6, {
-          align: 'center',
-          base: 'middle',
-          italic: true,
-          color: INK_SOFT,
-        });
+        if (ctx.data) {
+          p.text(bx + bw / 2, by + bh / 2, 'Altitudes indisponibles', 4.6, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+        } else {
+          drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
+        }
         return;
       }
 
@@ -1472,24 +1504,43 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         }
       }
 
-      // Quadrillage kilométrique de 10 km (projection UTM)
+      // Quadrillage kilométrique de 10 km (UTM), incliné le cas échéant
       if (ctx.projection.isUtm) {
-        const [eMin, nMax] = ctx.sheetMmToProjected(sheet.mapLeftMm, sheet.mapTopMm);
-        const [eMax, nMin] = ctx.sheetMmToProjected(sheet.mapLeftMm + sheet.mapWidthMm, sheet.mapTopMm + sheet.mapHeightMm);
-        const gstep = (eMax - eMin) > 60000 ? 20000 : 10000;
+        const cEN = [
+          ctx.sheetMmToProjected(sheet.mapLeftMm, sheet.mapTopMm),
+          ctx.sheetMmToProjected(sheet.mapLeftMm + sheet.mapWidthMm, sheet.mapTopMm),
+          ctx.sheetMmToProjected(sheet.mapLeftMm, sheet.mapTopMm + sheet.mapHeightMm),
+          ctx.sheetMmToProjected(sheet.mapLeftMm + sheet.mapWidthMm, sheet.mapTopMm + sheet.mapHeightMm),
+        ];
+        const eMin = Math.min(...cEN.map((c) => c[0]));
+        const eMax = Math.max(...cEN.map((c) => c[0]));
+        const nMin = Math.min(...cEN.map((c) => c[1]));
+        const nMax = Math.max(...cEN.map((c) => c[1]));
+        const gstep = eMax - eMin > 60000 ? 20000 : 10000;
+        const toBox = (e: number, n: number): MmPt => {
+          const q = ctx.projectedToSheetMm(e, n);
+          return [bx + ((q[0] - sheet.mapLeftMm) / sheet.mapWidthMm) * bw, by + ((q[1] - sheet.mapTopMm) / sheet.mapHeightMm) * bh];
+        };
+        const drawClipped = (a0: MmPt, b0: MmPt): [MmPt, MmPt] | null => {
+          const c = clipSegment(a0, b0, bx, by, bx + bw, by + bh);
+          if (c) p.line([c[0], c[1]], 0.2);
+          return c;
+        };
         for (let e = Math.ceil(eMin / gstep) * gstep; e < eMax; e += gstep) {
-          const lx = bx + ((e - eMin) / (eMax - eMin)) * bw;
-          p.line([[lx, by], [lx, by + bh]], 0.2);
+          const c = drawClipped(toBox(e, nMin), toBox(e, nMax));
+          if (!c) continue;
+          const bottom = c[0][1] > c[1][1] ? c[0] : c[1];
           const { prefix, main } = gridKmParts(e);
-          p.text(lx, by + bh + 0.5 * fs, main, 4.8, { align: 'left', base: 'top' });
-          p.text(lx - 0.1 * fs, by + bh + 0.2 * fs, prefix, 3.6, { align: 'right', base: 'top' });
+          p.text(bottom[0], by + bh + 0.5 * fs, main, 4.8, { align: 'left', base: 'top' });
+          p.text(bottom[0] - 0.1 * fs, by + bh + 0.2 * fs, prefix, 3.6, { align: 'right', base: 'top' });
         }
         for (let n = Math.ceil(nMin / gstep) * gstep; n < nMax; n += gstep) {
-          const ly = by + ((nMax - n) / (nMax - nMin)) * bh;
-          p.line([[bx, ly], [bx + bw, ly]], 0.2);
+          const c = drawClipped(toBox(eMin, n), toBox(eMax, n));
+          if (!c) continue;
+          const left = c[0][0] < c[1][0] ? c[0] : c[1];
           const { prefix, main } = gridKmParts(n);
-          p.text(bx - 0.6 * fs, ly, main, 4.8, { align: 'right', base: 'middle' });
-          p.text(bx - 0.6 * fs - p.w(main, 4.8), ly - 0.9 * fs, prefix, 3.6, { align: 'right', base: 'middle' });
+          p.text(bx - 0.6 * fs, left[1], main, 4.8, { align: 'right', base: 'middle' });
+          p.text(bx - 0.6 * fs - p.w(main, 4.8), left[1] - 0.9 * fs, prefix, 3.6, { align: 'right', base: 'middle' });
         }
       }
 
@@ -1521,9 +1572,6 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         p.text(mx + 0.6 * fs, my, String(Math.round(m.v)), 4.2, { base: 'middle', italic: true, bold: true, halo: '#ffffff' });
       }
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.3 });
-      if (ctx.dataStale) {
-        p.text(bx + bw - 0.6 * fs, by + 0.6 * fs, 'actualisation…', 4, { align: 'right', base: 'top', italic: true, halo: '#ffffff', color: INK_SOFT });
-      }
 
       // Légende Haut / Moyen / Bas
       const ly = y + h - legendH + 2.6 * fs;
@@ -1596,7 +1644,11 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const { bx, by, bw, bh } = miniBox(ctx, x + 1 * fs, cy, w - 2 * fs, h - (cy - y) - legendH - 1 * fs);
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
       if (!list) {
-        p.text(bx + bw / 2, by + bh / 2, ctx.data ? 'Limites indisponibles' : 'Chargement…', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+        if (ctx.data) {
+          p.text(bx + bw / 2, by + bh / 2, 'Limites indisponibles', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+        } else {
+          drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
+        }
         return;
       }
       const toBox = (lon: number, lat: number): MmPt | null => {

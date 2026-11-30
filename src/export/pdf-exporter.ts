@@ -27,6 +27,7 @@ import {
 } from '../layout/paper-math.ts';
 import {
   computeCoordinateGrid,
+  computeUtmGridInProjection,
   computeUtmNativeGrid,
 } from '../layout/grid-engine.ts';
 import {
@@ -66,6 +67,8 @@ export interface PdfExportOptions {
   geometry?: SheetGeometry;
   /** Feuille MTM sur laquelle la mise en page est calée, le cas échéant. */
   mtm?: { sheet: MtmSheet; adjoining: string[] } | null;
+  /** Projection imposée (Mercator transverse locale d'une feuille MTM). */
+  projection?: LayoutProjection;
   sheetCenter3857: [number, number];
   basemapId: BasemapId;
   vectorSource: VectorSource<Feature<Geometry>>;
@@ -416,6 +419,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     config,
     geometry,
     mtm,
+    projection: projectionOverride,
     sheetCenter3857,
     basemapId,
     vectorSource,
@@ -451,7 +455,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   );
 
   // Projection active du mode mise en page (Web Mercator ou fuseau UTM/MGRS majoritaire).
-  const projection = resolveLayoutProjection(config.gridType, sheetCenter3857);
+  const projection = projectionOverride ?? resolveLayoutProjection(config.gridType, sheetCenter3857);
   const epsgCode = projection.code;
   const centerActive =
     epsgCode === 'EPSG:3857'
@@ -472,7 +476,16 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
   const computedGrid = config.gridEnabled
-    ? projection.isUtm
+    ? projection.isLocalTm && projection.gridCode
+      ? computeUtmGridInProjection(
+          mapExtent,
+          projection.code,
+          projection.gridCode,
+          projection.zone as number,
+          projection.hemisphere as 'N' | 'S',
+          1000,
+        )
+      : projection.isUtm
       ? computeUtmNativeGrid(
           mapExtent,
           longSideMeters,
@@ -708,7 +721,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   // Données d'habillage (altitudes, limites) : chargées si nécessaire avant l'assemblage
   const sheetMetricsForMarginalia = { mapLeftMm: marginMm, mapTopMm, mapWidthMm, mapHeightMm };
-  const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode);
+  const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode, projection.gridCode);
   let marginData: MarginData = { elevation: null, boundaries: null };
   if (template.template === 'military' && (config.milBlocks.elevationGuide || config.milBlocks.boundaries)) {
     onProgress?.(91, 'Chargement des altitudes et des limites administratives…');
