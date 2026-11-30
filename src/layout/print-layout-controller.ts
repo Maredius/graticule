@@ -855,16 +855,31 @@ export class PrintLayoutController {
     const accButtons = document.querySelectorAll<HTMLButtonElement>(
       '#panel-view-layout .ui-accordion__btn',
     );
+    const setOpen = (btn: HTMLButtonElement, open: boolean) => {
+      btn.setAttribute('aria-expanded', String(open));
+      btn.closest('.ui-accordion')?.classList.toggle('is-open', open);
+      const targetId = btn.getAttribute('aria-controls');
+      const collapseEl = targetId ? document.getElementById(targetId) : null;
+      if (collapseEl) {
+        collapseEl.classList.toggle('is-expanded', open);
+        collapseEl.hidden = !open;
+      }
+    };
+    // Une seule section ouverte à la fois : on sait toujours où l'on se trouve.
+    let firstOpenSeen = false;
+    accButtons.forEach((btn) => {
+      const open = btn.getAttribute('aria-expanded') === 'true' && !firstOpenSeen;
+      if (open) firstOpenSeen = true;
+      setOpen(btn, open);
+    });
     accButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
-        const expanded = btn.getAttribute('aria-expanded') === 'true';
-        const next = !expanded;
-        btn.setAttribute('aria-expanded', String(next));
-        const targetId = btn.getAttribute('aria-controls');
-        const collapseEl = targetId ? document.getElementById(targetId) : null;
-        if (collapseEl) {
-          collapseEl.classList.toggle('is-expanded', next);
-          collapseEl.hidden = !next;
+        const next = btn.getAttribute('aria-expanded') !== 'true';
+        if (next) accButtons.forEach((other) => other !== btn && setOpen(other, false));
+        setOpen(btn, next);
+        if (next) {
+          const section = btn.closest('.ui-accordion');
+          requestAnimationFrame(() => section?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         }
       });
     });
