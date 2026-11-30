@@ -598,11 +598,14 @@ export class PrintLayoutController {
    * projection de la vue courante (fuseau UTM le cas échéant).
    */
   public getSheetCenter3857(): [number, number] {
+    // Coupure MTM : le centre est toujours celui de la feuille calée. Emprise fixée, le centre
+    // mémorisé sert seulement de point d'ancrage pour choisir la feuille (1:50 000 ou 1:100 000
+    // qui le contient) : changer d'échelle recadre donc sur la bonne coupure.
+    const mtm = this.getMtmContext();
+    if (mtm) return mtm.center3857;
     if (this.config.extentLocked && this.config.lockedCenter3857) {
       return this.config.lockedCenter3857;
     }
-    const mtm = this.getMtmContext();
-    if (mtm) return mtm.center3857;
     const size = this.map.getSize();
     if (size && size[0] > 100 && size[1] > 100) {
       const { leftSafeInset, rightSafeInset } = this.getSafeCorridorInsets();
@@ -1004,7 +1007,9 @@ export class PrintLayoutController {
     const refreshMtm = () => {
       this.cachedMtmKey = '';
       this.cachedMarginaliaKey = '';
-      if (!this.config.extentLocked) this.fitMapToSheet();
+      // La feuille change de taille ou de position (échelle, origine) : on recadre la vue,
+      // emprise fixée comprise (l'ancrage reste le même).
+      this.fitMapToSheet();
       this.refreshLegendEditor(false);
       this.syncControlsFromState();
       this.renderAll();
@@ -1072,7 +1077,10 @@ export class PrintLayoutController {
       const val = parseInt(selectScale.value, 10);
       if (Number.isFinite(val) && val >= 100) {
         this.config.scaleDenominator = val;
-        if (!this.config.extentLocked) {
+        if (this.isMtmSnapActive()) {
+          this.cachedMtmKey = '';
+          this.fitMapToSheet();
+        } else if (!this.config.extentLocked) {
           this.fitZoomIfOutOfComfortRange(0.22, 0.90);
         }
         this.refreshLegendEditor(false);
