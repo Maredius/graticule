@@ -1648,7 +1648,8 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
       if (!list) {
         if (ctx.data) {
-          p.text(bx + bw / 2, by + bh / 2, 'Limites indisponibles', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+          p.text(bx + bw / 2, by + bh / 2 - 1 * fs, 'Serveur OpenStreetMap', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+          p.text(bx + bw / 2, by + bh / 2 + 1.2 * fs, 'indisponible — nouvel essai auto.', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
         } else {
           drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
         }

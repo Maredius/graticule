@@ -54,8 +54,11 @@ export interface LonLatBox {
 }
 
 const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
+/** Serveurs Overpass publics (CORS) essayés dans l'ordre ; le premier qui répond est retenu. */
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
 
@@ -221,7 +224,7 @@ export async function loadAdminBoundaries(
   const n = (box.north + pad).toFixed(5);
   const e = (box.east + pad).toFixed(5);
   const query =
-    `[out:json][timeout:25];` +
+    `[out:json][timeout:40];` +
     `relation["boundary"="administrative"]["admin_level"~"^(2|4|6)$"](${s},${w},${n},${e});` +
     `out geom(${s},${w},${n},${e});`;
 
@@ -233,7 +236,9 @@ export async function loadAdminBoundaries(
         signal,
       });
       if (!res.ok) continue;
-      const json = (await res.json()) as { elements?: OverpassElement[] };
+      const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
+      // Délai dépassé ou mémoire insuffisante côté serveur : réponse incomplète, serveur suivant.
+      if (json.remark && /error|timed out|timeout/i.test(json.remark)) continue;
       const out: BoundaryFeature[] = [];
       for (const el of json.elements ?? []) {
         if (el.type !== 'relation' || !el.tags) continue;
@@ -416,9 +421,25 @@ async function nameRegions(
 
 const cache = new Map<string, MarginData>();
 const pending = new Map<string, Promise<MarginData>>();
+/**
+ * Échecs récents (serveur saturé, réseau) : la réponse incomplète est conservée jusqu'à
+ * l'échéance de la prochaine tentative (15 s, 30 s, 60 s, 120 s), puis la requête est relancée.
+ */
+const failures = new Map<string, { data: MarginData; until: number; count: number }>();
+const MAX_RETRIES = 4;
 
 export function getCachedMarginData(key: string): MarginData | null {
-  return cache.get(key) ?? null;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const f = failures.get(key);
+  return f && Date.now() < f.until ? f.data : null;
+}
+
+/** Délai (ms) avant la prochaine tentative pour une emprise en échec, sinon `null`. */
+export function marginDataRetryIn(key: string): number | null {
+  const f = failures.get(key);
+  if (!f || !Number.isFinite(f.until)) return null;
+  return Math.max(0, f.until - Date.now());
 }
 
 export function ensureMarginData(
@@ -428,7 +449,7 @@ export function ensureMarginData(
   want: { elevation: boolean; boundaries: boolean },
   aspect: number,
 ): Promise<MarginData> {
-  const hit = cache.get(key);
+  const hit = getCachedMarginData(key);
   if (hit) return Promise.resolve(hit);
   const running = pending.get(key);
   if (running) return running;
@@ -440,8 +461,24 @@ export function ensureMarginData(
     want.boundaries ? loadAdminBoundaries(box) : Promise.resolve(null),
   ]).then(([elevation, b]) => {
     const data: MarginData = { elevation, boundaries: b ? b.features : null, regions: b ? b.regions : null };
-    cache.set(key, data);
     pending.delete(key);
+    const incomplete = (want.elevation && !elevation) || (want.boundaries && !b);
+    if (incomplete) {
+      // Échec : pas de mise en cache définitive, nouvelle tentative différée et espacée.
+      const count = (failures.get(key)?.count ?? 0) + 1;
+      failures.set(key, {
+        data,
+        count,
+        until: count > MAX_RETRIES ? Infinity : Date.now() + 15000 * 2 ** (count - 1),
+      });
+      if (failures.size > 24) {
+        const first = failures.keys().next().value;
+        if (first !== undefined) failures.delete(first);
+      }
+      return data;
+    }
+    failures.delete(key);
+    cache.set(key, data);
     if (cache.size > 12) {
       const first = cache.keys().next().value;
       if (first !== undefined) cache.delete(first);
