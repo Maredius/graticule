@@ -53,6 +53,21 @@ import type {
 
 /** Taille maximale d'un bloc raster en pixels (3400 px => 2 blocs en A3, 12 blocs en A0 pour un export rapide sans surcharge RAM) */
 const MAX_BLOCK_PX = 3400;
+/**
+ * Blocs plus petits sur mobile et appareils à mémoire réduite : un bloc de 3 400 px pèse
+ * ~46 Mo par canevas (rendu OpenLayers, reprojection, composition), ce qui peut bloquer ou
+ * faire échouer silencieusement l'encodage sur téléphone. 2 048 px divise cette charge par 2,7.
+ */
+function maxBlockPx(): number {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const lowMemory = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4;
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const mobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  return lowMemory || coarse || mobileUa ? 2048 : MAX_BLOCK_PX;
+}
+
+/** Délai maximal d'attente des données d'habillage à l'export (altitudes, limites). */
+const MARGIN_DATA_EXPORT_TIMEOUT_MS = 25000;
 
 /**
  * Seuil au-delà duquel le nombre de tuiles estimé pour un export est jugé excessif
@@ -505,8 +520,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const now = new Date();
   const cartoucheMeta = buildCartoucheMeta(config, basemapId, projection, now);
 
-  const cols = Math.max(1, Math.ceil(totalPxW / MAX_BLOCK_PX));
-  const rows = Math.max(1, Math.ceil(totalPxH / MAX_BLOCK_PX));
+  const blockLimit = maxBlockPx();
+  const cols = Math.max(1, Math.ceil(totalPxW / blockLimit));
+  const rows = Math.max(1, Math.ceil(totalPxH / blockLimit));
   const totalBlocks = cols * rows;
 
   // Dimensionne d'emblée `hostEl` avant d'instancier OlMap (aucun warning 0x0 en console)
@@ -645,6 +661,10 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         exportView.setCenter([centerX, centerY]);
 
         await waitForMapRenderComplete(exportMap, abortSignal, 5000);
+        throwIfAborted(abortSignal);
+        const pctDone = Math.round(8 + ((currentBlockIdx + 0.9) / totalBlocks) * 78);
+        onProgress?.(pctDone, `Composition et compression du bloc ${currentBlockIdx + 1} sur ${totalBlocks}…`);
+        await nextAnimationFrame();
 
         blockCanvas.width = blockPxW;
         blockCanvas.height = blockPxH;
@@ -732,7 +752,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       transforms.sheetMmToLonLat(marginMm, mapTopMm + mapHeightMm),
       transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm),
     ].filter((c): c is [number, number] => c !== null);
-    marginData = await ensureMarginData(
+    // Attente bornée : un serveur de données muet ne doit jamais bloquer l'export ; l'encart
+    // concerné indique alors que les données sont indisponibles.
+    const dataJob = ensureMarginData(
       marginDataKey(mapExtent, epsgCode, want),
       (u, v) => transforms.sheetMmToLonLat(marginMm + u * mapWidthMm, mapTopMm + v * mapHeightMm),
       {
@@ -744,6 +766,12 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       want,
       mapWidthMm / mapHeightMm,
     );
+    let dataTimer = 0;
+    const timeout = new Promise<MarginData>((resolve) => {
+      dataTimer = window.setTimeout(() => resolve({ elevation: null, boundaries: null }), MARGIN_DATA_EXPORT_TIMEOUT_MS);
+    });
+    marginData = await Promise.race([dataJob, timeout]);
+    window.clearTimeout(dataTimer);
     throwIfAborted(abortSignal);
   }
 

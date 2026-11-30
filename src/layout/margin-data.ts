@@ -62,6 +62,14 @@ const OVERPASS_ENDPOINTS = [
   'https://overpass.kumi.systems/api/interpreter',
 ];
 
+/** Signal d'abandon après `ms` millisecondes (repli si `AbortSignal.timeout` est absent). */
+function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(), ms);
+  return ctrl.signal;
+}
+
 // ---------------------------------------------------------------------------
 // Altitudes (Terrarium)
 // ---------------------------------------------------------------------------
@@ -97,7 +105,7 @@ function getTerrariumTile(z: number, x: number, y: number): Promise<Uint8Clamped
 
 async function fetchTerrariumTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8ClampedArray | null> {
   try {
-    const res = await fetch(`${TERRARIUM_URL}/${z}/${x}/${y}.png`, { signal, mode: 'cors' });
+    const res = await fetch(`${TERRARIUM_URL}/${z}/${x}/${y}.png`, { signal: signal ?? timeoutSignal(15000), mode: 'cors' });
     if (!res.ok) return null;
     const bmp = await createImageBitmap(await res.blob());
     const canvas = new OffscreenCanvas(256, 256);
@@ -233,7 +241,8 @@ export async function loadAdminBoundaries(
       const res = await fetch(url, {
         method: 'POST',
         body: new URLSearchParams({ data: query }),
-        signal,
+        // Un serveur muet ne doit pas bloquer : au-delà de 45 s, on passe au serveur suivant.
+        signal: signal ?? timeoutSignal(45000),
       });
       if (!res.ok) continue;
       const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
@@ -272,7 +281,8 @@ export async function loadAdminBoundaries(
       boundaryCache.length = Math.min(boundaryCache.length, 8);
       return { features: out, regions };
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return null;
+      // Abandon demandé par l'appelant : on s'arrête ; délai dépassé : serveur suivant.
+      if (signal?.aborted) return null;
     }
   }
   return null;
@@ -391,7 +401,7 @@ async function nameRegions(
             `area.a["boundary"="administrative"]["admin_level"~"^(2|4|6)$"];out tags;`,
         )
         .join('');
-    const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal });
+    const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal: signal ?? timeoutSignal(30000) });
     if (res.ok) {
       const json = (await res.json()) as { elements?: Array<{ type: string; tags?: Record<string, string> }> };
       let current = -1;
