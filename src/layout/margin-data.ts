@@ -26,9 +26,24 @@ export interface BoundaryFeature {
   lines: Array<Array<[number, number]>>;
 }
 
+/**
+ * Découpage de l'emprise en zones séparées par les limites (raster lon/lat) et nom de chaque
+ * zone (entité administrative la plus fine la contenant), pour étiqueter le schéma des limites.
+ */
+export interface BoundaryRegions {
+  box: LonLatBox;
+  cols: number;
+  rows: number;
+  /** Numéro de zone par cellule (ligne 0 au nord), -1 sur une limite. */
+  ids: Int16Array;
+  /** Nom de chaque zone (chaîne vide si inconnu). */
+  names: string[];
+}
+
 export interface MarginData {
   elevation: ElevationGrid | null;
   boundaries: BoundaryFeature[] | null;
+  regions?: BoundaryRegions | null;
 }
 
 export interface LonLatBox {
@@ -189,13 +204,16 @@ interface OverpassElement {
 }
 
 /** Réponses Overpass récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
-const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[] }> = [];
+const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[]; regions: BoundaryRegions | null }> = [];
 
-export async function loadAdminBoundaries(box: LonLatBox, signal?: AbortSignal): Promise<BoundaryFeature[] | null> {
+export async function loadAdminBoundaries(
+  box: LonLatBox,
+  signal?: AbortSignal,
+): Promise<{ features: BoundaryFeature[]; regions: BoundaryRegions | null } | null> {
   const hit = boundaryCache.find(
     (c) => c.box.west <= box.west && c.box.east >= box.east && c.box.south <= box.south && c.box.north >= box.north,
   );
-  if (hit) return hit.data;
+  if (hit) return { features: hit.data, regions: hit.regions };
   // Zone élargie de 40 % : les petits déplacements de la feuille réutilisent la même réponse.
   const pad = Math.max(box.east - box.west, box.north - box.south) * 0.4;
   const s = (box.south - pad).toFixed(5);
@@ -238,17 +256,158 @@ export async function loadAdminBoundaries(box: LonLatBox, signal?: AbortSignal):
         }
         out.push({ level, name, lines });
       }
-      boundaryCache.unshift({
-        box: { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad },
-        data: out,
-      });
+      const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
+      let regions: BoundaryRegions | null = null;
+      try {
+        regions = await nameRegions(buildRegions(out, padded), url, signal);
+      } catch {
+        regions = null;
+      }
+      boundaryCache.unshift({ box: padded, data: out, regions });
       boundaryCache.length = Math.min(boundaryCache.length, 8);
-      return out;
+      return { features: out, regions };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return null;
     }
   }
   return null;
+}
+
+/** Découpe l'emprise en zones (remplissage 4-connexe) séparées par les limites rasterisées. */
+function buildRegions(features: BoundaryFeature[], box: LonLatBox): {
+  box: LonLatBox;
+  cols: number;
+  rows: number;
+  ids: Int16Array;
+  seeds: Array<[number, number]>;
+} {
+  const cols = 120;
+  const rows = 120;
+  const ids = new Int16Array(cols * rows).fill(-2);
+  const toCell = (lon: number, lat: number): [number, number] => [
+    Math.floor(((lon - box.west) / (box.east - box.west)) * cols),
+    Math.floor(((box.north - lat) / (box.north - box.south)) * rows),
+  ];
+  const wall = (i: number, j: number) => {
+    if (i >= 0 && j >= 0 && i < cols && j < rows) ids[j * cols + i] = -1;
+  };
+  for (const f of features) {
+    for (const line of f.lines) {
+      for (let k = 1; k < line.length; k++) {
+        const [i0, j0] = toCell(line[k - 1][0], line[k - 1][1]);
+        const [i1, j1] = toCell(line[k][0], line[k][1]);
+        const n = Math.max(Math.abs(i1 - i0), Math.abs(j1 - j0), 1);
+        for (let t = 0; t <= n; t++) {
+          wall(Math.round(i0 + ((i1 - i0) * t) / n), Math.round(j0 + ((j1 - j0) * t) / n));
+        }
+      }
+    }
+  }
+  // Distance aux limites (BFS multi-sources) pour placer le point représentatif au cœur de la zone
+  const dist = new Int16Array(cols * rows).fill(32767);
+  const queue: number[] = [];
+  for (let k = 0; k < ids.length; k++) {
+    if (ids[k] === -1) {
+      dist[k] = 0;
+      queue.push(k);
+    }
+  }
+  for (let h = 0; h < queue.length; h++) {
+    const k = queue[h];
+    const i = k % cols;
+    const j = (k - i) / cols;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+      const nk = nj * cols + ni;
+      if (dist[nk] > dist[k] + 1) {
+        dist[nk] = dist[k] + 1;
+        queue.push(nk);
+      }
+    }
+  }
+  const seeds: Array<[number, number]> = [];
+  let next = 0;
+  for (let start = 0; start < ids.length; start++) {
+    if (ids[start] !== -2) continue;
+    const id = next++;
+    const stack = [start];
+    ids[start] = id;
+    let best = start;
+    let count = 0;
+    while (stack.length) {
+      const k = stack.pop() as number;
+      count++;
+      if (dist[k] > dist[best]) best = k;
+      const i = k % cols;
+      const j = (k - i) / cols;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+        const nk = nj * cols + ni;
+        if (ids[nk] === -2) {
+          ids[nk] = id;
+          stack.push(nk);
+        }
+      }
+    }
+    const bi = best % cols;
+    const bj = (best - bi) / cols;
+    // Zones minuscules (artefacts de rasterisation) : pas de requête de nom
+    seeds.push(
+      count >= 12
+        ? [box.west + ((bi + 0.5) / cols) * (box.east - box.west), box.north - ((bj + 0.5) / rows) * (box.north - box.south)]
+        : [NaN, NaN],
+    );
+  }
+  return { box, cols, rows, ids, seeds };
+}
+
+/**
+ * Nomme chaque zone d'après l'entité administrative la plus fine qui contient son point
+ * représentatif (une seule requête Overpass `is_in`, résultats séparés par des marqueurs).
+ */
+async function nameRegions(
+  r: ReturnType<typeof buildRegions>,
+  url: string,
+  signal?: AbortSignal,
+): Promise<BoundaryRegions> {
+  const names = r.seeds.map(() => '');
+  const valid = r.seeds.map((s, k) => ({ s, k })).filter(({ s }) => Number.isFinite(s[0])).slice(0, 40);
+  if (valid.length) {
+    const body =
+      '[out:json][timeout:25];' +
+      valid
+        .map(
+          ({ s, k }) =>
+            `make pt n="${k}";out;is_in(${s[1].toFixed(5)},${s[0].toFixed(5)})->.a;` +
+            `area.a["boundary"="administrative"]["admin_level"~"^(2|4|6)$"];out tags;`,
+        )
+        .join('');
+    const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal });
+    if (res.ok) {
+      const json = (await res.json()) as { elements?: Array<{ type: string; tags?: Record<string, string> }> };
+      let current = -1;
+      let bestLevel = -1;
+      for (const el of json.elements ?? []) {
+        if (el.type === 'pt') {
+          current = parseInt(el.tags?.n ?? '-1', 10);
+          bestLevel = -1;
+          continue;
+        }
+        if (current < 0 || !el.tags) continue;
+        const level = parseInt(el.tags.admin_level ?? '', 10);
+        const name = el.tags['name:fr'] || el.tags.name || '';
+        if (name && Number.isFinite(level) && level > bestLevel) {
+          bestLevel = level;
+          names[current] = name;
+        }
+      }
+    }
+  }
+  return { box: r.box, cols: r.cols, rows: r.rows, ids: r.ids, names };
 }
 
 // ---------------------------------------------------------------------------
@@ -279,8 +438,8 @@ export function ensureMarginData(
   const job = Promise.all([
     want.elevation ? loadElevationGrid(sample, cols, rows) : Promise.resolve(null),
     want.boundaries ? loadAdminBoundaries(box) : Promise.resolve(null),
-  ]).then(([elevation, boundaries]) => {
-    const data: MarginData = { elevation, boundaries };
+  ]).then(([elevation, b]) => {
+    const data: MarginData = { elevation, boundaries: b ? b.features : null, regions: b ? b.regions : null };
     cache.set(key, data);
     pending.delete(key);
     if (cache.size > 12) {

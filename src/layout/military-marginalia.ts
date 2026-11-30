@@ -724,7 +724,7 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
   return {
     id: 'legend',
     dropRank: 1,
-    width: 54 * fs,
+    width: 50 * fs,
     draw: (x, y, w, h) => {
       let cy = y;
       const issuer = cfg.mapIssuer.trim();
@@ -893,7 +893,7 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   const cfg = ctx.config;
   const scale = cfg.scaleDenominator;
-  const target = 62 * fs;
+  const target = 56 * fs;
   const bars = [
     chooseBar('Kilomètres', 1000, scale, target, fs, 'km'),
     chooseBar('Miles terrestres', 1609.344, scale, target, fs, 'mi'),
@@ -987,7 +987,7 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
   return {
     id: 'declination',
     dropRank: 3,
-    width: 72 * fs,
+    width: 66 * fs,
     draw: (x, y, w, h) => {
       const year = ctx.date.getFullYear();
       const dw = 24 * fs;
@@ -1171,7 +1171,7 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
   return {
     id: 'gridref',
     dropRank: 4,
-    width: 86 * fs,
+    width: 80 * fs,
     draw: (x, y, w, h) => {
       p.rect(x, y, w, h, { stroke: INK, lw: 0.3 });
       const lw = w * 0.4;
@@ -1230,7 +1230,10 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
         const ly = cyOf(nv);
         p.line([[bx, ly], [bx + boxW, ly]], 0.3);
         const { prefix, main } = gridKmParts(nv);
-        p.text(bx + boxW + 0.6 * fs, ly, `${prefix}${main}`, 4.4, { base: 'middle' });
+        // Notation NGA : centaines de km en exposant, chiffres principaux en gros (ex. ⁵³00)
+        const preX = bx + boxW + 0.6 * fs;
+        p.text(preX, ly - 0.8 * fs, prefix, 3.8, { base: 'middle' });
+        p.text(preX + p.w(prefix, 3.8) + 0.15 * fs, ly, main, 5, { base: 'middle' });
       }
       for (const cell of cells) {
         const cx0 = cxOf(eCuts[cell.c]);
@@ -1302,7 +1305,7 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null 
   return {
     id: 'slope',
     dropRank: 6,
-    width: 42 * fs,
+    width: 40 * fs,
     draw: (x, y, w, h) => {
       let cy = blockTitle(p, x, y, w, 'GUIDE DES PENTES');
       p.text(x + 1 * fs, cy, 'POURCENTAGE', 3.8, { base: 'top' });
@@ -1457,7 +1460,7 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   return {
     id: 'elevation',
     dropRank: 5,
-    width: 50 * fs,
+    width: 48 * fs,
     draw: (x, y, w, h) => {
       const cy = blockTitle(p, x, y, w, 'GUIDE DES ALTITUDES');
       const legendH = 7.5 * fs;
@@ -1636,7 +1639,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   return {
     id: 'boundaries',
     dropRank: 7,
-    width: 36 * fs,
+    width: 34 * fs,
     draw: (x, y, w, h) => {
       const cy = blockTitle(p, x, y, w, 'LIMITES');
       const list = ctx.data?.boundaries ?? null;
@@ -1700,9 +1703,59 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         }
         if (n > 0 && f.name) areas.push({ name: f.name, sx, sy, n, level: f.level });
       }
-      // Numérotation des entités du niveau le plus fin présent
+      // Noms inscrits au cœur de chaque zone (comme sur les cartes NGA) lorsqu'ils sont connus
+      const regions = ctx.data?.regions ?? null;
+      let labelledInside = false;
+      if (regions && regions.names.some((n) => n)) {
+        const acc = new Map<string, { pts: MmPt[]; sx: number; sy: number }>();
+        const NX = 36;
+        const NY = Math.max(8, Math.round((NX * bh) / bw));
+        for (let j = 0; j < NY; j++) {
+          for (let i = 0; i < NX; i++) {
+            const px = bx + ((i + 0.5) / NX) * bw;
+            const py = by + ((j + 0.5) / NY) * bh;
+            const ll = ctx.sheetMmToLonLat(
+              sheet.mapLeftMm + ((px - bx) / bw) * sheet.mapWidthMm,
+              sheet.mapTopMm + ((py - by) / bh) * sheet.mapHeightMm,
+            );
+            if (!ll) continue;
+            const ci = Math.floor(((ll[0] - regions.box.west) / (regions.box.east - regions.box.west)) * regions.cols);
+            const cj = Math.floor(((regions.box.north - ll[1]) / (regions.box.north - regions.box.south)) * regions.rows);
+            if (ci < 0 || cj < 0 || ci >= regions.cols || cj >= regions.rows) continue;
+            const id = regions.ids[cj * regions.cols + ci];
+            const name = id >= 0 ? regions.names[id] : '';
+            if (!name) continue;
+            const a = acc.get(name) ?? { pts: [], sx: 0, sy: 0 };
+            a.pts.push([px, py]);
+            a.sx += px;
+            a.sy += py;
+            acc.set(name, a);
+          }
+        }
+        const minCells = NX * NY * 0.025;
+        for (const [name, a] of acc) {
+          if (a.pts.length < minCells) continue;
+          const cx = a.sx / a.pts.length;
+          const cy0 = a.sy / a.pts.length;
+          // Point de la zone le plus proche de son barycentre (zones en croissant)
+          const anchor = a.pts.reduce((b, q) => (Math.hypot(q[0] - cx, q[1] - cy0) < Math.hypot(b[0] - cx, b[1] - cy0) ? q : b));
+          const lines = wrapText(name, 4.2 * fs, bw * 0.8).slice(0, 2);
+          const lh2 = 4.2 * PT_TO_MM * fs + 0.3 * fs;
+          // Nom maintenu à l'intérieur du cadre du schéma
+          const half = Math.max(...lines.map((l) => p.w(l, 4.2))) / 2 + 0.6 * fs;
+          const ax = Math.min(bx + bw - half, Math.max(bx + half, anchor[0]));
+          const halfH = (lines.length * lh2) / 2 + 0.4 * fs;
+          const ay = Math.min(by + bh - halfH, Math.max(by + halfH, anchor[1]));
+          lines.forEach((l, k) => {
+            p.text(ax, ay + (k - (lines.length - 1) / 2) * lh2, l, 4.2, { align: 'center', base: 'middle', halo: '#ffffff' });
+          });
+          labelledInside = true;
+        }
+      }
+
+      // À défaut de noms localisés : numérotation des entités du niveau le plus fin présent
       const finest = Math.max(...areas.map((a) => a.level), 0);
-      const named = areas.filter((a) => a.level === finest).slice(0, 6);
+      const named = labelledInside ? [] : areas.filter((a) => a.level === finest).slice(0, 6);
       named.forEach((a, k) => {
         const px = Math.min(bx + bw - 1.5 * fs, Math.max(bx + 1.5 * fs, a.sx / a.n));
         const py = Math.min(by + bh - 1.5 * fs, Math.max(by + 1.5 * fs, a.sy / a.n));
@@ -1749,8 +1802,10 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         p.rect(cx, cyy, cell, cell, { stroke: INK, lw: isCenter ? 0.35 : 0.18, fill: isCenter ? '#d9d9d9' : undefined });
         const label = isCenter ? sheetNumberOf(ctx) : (adjoining[idx] ?? '').trim();
         if (label) {
-          const pt = isCenter ? 5.4 : 4.8;
-          p.text(cx + cell / 2, cyy + cell / 2, truncateToWidth(label, pt * fs, cell - 0.8 * fs, { bold: isCenter }), pt, {
+          // Corps réduit jusqu'à ce que le numéro tienne dans la case (sans troncature)
+          let pt = isCenter ? 5.4 : 4.8;
+          while (pt > 3 && p.w(label, pt, { bold: isCenter }) > cell - 0.8 * fs) pt -= 0.2;
+          p.text(cx + cell / 2, cyy + cell / 2, truncateToWidth(label, pt * fs, cell - 0.6 * fs, { bold: isCenter }), pt, {
             align: 'center',
             base: 'middle',
             bold: isCenter,
@@ -1762,15 +1817,22 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
 }
 
 /** Empile verticalement plusieurs petits blocs dans une même colonne. */
-function stackBlocks(id: string, blocks: MarginBlock[], dropRank: number): MarginBlock {
+function stackBlocks(id: string, blocks: MarginBlock[], dropRank: number, weights?: number[]): MarginBlock {
   return {
     id,
     dropRank,
     width: Math.max(...blocks.map((b) => b.width)),
     draw: (x, y, w, h) => {
       const gap = 2.5;
-      const each = (h - gap * (blocks.length - 1)) / blocks.length;
-      blocks.forEach((b, i) => b.draw(x, y + i * (each + gap), w, each));
+      const ws = weights ?? blocks.map(() => 1);
+      const total = ws.reduce((a, b) => a + b, 0);
+      const avail = h - gap * (blocks.length - 1);
+      let cy = y;
+      blocks.forEach((b, i) => {
+        const bh = (avail * ws[i]) / total;
+        b.draw(x, cy, w, bh);
+        cy += bh + gap;
+      });
     },
   };
 }
@@ -1848,11 +1910,11 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
     cfg.milBlocks.gridReference ? makeGridRefBlock(p, ctx) : null,
     cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx) : null,
     cfg.milBlocks.elevationGuide ? makeElevationBlock(p, ctx) : null,
-    small.length > 1 ? stackBlocks('stack', small, 7) : (small[0] ?? null),
+    small.length > 1 ? stackBlocks('stack', small, 7, [3, 2]) : (small[0] ?? null),
     cfg.milBlocks.notes ? makeNotesBlock(p, ctx) : null,
   ];
   let blocks = candidates.filter((b): b is MarginBlock => b !== null);
-  const minGap = 3.5 * fs;
+  const minGap = 3 * fs;
   const avail = W;
   const totalWidth = (bs: MarginBlock[]) => bs.reduce((s, b) => s + b.width, 0) + minGap * (bs.length - 1);
   while (blocks.length > 1 && totalWidth(blocks) > avail) {
