@@ -25,7 +25,7 @@ import type {
   SheetTemplate,
 } from '../types.ts';
 import { type MtmScale, type MtmSheet, mtmAdjoining, mtmIndexLines, mtmSheetAt } from './mtm-index.ts';
-import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from './margin-data.ts';
+import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
 import { BASEMAP_ATTRIBUTIONS_TEXT, createExportBasemapLayer } from '../map/basemaps.ts';
 import { getContrastSafeSwatchBg, getFeatureStyle } from '../map/styles.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
@@ -2239,6 +2239,16 @@ export class PrintLayoutController {
         this.stopLoadingAnimation();
         this.cachedMarginaliaKey = '';
         this.renderOverlayCanvas();
+        // Échec partiel (serveur saturé) : nouvel essai automatique à l'échéance, même si la
+        // feuille ne bouge plus (emprise fixée).
+        const retryIn = marginDataRetryIn(dataKey);
+        if (retryIn !== null) {
+          window.setTimeout(() => {
+            if (!this.config.active) return;
+            this.cachedMarginaliaKey = '';
+            this.renderOverlayCanvas();
+          }, retryIn + 100);
+        }
       });
     }, 350);
   }
