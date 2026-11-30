@@ -1,100 +1,268 @@
-# Graticule — SIG Web
+# Graticule
 
-Application de cartographie et d'édition vectorielle **100 % côté client**, accessible sur [app.graticule.fr](https://app.graticule.fr). Aucun backend, routeur ni persistance : les dessins restent en mémoire dans le navigateur et sont perdus au rechargement (seul le thème clair/sombre est mémorisé).
+**Éditeur de cartes topographiques dans le navigateur** : dessin vectoriel, carroyage MGRS / UTM, mise en page à l'échelle et export PDF haute résolution, avec un gabarit complet de **carte topographique militaire** (habillage façon AMS / NGA, coupure MGCP Topographic Map 1:50 000 et 1:100 000).
+
+👉 **[app.graticule.fr](https://app.graticule.fr)**
+
+L'application fonctionne **100 % côté client** : pas de serveur applicatif, pas de compte, pas de base de données. Les fonds de carte et les données d'habillage proviennent de services publics (voir [Services externes](#services-externes)).
+
+> [!IMPORTANT]
+> Les dessins ne sont **pas sauvegardés** : ils restent en mémoire et disparaissent au rechargement de la page. Seul le choix du thème clair / sombre est mémorisé. Exportez votre carte en PDF avant de fermer l'onglet.
+
+---
+
+## Sommaire
+
+- [Prise en main](#prise-en-main)
+- [Fonctionnalités](#fonctionnalités)
+  - [Fonds de carte](#fonds-de-carte)
+  - [Dessin et édition vectorielle](#dessin-et-édition-vectorielle)
+  - [Coordonnées, projections et carroyage](#coordonnées-projections-et-carroyage)
+  - [Mise en page](#mise-en-page)
+  - [Carte topographique militaire](#carte-topographique-militaire)
+  - [Export PDF](#export-pdf)
+- [Services externes](#services-externes)
+- [Limites connues](#limites-connues)
+- [Raccourcis clavier](#raccourcis-clavier)
+- [Développement](#développement)
+- [Déploiement](#déploiement)
+- [Licence](#licence)
+
+---
+
+## Prise en main
+
+1. **Dessinez** sur la carte avec la barre d'outils de gauche (point, ligne, polygone, cercle, étiquette) et réglez le style de chaque objet dans le panneau **Entité**.
+2. Ouvrez la **Mise en page** (icône carte, en bas de la barre d'outils) : une feuille apparaît au centre de l'écran, à l'échelle choisie.
+3. Choisissez le **gabarit** : *Standard* (format ISO A4 à A0) ou *Carte militaire* (habillage complet, coupure MTM).
+4. Déplacez la carte sous la feuille, puis **fixez l'emprise** (cadenas) pour l'ancrer sur le terrain.
+5. Vérifiez le rendu avec la **loupe 1:1** (extrait 5 × 5 cm à la taille réelle du papier), puis **exportez en PDF**.
+
+---
 
 ## Fonctionnalités
 
 ### Fonds de carte
-- Plan IGN v2 (par défaut), OpenStreetMap et orthophotos IGN via la Géoplateforme WMTS, sans clé d'API.
-- Affichage plein écran, panneaux latéraux flottants, thème clair/sombre mémorisé localement.
+
+| Fond | Source |
+| --- | --- |
+| Plan IGN v2 *(par défaut)* | IGN — Géoplateforme (WMTS) |
+| Orthophotographies | IGN — Géoplateforme (WMTS) |
+| OpenStreetMap | Tuiles standard OSM |
+
+Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, des panneaux latéraux flottants et un thème clair ou sombre.
 
 ### Dessin et édition vectorielle
-- Outils point, ligne, polygone, cercle et étiquette libre.
-- Aimantation (*snapping*) des sommets et segments existants, activable via l'icône aimant ou la touche `S`.
-- Édition des sommets : déplacement, insertion au milieu d'un segment, suppression avec `Alt+clic`.
-- Style par objet : trait (épaisseur, continu/tirets/pointillés, couleur, opacité), remplissage, points, étiquettes multilignes (police, graisse, halo, boîte de fond, contour).
-- Copie du style complet d'une entité vers une ou plusieurs cibles.
-- Sélection multiple (`Ctrl`/`Cmd` ou `Maj` + clic), translation et rotation de groupe, poignées de transformation.
-- Gomme, suppression par touche `Suppr`, historique Annuler/Rétablir (`Ctrl+Z` / `Ctrl+Y`).
-- Liste des entités : visibilité, zoom, renommage, suppression et réorganisation de l'ordre d'empilement (`zIndex`) par glisser-déposer ou flèches.
 
-### Coordonnées et grilles
-- Coordonnées du curseur en WGS84, DMS et MGRS dans la barre d'état.
-- Grilles de mise en page MGRS, UTM ou WGS84, pas configurable, style des lignes et étiquettes de bordure.
-- Reprojection dynamique de la vue dans le fuseau UTM majoritaire (`EPSG:326xx` / `EPSG:327xx`) ; les géométries restent stockées en `EPSG:3857`.
+- **Outils** : point, ligne, polygone, cercle, étiquette libre, gomme.
+- **Aimantation** (*snapping*) sur les sommets et segments existants (icône aimant ou touche `S`).
+- **Édition des sommets** : déplacement, insertion au milieu d'un segment, suppression par `Alt + clic`.
+- **Sélection multiple** (`Ctrl` / `Cmd` ou `Maj` + clic), déplacement et rotation de groupe avec poignées de transformation.
+- **Style par objet** : trait (épaisseur, continu / tirets / pointillés, couleur, opacité), remplissage, symbole des points, étiquettes multilignes (police, graisse, italique, halo, boîte de fond, contour).
+- **Copie de style** d'une entité vers une ou plusieurs autres.
+- **Liste des entités** : visibilité, zoom sur l'objet, renommage, suppression, ordre d'empilement par glisser-déposer ou flèches.
+- **Historique** Annuler / Rétablir.
 
-### Mise en page cartographique
-- Formats ISO A4 à A0, portrait ou paysage, échelle cible `1/N` (valeurs prédéfinies ou saisie libre).
-- Cadre d'emprise centré et verrouillable sur des coordonnées géographiques réelles.
-- Flèche du Nord (3 styles), légende automatique éditable, cartouche, barre d'échelle et repères de coupe.
-- Loupe 1:1 affichant un extrait papier à l'échelle réelle du PDF final.
+### Coordonnées, projections et carroyage
 
-### Gabarit « carte topographique militaire »
-- Bascule *Standard / Carte militaire* dans la mise en page : marges asymétriques (bandeau de titre, marges de coordonnées, large bande d’habillage inférieure) inspirées des séries AMS / NGA (V7xx, L7xxx) et des cartes OTAN au 1:50 000.
-- Bandeau supérieur : pays ou région et échelle, nom de la feuille en romain espacé, édition, série et numéro de feuille ; mention de protection (« NON PROTÉGÉ » par défaut) en tête et en pied.
-- Cadre : filet noir, coordonnées géographiques des quatre angles, graduations géographiques (minutes / secondes selon l’échelle) le long du filet, en plus du carroyage MGRS / UTM / WGS84 existant.
-- Bande inférieure, mise en page automatique selon la largeur disponible : producteur et date des informations, légende, échelles graphiques (kilomètres, miles terrestres, milles nautiques) avec talon subdivisé, équidistance des courbes, notes géodésiques (ellipsoïde, système, projection, carroyage, référence altimétrique), diagramme de déclinaison NG / Nq / Nm (modèle WMM 2025, convergence des méridiens, millièmes OTAN, variation annuelle), référence de carroyage MGRS avec exemple de lecture, guide des pentes calculé depuis l’équidistance et l’échelle, tableau d’assemblage des feuilles adjacentes, notes et sources.
-- **Coupure MGCP Topographic Map (MTM)** : en gabarit militaire, échelles limitées au 1:50 000 et au 1:100 000 et calage de la feuille sur le découpage DGIWG DTM50 (15′ en latitude, largeur 15′ à 36′ selon la bande de latitude, feuille 1:100 000 = 4 feuilles 1:50 000, numéro `CCRR` et quarts `-1` à `-4` dans le sens horaire depuis le NE, ou `I` à `IV`). L’origine de série (coin SO de la feuille `1010`) est paramétrable. Le filet suit les méridiens et parallèles de la coupure, le format papier est calculé, les feuilles adjacentes sont déterminées automatiquement et la grille d’assemblage voisine est tracée autour de la feuille dans l’aperçu.
-- Étiquettes du quadrillage UTM au filet façon NGA (deux chiffres principaux, valeur complète `⁴24 000m E.` sur la première ligne).
-- Blocs façon NGA : encadré de référence de carroyage (exemple de carré de 1 000 m, identification des carrés de 100 000 m avec leurs limites, désignation de zone, mode opératoire à 100 m), guide des pentes trapézoïdal (AB / AC, pourcentages et degrés), diagramme de déclinaison avec arcs, millièmes et règles de conversion gisement / azimut magnétique.
-- Guide des altitudes (teintes haut / moyen / bas, isolignes de séparation, points cotés, quadrillage de 10 km) à partir du MNT ouvert *Terrain Tiles* (AWS), et schéma des limites administratives (OpenStreetMap via Overpass) ; données chargées en tâche de fond pour l’aperçu et attendues avant l’export.
-- Chaque élément est activable ; les blocs les moins prioritaires sont retirés automatiquement sur les petits formats (les notes passent alors sous la légende).
-- Rendu strictement identique entre l’aperçu et le PDF : l’habillage est calculé une seule fois sous forme de primitives en millimètres (`src/layout/military-marginalia.ts`), puis peint sur le canevas ou en vectoriel jsPDF (`src/export/pdf-marginalia.ts`).
+- Coordonnées du curseur en **WGS84** (degrés décimaux et DMS) et en **MGRS** dans la barre d'état.
+- Carroyage de mise en page **MGRS**, **UTM** ou **WGS84** : pas automatique ou imposé (100 m à 100 km), couleur, opacité, style de trait, halo, étiquettes de bordure, police et taille.
+- En carroyage MGRS / UTM, la vue est reprojetée dans le **fuseau UTM** de la feuille (`EPSG:326xx` / `EPSG:327xx`), pour un quadrillage parfaitement orthogonal. Les géométries restent stockées en `EPSG:3857` et sont reprojetées à la volée.
 
-### Export PDF haute résolution
-- Export aux dimensions ISO exactes, à 150, 200 ou 300 DPI, fond de carte compris.
-- Rendu par blocs dans un Web Worker pour absorber les grands formats (jusqu'à A0) sans saturer la mémoire.
-- Texte vectoriel sélectionnable en Helvetica (police PDF standard, aucune police embarquée).
+### Mise en page
 
-## Stack technique
+- Formats **ISO A4, A3, A2, A1, A0**, portrait ou paysage, avec des marges et une typographie adaptées à chaque format.
+- **Échelle** `1/N` : valeurs prédéfinies (1:10 000 à 1:100 000) ou saisie libre.
+- **Emprise** centrée dans l'espace libre entre les panneaux, ou **fixée** sur des coordonnées géographiques (on peut alors zoomer et se déplacer librement sans la perdre).
+- **Habillage standard** : flèche du Nord (3 styles), légende automatique (libellés modifiables, ordre, masquage, filtrage sur l'emprise), cartouche (émetteur, titre, mentions, échelle graphique), hirondelles de coupe.
+- **Anti-collision** des étiquettes et **mise à l'échelle des entités** : l'aperçu montre les épaisseurs et corps de texte tels qu'ils seront imprimés.
+- **Loupe 1:1** : extrait réel de 5 × 5 cm du PDF final, déplaçable sur la feuille.
 
-- **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`).
-- **Vite** pour le développement et le build.
-- **OpenLayers** pour la carte, les interactions et le rendu vectoriel.
-- **proj4** pour les projections UTM, **mgrs** pour le carroyage militaire, **@turf/turf** pour les calculs géométriques, **geomagnetism** (WMM) pour la déclinaison magnétique.
-- **jsPDF** pour l'assemblage des PDF, exécuté dans un module Worker.
-- **Charte Graticule autonome** : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework UI externe.
+### Carte topographique militaire
 
-### Organisation du code
+Le gabarit **Carte militaire** reproduit la présentation des cartes topographiques AMS / NGA (séries V7xx, L7xxx) et des cartes OTAN. Les échelles sont alors limitées au **1:50 000** et au **1:100 000**.
 
-```
-src/
-├── main.ts                     # Contrôleur central : carte, outils, sélection, raccourcis
-├── types.ts                    # Types partagés (outils, styles, mise en page)
-├── theme.css / icons.css       # Charte et pictogrammes
-├── map/                        # Fonds, styles, projections, gizmo, géométrie
-├── layout/                     # Mise en page, grilles, habillage, loupe
-├── export/                     # Export PDF et Web Worker
-└── state/                      # Historique Annuler/Rétablir
-```
+#### Habillage de la feuille
 
-## Installation et lancement
+| Zone | Contenu |
+| --- | --- |
+| **Bandeau supérieur** | Pays ou région, échelle, nom de la feuille, édition, série, numéro de feuille, mention de protection (« NON PROTÉGÉ » par défaut, répétée en pied de feuille). |
+| **Cadre** | Filet noir, coordonnées géographiques des quatre angles, graduations en minutes (ou secondes) le long du filet, étiquettes du quadrillage UTM façon NGA (deux chiffres principaux, valeur complète `⁴24 000m E.` sur la première ligne). |
+| **Légende** | Producteur, date des informations, légende des objets dessinés. |
+| **Échelles** | Échelles graphiques en kilomètres, miles terrestres et milles nautiques (talon subdivisé), équidistance des courbes, unité des altitudes. |
+| **Notes géodésiques** | Ellipsoïde, système géodésique, projection, carroyage, référence altimétrique. |
+| **Déclinaison** | Diagramme NG / Nq / Nm (modèle **WMM 2025**) avec arcs, valeurs en degrés et en millièmes OTAN, convergence des méridiens, variation annuelle, règles de conversion gisement ↔ azimut magnétique. Les angles trop faibles sont exagérés et signalés comme tels. |
+| **Référence de carroyage** | Encadré façon NGA : exemple de carré de 1 000 m, identification des carrés de 100 000 m et de leurs limites (notation `⁵³00`), désignation de zone, mode opératoire de lecture à 100 m (ou 10 m) avec exemples. |
+| **Guide des pentes** | Abaque trapézoïdal (écarts AB entre deux courbes et AC entre deux courbes maîtresses), en pourcentages et en degrés, calculé d'après l'équidistance et l'échelle. |
+| **Guide des altitudes** | Teintes haut / moyen / bas, limites entre classes, points cotés, quadrillage de 10 km, calculés à partir d'un modèle numérique de terrain. |
+| **Schéma des limites** | Frontières, régions et départements (ou équivalents) issus d'OpenStreetMap, avec le nom de chaque zone inscrit en son centre. |
+| **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante. |
+| **Notes** | Avertissements libres et sources. |
 
-Prérequis : Node.js et npm.
+Chaque élément peut être désactivé. Quand la largeur manque (petits formats), les blocs les moins prioritaires sont retirés automatiquement et les notes passent sous la légende.
 
-```bash
-npm install     # installe les dépendances
-npm run dev     # lance le serveur de développement Vite
-npm run build   # vérifie les types (tsc) et génère dist/
-npm run preview # sert le build de production
-```
+#### Coupure MGCP Topographic Map (MTM)
 
-Le build est la seule commande de vérification du projet : il n'existe ni script de test, ni linter séparé.
+Avec l'option **Caler sur la coupure MTM** (active par défaut), la feuille suit exactement le découpage défini par la spécification DGIWG DTM50 :
+
+- une feuille **1:50 000** couvre **15′ en latitude**, et une largeur en longitude qui dépend de la latitude :
+
+  | Latitude | 0°–36° | 36°–44° | 44°–50° | 50°–61° | 61°–67° | 67°–72° |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Largeur | 15′ | 18′ | 20′ | 22′30″ | 30′ | 36′ |
+
+- une feuille **1:100 000** regroupe quatre feuilles 1:50 000 ;
+- le numéro `CCRR` donne la colonne et la rangée de la feuille 1:100 000. Les quarts au 1:50 000 sont numérotés `-1` à `-4` dans le sens horaire à partir du nord-est (ou `I` à `IV`, notation AMS) ;
+- l'**origine de la série** (coin sud-ouest de la feuille `1010`) est paramétrable. La valeur par défaut (6° O / 41° N) est arbitraire : pour retrouver les numéros d'une série existante, saisissez son origine officielle.
+
+En mode coupure, le format papier est calculé d'après la feuille, les feuilles adjacentes sont déterminées automatiquement et les coupures voisines sont tracées autour de la feuille dans l'aperçu. Changer d'échelle recadre sur la feuille 1:50 000 ou 1:100 000 qui contient le point d'ancrage, emprise fixée comprise.
+
+Chaque feuille MTM est affichée dans une **projection de Mercator transverse centrée sur son propre méridien**. Le cadre géographique reste droit (nord en haut) et c'est le quadrillage UTM qui apparaît légèrement incliné de la convergence des méridiens, comme sur les cartes NGA.
+
+#### Données d'habillage
+
+Le guide des altitudes et le schéma des limites s'appuient sur des données téléchargées à la demande :
+
+- elles se **mettent à jour** quand la feuille bouge : un indicateur « Actualisation » s'affiche pendant le chargement, puis l'encart est recalculé dès que la carte s'arrête ;
+- les tuiles d'altitude et les réponses OpenStreetMap sont **mises en cache** pour éviter les requêtes répétées ;
+- en cas d'échec (serveur saturé), un **nouvel essai automatique** a lieu après 15 s, 30 s, 60 s puis 120 s ;
+- à l'export, Graticule attend ces données avant d'assembler le PDF.
+
+### Export PDF
+
+- Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
+- Fond de carte rendu par blocs dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
+- **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.
+- **Aperçu fidèle** : l'habillage militaire est calculé une seule fois sous forme de primitives en millimètres, puis peint à l'identique à l'écran et dans le PDF.
+
+---
+
+## Services externes
+
+| Service | Usage | Remarques |
+| --- | --- | --- |
+| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN v2, orthophotographies | WMTS public, sans clé. |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
+| [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
+| API Overpass ([overpass-api.de](https://overpass-api.de/) et miroirs) | Schéma des limites et noms des zones | Serveurs publics parfois saturés : quatre serveurs sont essayés à la suite, puis de nouveaux essais sont faits automatiquement. |
+| Modèle WMM 2025 (paquet [`geomagnetism`](https://www.npmjs.com/package/geomagnetism)) | Déclinaison magnétique | Calcul local, sans appel réseau. |
+
+Les attributions des fonds de carte figurent dans l'interface et sur les PDF exportés.
+
+---
+
+## Limites connues
+
+- **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
+- **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
+- **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
+- **Polices PDF** : les textes utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée. Les polices d'étiquette Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier. Les caractères hors du jeu Windows-1252 sont remplacés.
+
+---
 
 ## Raccourcis clavier
 
 | Touche | Action |
 | --- | --- |
-| `H` / `Échap` | Main (navigation) |
+| `H` | Main (navigation) |
 | `V` | Sélection |
 | `P` / `L` / `G` / `C` | Point / Ligne / Polygone / Cercle |
 | `T` | Étiquette libre |
 | `E` | Gomme |
 | `S` | Aimantation |
-| `Suppr` | Supprimer la sélection |
-| `Ctrl+Z` / `Ctrl+Y` | Annuler / Rétablir |
+| `Alt` + clic | Supprimer un sommet (outil Sélection) |
+| `Suppr` / `Retour arrière` | Supprimer la sélection |
+| `Ctrl` + `Z` | Annuler |
+| `Ctrl` + `Y` ou `Ctrl` + `Maj` + `Z` | Rétablir |
+| `Échap` | Annuler l'action en cours, revenir à la navigation |
 | `?` | Aide des raccourcis |
+
+Sur macOS, `Cmd` remplace `Ctrl`.
+
+---
+
+## Développement
+
+### Prérequis et commandes
+
+Node.js 22 (version utilisée par le déploiement) et npm.
+
+```bash
+npm install      # installe les dépendances
+npm run dev      # serveur de développement Vite
+npm run build    # vérifie les types (tsc) puis génère dist/
+npm run preview  # sert le build de production
+```
+
+`npm run build` est la seule vérification automatique du projet : il n'y a ni tests automatisés ni linter séparé.
+
+### Stack technique
+
+- **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
+- **OpenLayers** : carte, interactions, rendu vectoriel et reprojection des fonds.
+- **proj4** (projections UTM et Mercator transverses locales), **mgrs** (carroyage militaire), **@turf/turf** (géométrie), **geomagnetism** (déclinaison WMM).
+- **jsPDF** : assemblage des PDF dans un module Worker.
+- Charte graphique autonome : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework d'interface.
+
+### Organisation du code
+
+```
+src/
+├── main.ts                       Contrôleur principal : carte, outils, sélection, raccourcis
+├── types.ts                      Types partagés (outils, styles, configuration de mise en page)
+├── theme.css · icons.css · style.css
+├── map/
+│   ├── basemaps.ts               Fonds de carte et attributions
+│   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions
+│   ├── styles.ts                 Styles OpenLayers des entités
+│   ├── geometry-utils.ts         Calculs géométriques
+│   └── transform-gizmo.ts        Poignées de déplacement et de rotation
+├── layout/
+│   ├── print-layout-controller.ts  Mise en page : feuille, emprise, panneau, aperçu, loupe
+│   ├── paper-math.ts             Formats, marges, échelle, emprise terrain
+│   ├── grid-engine.ts            Carroyage MGRS / UTM / WGS84
+│   ├── carto-furniture.ts        Flèche du Nord, légende, cartouche (gabarit standard)
+│   ├── military-marginalia.ts    Habillage militaire (primitives en mm, peinture Canvas)
+│   ├── mtm-index.ts              Découpage MGCP Topographic Map (DTM50)
+│   └── margin-data.ts            Altitudes (Terrain Tiles) et limites (Overpass), caches
+├── export/
+│   ├── pdf-exporter.ts           Préparation de l'export (thread principal)
+│   ├── pdf-worker.ts             Assemblage jsPDF (Web Worker)
+│   ├── pdf-marginalia.ts         Peinture vectorielle de l'habillage militaire
+│   └── pdf-types.ts              Contrat de données thread principal ↔ worker
+└── state/
+    └── history.ts                Historique Annuler / Rétablir
+```
+
+### Principes d'architecture
+
+- **Une seule géométrie de feuille.** `paper-math.ts` calcule les dimensions du papier, les marges (homogènes ou asymétriques en gabarit militaire) et le cadre utile. L'aperçu et l'export en dépendent tous les deux, ce qui garantit qu'ils coïncident.
+- **Habillage en primitives.** `military-marginalia.ts` produit une liste de traits, aplats et textes en millimètres, peinte par Canvas 2D à l'écran et par jsPDF (`pdf-marginalia.ts`) à l'export.
+- **Projection active.** Selon le carroyage et le gabarit : Web Mercator, fuseau UTM, ou Mercator transverse centrée sur le méridien d'une feuille MTM. Toutes les projections enregistrées disposent de conversions directes entre elles.
+- **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites. L'aperçu affiche un indicateur pendant le chargement ; l'export attend les données.
+
+---
+
+## Déploiement
+
+Chaque modification de la branche `main` déclenche le workflow GitHub Actions [`deploy.yml`](.github/workflows/deploy.yml) :
+
+1. installation des dépendances (`npm ci`) et build (`npm run build`) ;
+2. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone`.
+
+Secrets GitHub nécessaires :
+
+| Secret | Contenu |
+| --- | --- |
+| `SCW_ENDPOINT` | Point d'accès S3 Scaleway (ex. `https://s3.fr-par.scw.cloud`) |
+| `SCW_ACCESS_KEY_ID` | Clé d'accès API Scaleway |
+| `SCW_SECRET_ACCESS_KEY` | Clé secrète API Scaleway |
+| `SCW_BUCKET` | Nom du bucket qui héberge le site |
+
+Après un déploiement, si l'ancienne version reste affichée, faites un rechargement forcé (`Ctrl` + `Maj` + `R`) ou purgez le cache Edge Services du bucket dans la console Scaleway. Les fichiers JS et CSS changent de nom à chaque build : seul `index.html` peut rester en cache.
+
+---
 
 ## Licence
 
-Distribué sous licence **MIT**.
+Distribué sous licence [MIT](LICENSE) — © 2026 Maredius.
