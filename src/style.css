@@ -2156,3 +2156,102 @@ dialog.sig-modal.ui-modal::backdrop {
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-subtle);
 }
+
+
+/* ==========================================================================
+   Panneau Mise en page : sections clairement distinctes
+   - intitulés de groupe (Feuille / Contenu de la carte / Mentions),
+   - chaque section en carte délimitée, en-tête teinté et filet d'accent
+     lorsqu'elle est ouverte, en-tête collant pendant le défilement,
+   - sous-titres dans les sections longues.
+   ========================================================================== */
+#panel-view-layout .sig-right-body {
+  background: var(--bg-app);
+}
+
+#panel-view-layout .sig-accordions-group.ui-accordion-group {
+  gap: 6px;
+  padding: 4px 10px 14px;
+}
+
+.sig-acc-group-label {
+  margin: 10px 2px 0;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sig-acc-group-label::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-color);
+}
+
+#panel-view-layout .sig-accordion.ui-accordion {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: clip;
+  transition: border-color var(--ui-motion-duration) var(--ui-motion-easing),
+    box-shadow var(--ui-motion-duration) var(--ui-motion-easing);
+}
+
+#panel-view-layout .sig-accordion.ui-accordion:hover {
+  border-color: var(--border-strong);
+}
+
+#panel-view-layout .sig-accordion.is-open {
+  border-color: var(--accent-text);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.02), 0 2px 10px rgba(27, 73, 101, 0.12);
+}
+
+/* Pastille d'icône : repère visuel de chaque section */
+#panel-view-layout .sig-accordion .sig-acc-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+#panel-view-layout .sig-accordion.is-open .ui-accordion__title {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+#panel-view-layout .sig-accordion.is-open .sig-accordion__btn.ui-accordion__btn {
+  background: var(--accent-soft);
+  color: var(--accent-text) !important;
+  box-shadow: inset 3px 0 0 var(--accent-text), 0 1px 0 var(--border-color);
+}
+
+#panel-view-layout .sig-accordion.is-open .sig-acc-icon {
+  background: var(--accent-primary);
+  color: var(--on-accent);
+}
+
+#panel-view-layout .sig-accordion__panel.ui-accordion__collapse {
+  padding: 0.7rem 0.875rem 0.9rem !important;
+}
+
+/* Sous-titres internes (ex. gabarit militaire) */
+.sig-subhead {
+  margin: 14px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.sig-subhead:first-child,
+#layout-military-fields > .sig-lock-hint + .sig-subhead {
+  margin-top: 10px;
+}
