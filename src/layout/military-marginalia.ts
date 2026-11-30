@@ -1669,14 +1669,22 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         let sy = 0;
         let n = 0;
         for (const line of f.lines) {
+          // Tracé découpé au cadre du schéma. La continuité est suivie sur la géométrie source
+          // (et non sur les seuls points conservés) : les limites OSM, très denses, restent
+          // continues malgré la simplification à ~0,25 mm.
           let run: MmPt[] = [];
           let prev: MmPt | null = null;
+          let lastEnd: MmPt | null = null;
+          let lastKept: MmPt | null = null;
           const flush = () => {
+            if (run.length && lastEnd && lastKept !== lastEnd) run.push(lastEnd);
             if (run.length > 1) {
               p.prims.push({ k: 'path', pts: run, stroke: INK, lw: st.lw * fs, dash: st.dash.map((d) => d * fs) });
               levels.add(f.level);
             }
             run = [];
+            lastEnd = null;
+            lastKept = null;
           };
           for (const [lon, lat] of line) {
             const q = toBox(lon, lat);
@@ -1684,13 +1692,18 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
             if (prev) {
               const c = clipSegment(prev, q, bx, by, bx + bw, by + bh);
               if (c) {
-                const last = run[run.length - 1];
-                if (!last || Math.hypot(last[0] - c[0][0], last[1] - c[0][1]) > 0.01) {
+                const continuous = lastEnd !== null && Math.hypot(lastEnd[0] - c[0][0], lastEnd[1] - c[0][1]) < 0.01;
+                if (!continuous) {
                   flush();
                   run.push(c[0]);
+                  lastKept = c[0];
                 }
-                const exits = q[0] < bx || q[0] > bx + bw || q[1] < by || q[1] > by + bh;
-                if (exits || Math.hypot(run[run.length - 1][0] - c[1][0], run[run.length - 1][1] - c[1][1]) > 0.25) run.push(c[1]);
+                const ref = lastKept ?? c[0];
+                if (Math.hypot(ref[0] - c[1][0], ref[1] - c[1][1]) > 0.25) {
+                  run.push(c[1]);
+                  lastKept = c[1];
+                }
+                lastEnd = c[1];
                 sx += c[1][0];
                 sy += c[1][1];
                 n++;
@@ -1734,21 +1747,26 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
           }
         }
         const minCells = NX * NY * 0.025;
-        for (const [name, a] of acc) {
+        const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+        // Les plus grandes zones sont nommées d'abord ; un nom qui en chevaucherait un autre est omis.
+        for (const [name, a] of [...acc].sort((u, v) => v[1].pts.length - u[1].pts.length)) {
           if (a.pts.length < minCells) continue;
           const cx = a.sx / a.pts.length;
           const cy0 = a.sy / a.pts.length;
           // Point de la zone le plus proche de son barycentre (zones en croissant)
           const anchor = a.pts.reduce((b, q) => (Math.hypot(q[0] - cx, q[1] - cy0) < Math.hypot(b[0] - cx, b[1] - cy0) ? q : b));
-          const lines = wrapText(name, 4.2 * fs, bw * 0.8).slice(0, 2);
-          const lh2 = 4.2 * PT_TO_MM * fs + 0.3 * fs;
+          const lines = wrapText(name, 4.6 * fs, bw * 0.9).slice(0, 2);
+          const lh2 = 4.6 * PT_TO_MM * fs + 0.3 * fs;
           // Nom maintenu à l'intérieur du cadre du schéma
-          const half = Math.max(...lines.map((l) => p.w(l, 4.2))) / 2 + 0.6 * fs;
+          const half = Math.max(...lines.map((l) => p.w(l, 4.6))) / 2 + 0.6 * fs;
           const ax = Math.min(bx + bw - half, Math.max(bx + half, anchor[0]));
           const halfH = (lines.length * lh2) / 2 + 0.4 * fs;
           const ay = Math.min(by + bh - halfH, Math.max(by + halfH, anchor[1]));
+          const rect = { x0: ax - half, y0: ay - halfH, x1: ax + half, y1: ay + halfH };
+          if (placed.some((r) => r.x0 < rect.x1 && rect.x0 < r.x1 && r.y0 < rect.y1 && rect.y0 < r.y1)) continue;
+          placed.push(rect);
           lines.forEach((l, k) => {
-            p.text(ax, ay + (k - (lines.length - 1) / 2) * lh2, l, 4.2, { align: 'center', base: 'middle', halo: '#ffffff' });
+            p.text(ax, ay + (k - (lines.length - 1) / 2) * lh2, l, 4.6, { align: 'center', base: 'middle', bold: true, halo: '#ffffff' });
           });
           labelledInside = true;
         }
@@ -1911,7 +1929,7 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
     cfg.milBlocks.gridReference ? makeGridRefBlock(p, ctx) : null,
     cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx) : null,
     cfg.milBlocks.elevationGuide ? makeElevationBlock(p, ctx) : null,
-    small.length > 1 ? stackBlocks('stack', small, 7, [3, 2]) : (small[0] ?? null),
+    small.length > 1 ? stackBlocks('stack', small, 7, [2, 1]) : (small[0] ?? null),
     cfg.milBlocks.notes ? makeNotesBlock(p, ctx) : null,
   ];
   let blocks = candidates.filter((b): b is MarginBlock => b !== null);
