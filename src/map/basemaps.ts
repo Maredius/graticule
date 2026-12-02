@@ -1,4 +1,7 @@
 import TileLayer from 'ol/layer/Tile.js';
+import VectorTileLayer from 'ol/layer/VectorTile.js';
+import type VectorTileSource from 'ol/source/VectorTile.js';
+import { applyStyle } from 'ol-mapbox-style';
 import type BaseLayer from 'ol/layer/Base.js';
 import XYZ from 'ol/source/XYZ.js';
 import type ImageTile from 'ol/ImageTile.js';
@@ -7,12 +10,16 @@ import type { BasemapId } from '../types.ts';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
+  'ign-plan-vecteur': '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles)',
   'ign-plan': '© IGN — Géoplateforme (Plan IGN v2)',
   'ign-ortho': '© IGN — Géoplateforme (BD ORTHO®)',
 };
 
+/** Fonds servis en tuiles images (le Plan IGN vectoriel a son propre circuit, voir plus bas). */
+type RasterBasemapId = Exclude<BasemapId, 'ign-plan-vecteur'>;
+
 const BASEMAP_CONFIGS: Record<
-  BasemapId,
+  RasterBasemapId,
   { url: string; maxZoom: number; attributionsHtml: string }
 > = {
   osm: {
@@ -35,8 +42,74 @@ const BASEMAP_CONFIGS: Record<
   },
 };
 
+/** Style officiel « standard » du Plan IGN en tuiles vectorielles (Géoplateforme). */
+export const PLAN_IGN_VECTOR_STYLE_URL =
+  'https://data.geopf.fr/annexes/ressources/vectorTiles/styles/PLAN.IGN/standard.json';
+
+const IGN_ATTRIBUTION_HTML =
+  '© <a href="https://www.ign.fr/" target="_blank" rel="noopener">IGN — Géoplateforme</a>';
+
+export interface PlanIgnVectorLayer {
+  layer: VectorTileLayer;
+  /** Résolue quand le style, la source et les pictogrammes sont prêts ; rejetée sinon. */
+  ready: Promise<VectorTileSource>;
+}
+
+/**
+ * Plan IGN en tuiles vectorielles : routes, bâtiments, courbes de niveau et toponymes sont
+ * dessinés par le navigateur à la résolution de l'écran ou de l'export. Les textes restent nets
+ * quelle que soit la résolution (au contraire des tuiles images, agrandies à l'impression).
+ */
+export function createPlanIgnVectorLayer(options: { visible?: boolean } = {}): PlanIgnVectorLayer {
+  const layer = new VectorTileLayer({
+    declutter: true,
+    visible: options.visible ?? true,
+    preload: 0,
+  });
+  const ready = applyStyle(layer, PLAN_IGN_VECTOR_STYLE_URL).then(() => {
+    const source = layer.getSource() as VectorTileSource | null;
+    if (!source) throw new Error('Source du Plan IGN vectoriel indisponible.');
+    source.setAttributions(IGN_ATTRIBUTION_HTML);
+    return source;
+  });
+  // Évite une erreur « promesse non gérée » si personne n'attend la couche (fond non affiché).
+  ready.catch((err) => console.warn('[SIG-Graticule] Plan IGN vectoriel :', err));
+  return { layer, ready };
+}
+
+/** Plan IGN vectoriel pour l'export : progression des tuiles suivie comme pour les fonds images. */
+export function createExportPlanIgnVectorLayer(
+  onTileProgress?: (stats: ExportTileStats) => void,
+): PlanIgnVectorLayer {
+  const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  const vector = createPlanIgnVectorLayer({ visible: true });
+  const ready = vector.ready.then((source) => {
+    source.on('tileloadstart', () => {
+      stats.requested += 1;
+      onTileProgress?.({ ...stats });
+    });
+    source.on('tileloadend', () => {
+      stats.settled += 1;
+      onTileProgress?.({ ...stats });
+    });
+    source.on('tileloaderror', () => {
+      stats.settled += 1;
+      stats.failed += 1;
+      onTileProgress?.({ ...stats });
+    });
+    return source;
+  });
+  return { layer: vector.layer, ready };
+}
+
+/** Résolue quand le Plan IGN vectoriel de la carte principale est prêt (rejetée sinon). */
+export let mainPlanIgnVectorReady: Promise<unknown> = Promise.resolve();
+
 export function createBasemaps(): Record<BasemapId, BaseLayer> {
+  const planVector = createPlanIgnVectorLayer({ visible: true });
+  mainPlanIgnVectorReady = planVector.ready;
   return {
+    'ign-plan-vecteur': planVector.layer,
     osm: new TileLayer({
       preload: 1,
       source: new XYZ({
@@ -55,7 +128,7 @@ export function createBasemaps(): Record<BasemapId, BaseLayer> {
         crossOrigin: 'anonymous',
         maxZoom: BASEMAP_CONFIGS['ign-plan'].maxZoom,
       }),
-      visible: true,
+      visible: false,
     }),
     'ign-ortho': new TileLayer({
       preload: 1,
@@ -107,7 +180,7 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
  *   et échec immédiat sur `404` pour basculer sans attente sur la tuile parente.
  */
 export function createExportBasemapLayer(
-  basemapId: BasemapId,
+  basemapId: RasterBasemapId,
   onTileProgress?: (stats: ExportTileStats) => void,
   abortSignal?: AbortSignal,
   /** Sens de choix du niveau de zoom : -1 = plus fin (défaut), 0 = le plus proche, 1 = plus grossier. */

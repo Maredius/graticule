@@ -28,7 +28,7 @@ import type {
   LabelFont,
   ToolId,
 } from './types.ts';
-import { createBasemaps } from './map/basemaps.ts';
+import { createBasemaps, mainPlanIgnVectorReady } from './map/basemaps.ts';
 import {
   DEFAULT_STYLE_PROPS,
   extractStyleProps,
@@ -197,6 +197,7 @@ const map = new Map({
   layers: [
     basemaps.osm,
     basemaps['ign-plan'],
+    basemaps['ign-plan-vecteur'],
     basemaps['ign-ortho'],
     vectorLayer,
   ],
@@ -278,6 +279,14 @@ selectBasemap?.addEventListener('change', () => {
     basemaps[id].setVisible(id === chosen);
   });
   printLayout?.setBasemap(chosen);
+});
+
+// Style du Plan IGN vectoriel injoignable : bascule sur le Plan IGN en tuiles images.
+mainPlanIgnVectorReady.catch(() => {
+  if (selectBasemap && selectBasemap.value === 'ign-plan-vecteur') {
+    selectBasemap.value = 'ign-plan';
+    selectBasemap.dispatchEvent(new Event('change'));
+  }
 });
 
 function getSortedFeaturesDesc(): Feature<Geometry>[] {

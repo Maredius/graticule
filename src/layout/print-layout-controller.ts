@@ -26,7 +26,11 @@ import type {
 } from '../types.ts';
 import { type MtmScale, type MtmSheet, mtmAdjoining, mtmIndexLines, mtmSheetAt } from './mtm-index.ts';
 import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
-import { BASEMAP_ATTRIBUTIONS_TEXT, createExportBasemapLayer } from '../map/basemaps.ts';
+import {
+  BASEMAP_ATTRIBUTIONS_TEXT,
+  createExportBasemapLayer,
+  createPlanIgnVectorLayer,
+} from '../map/basemaps.ts';
 import { getContrastSafeSwatchBg, getFeatureStyle } from '../map/styles.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
 import {
@@ -211,7 +215,7 @@ export class PrintLayoutController {
   private loupeBasemaps: Record<BasemapId, BaseLayer>;
   private loupeVectorLayer: VectorLayer<VectorSource<Feature<Geometry>>>;
   private loupeOverlayCanvas: HTMLCanvasElement;
-  private currentBasemap: BasemapId = 'ign-plan';
+  private currentBasemap: BasemapId = 'ign-plan-vecteur';
 
   private cachedGridKey = '';
   private cachedGrid: ComputedGrid | null = null;
@@ -241,6 +245,7 @@ export class PrintLayoutController {
     this.loupeOverlayCanvas = document.getElementById('loupe-overlay-canvas') as HTMLCanvasElement;
 
     this.loupeBasemaps = {
+      'ign-plan-vecteur': createPlanIgnVectorLayer({ visible: false }).layer,
       osm: createExportBasemapLayer('osm'),
       'ign-plan': createExportBasemapLayer('ign-plan'),
       'ign-ortho': createExportBasemapLayer('ign-ortho'),
@@ -874,6 +879,7 @@ export class PrintLayoutController {
       layers: [
         this.loupeBasemaps.osm,
         this.loupeBasemaps['ign-plan'],
+        this.loupeBasemaps['ign-plan-vecteur'],
         this.loupeBasemaps['ign-ortho'],
         this.loupeVectorLayer,
       ],

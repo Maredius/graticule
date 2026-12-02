@@ -46,9 +46,12 @@ L'application fonctionne **100 % côté client** : pas de serveur applicatif, pa
 
 | Fond | Source |
 | --- | --- |
-| Plan IGN v2 *(par défaut)* | IGN — Géoplateforme (WMTS) |
+| Plan IGN vectoriel *(par défaut)* | IGN — Géoplateforme (tuiles vectorielles TMS, style « standard ») |
+| Plan IGN v2 images | IGN — Géoplateforme (WMTS) |
 | Orthophotographies | IGN — Géoplateforme (WMTS) |
 | OpenStreetMap | Tuiles standard OSM |
+
+Le Plan IGN vectoriel est dessiné par le navigateur (bibliothèque `ol-mapbox-style`) : routes, bâtiments, courbes de niveau et toponymes restent nets à toutes les résolutions, à l'écran comme à l'export. Si son style est injoignable, l'application bascule sur le Plan IGN en images.
 
 Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, des panneaux latéraux flottants et un thème clair ou sombre.
 
@@ -132,7 +135,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 
 - Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
 - Nom de fichier explicite : titre, feuille, échelle, date, heure et résolution (ex. `carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf`).
-- **Fond adapté à l'échelle** : les tuiles sont chargées au niveau où un pixel de tuile mesure environ 0,28 mm sur le papier (comme à l'écran), puis agrandies à la résolution d'export. Textes et symboles du plan gardent leur taille de lecture, avec beaucoup moins de tuiles à charger.
+- **Fond adapté à l'échelle** : le fond est chargé au niveau où un pixel mesure environ 0,28 mm sur le papier (comme à l'écran), si bien que textes et symboles gardent leur taille de lecture. Le Plan IGN vectoriel est ensuite dessiné directement à la résolution d'export (textes nets) ; les fonds en images (orthophotos, OSM, Plan IGN v2) sont agrandis et restent limités par leur résolution d'origine.
 - Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue) : pas de mélange de niveaux de zoom dans le PDF.
 - Fond de carte rendu par blocs dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
 - **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.
@@ -144,7 +147,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 
 | Service | Usage | Remarques |
 | --- | --- | --- |
-| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN v2, orthophotographies | WMTS public, sans clé. |
+| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), orthophotographies | TMS vectoriel et WMTS publics, sans clé. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
 | API Overpass ([overpass-api.de](https://overpass-api.de/) et miroirs) | Schéma des limites et noms des zones | Serveurs publics parfois saturés : quatre serveurs sont essayés à la suite, puis de nouveaux essais sont faits automatiquement. |
