@@ -44,6 +44,8 @@ export interface MarginData {
   elevation: ElevationGrid | null;
   boundaries: BoundaryFeature[] | null;
   regions?: BoundaryRegions | null;
+  /** Parties encore en cours de chargement (indicateur animé au lieu de « indisponible »). */
+  loading?: { elevation?: boolean; boundaries?: boolean };
 }
 
 export interface LonLatBox {
@@ -202,6 +204,67 @@ export async function loadElevationGrid(
 // Limites administratives (OSM / Overpass)
 // ---------------------------------------------------------------------------
 
+/** Écart entre les départs des requêtes vers les serveurs Overpass successifs. */
+const OVERPASS_STAGGER_MS = 4000;
+const OVERPASS_REQUEST_TIMEOUT_MS = 30000;
+
+/**
+ * Interroge les serveurs Overpass « en relais » : le premier part tout de suite, les suivants
+ * partent toutes les 4 s tant qu'aucun n'a répondu (ou aussitôt après un échec). La première
+ * réponse valide l'emporte et les autres requêtes sont annulées. Un serveur saturé ne coûte
+ * donc plus 45 s d'attente avant de passer au suivant.
+ */
+/** Dernier serveur ayant répondu : interrogé en premier à la requête suivante. */
+let preferredEndpoint: string | null = null;
+
+async function overpassRace<T>(query: string, signal?: AbortSignal): Promise<{ json: T; url: string } | null> {
+  return new Promise((resolve) => {
+    const ctrls: AbortController[] = [];
+    let finished = false;
+    let failures = 0;
+    let started = 0;
+    let staggerTimer = 0;
+    const finish = (v: { json: T; url: string } | null) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(staggerTimer);
+      ctrls.forEach((c) => c.abort());
+      resolve(v);
+    };
+    signal?.addEventListener('abort', () => finish(null), { once: true });
+    const order = preferredEndpoint
+      ? [preferredEndpoint, ...OVERPASS_ENDPOINTS.filter((u) => u !== preferredEndpoint)]
+      : OVERPASS_ENDPOINTS;
+    const launchNext = () => {
+      if (finished || started >= order.length) return;
+      const url = order[started++];
+      window.clearTimeout(staggerTimer);
+      staggerTimer = window.setTimeout(launchNext, OVERPASS_STAGGER_MS);
+      const ctrl = new AbortController();
+      ctrls.push(ctrl);
+      const timer = window.setTimeout(() => ctrl.abort(), OVERPASS_REQUEST_TIMEOUT_MS);
+      void (async () => {
+        try {
+          const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: query }), signal: ctrl.signal });
+          if (!res.ok) throw new Error(String(res.status));
+          const json = (await res.json()) as T & { remark?: string };
+          // Délai dépassé ou mémoire insuffisante côté serveur : réponse incomplète.
+          if (json.remark && /error|timed out|timeout/i.test(json.remark)) throw new Error(json.remark);
+          preferredEndpoint = url;
+          finish({ json, url });
+        } catch {
+          failures++;
+          if (failures >= OVERPASS_ENDPOINTS.length) finish(null);
+          else launchNext();
+        } finally {
+          window.clearTimeout(timer);
+        }
+      })();
+    };
+    launchNext();
+  });
+}
+
 interface OverpassMember {
   type: string;
   role?: string;
@@ -217,9 +280,16 @@ interface OverpassElement {
 /** Réponses Overpass récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
 const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[]; regions: BoundaryRegions | null }> = [];
 
+/**
+ * Limites administratives (niveaux 2, 4, 6) de l'emprise. La requête ne renvoie que les
+ * chemins des limites situés dans la zone (et non la géométrie complète des relations : la
+ * frontière de la France seule compte des dizaines de milliers de points), ce qui la rend
+ * rapide côté serveur. `onFeatures` est appelé dès les tracés reçus, avant le nommage des zones.
+ */
 export async function loadAdminBoundaries(
   box: LonLatBox,
   signal?: AbortSignal,
+  onFeatures?: (features: BoundaryFeature[]) => void,
 ): Promise<{ features: BoundaryFeature[]; regions: BoundaryRegions | null } | null> {
   const hit = boundaryCache.find(
     (c) => c.box.west <= box.west && c.box.east >= box.east && c.box.south <= box.south && c.box.north >= box.north,
@@ -231,61 +301,48 @@ export async function loadAdminBoundaries(
   const w = (box.west - pad).toFixed(5);
   const n = (box.north + pad).toFixed(5);
   const e = (box.east + pad).toFixed(5);
+  const bbox = `${s},${w},${n},${e}`;
   const query =
-    `[out:json][timeout:40];` +
-    `relation["boundary"="administrative"]["admin_level"~"^(2|4|6)$"](${s},${w},${n},${e});` +
-    `out geom(${s},${w},${n},${e});`;
+    `[out:json][timeout:25];` +
+    `rel["boundary"="administrative"]["admin_level"~"^(2|4|6)$"](${bbox});` +
+    `foreach->.x(.x out tags;way(r.x)(${bbox});out geom;);`;
 
-  for (const url of OVERPASS_ENDPOINTS) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        body: new URLSearchParams({ data: query }),
-        // Un serveur muet ne doit pas bloquer : au-delà de 45 s, on passe au serveur suivant.
-        signal: signal ?? timeoutSignal(45000),
-      });
-      if (!res.ok) continue;
-      const json = (await res.json()) as { elements?: OverpassElement[]; remark?: string };
-      // Délai dépassé ou mémoire insuffisante côté serveur : réponse incomplète, serveur suivant.
-      if (json.remark && /error|timed out|timeout/i.test(json.remark)) continue;
-      const out: BoundaryFeature[] = [];
-      for (const el of json.elements ?? []) {
-        if (el.type !== 'relation' || !el.tags) continue;
-        const level = parseInt(el.tags.admin_level ?? '', 10);
-        if (!Number.isFinite(level)) continue;
-        const name = el.tags['name:fr'] || el.tags.name || '';
-        const lines: Array<Array<[number, number]>> = [];
-        for (const m of el.members ?? []) {
-          if (m.type !== 'way' || !m.geometry) continue;
-          let cur: Array<[number, number]> = [];
-          for (const g of m.geometry) {
-            if (!g) {
-              if (cur.length > 1) lines.push(cur);
-              cur = [];
-              continue;
-            }
-            cur.push([g.lon, g.lat]);
-          }
-          if (cur.length > 1) lines.push(cur);
-        }
-        out.push({ level, name, lines });
-      }
-      const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
-      let regions: BoundaryRegions | null = null;
-      try {
-        regions = await nameRegions(buildRegions(out, padded), url, signal);
-      } catch {
-        regions = null;
-      }
-      boundaryCache.unshift({ box: padded, data: out, regions });
-      boundaryCache.length = Math.min(boundaryCache.length, 8);
-      return { features: out, regions };
-    } catch (err) {
-      // Abandon demandé par l'appelant : on s'arrête ; délai dépassé : serveur suivant.
-      if (signal?.aborted) return null;
+  const answer = await overpassRace<{ elements?: Array<OverpassElement & { geometry?: Array<{ lat: number; lon: number } | null> }> }>(query, signal);
+  if (!answer) return null;
+  const out: BoundaryFeature[] = [];
+  let current: BoundaryFeature | null = null;
+  for (const el of answer.json.elements ?? []) {
+    if (el.type === 'relation') {
+      const level = parseInt(el.tags?.admin_level ?? '', 10);
+      current = Number.isFinite(level)
+        ? { level, name: el.tags?.['name:fr'] || el.tags?.name || '', lines: [] }
+        : null;
+      if (current) out.push(current);
+      continue;
     }
+    if (el.type !== 'way' || !current || !el.geometry) continue;
+    let cur: Array<[number, number]> = [];
+    for (const g of el.geometry) {
+      if (!g) {
+        if (cur.length > 1) current.lines.push(cur);
+        cur = [];
+        continue;
+      }
+      cur.push([g.lon, g.lat]);
+    }
+    if (cur.length > 1) current.lines.push(cur);
   }
-  return null;
+  onFeatures?.(out);
+  const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
+  let regions: BoundaryRegions | null = null;
+  try {
+    regions = await nameRegions(buildRegions(out, padded), signal);
+  } catch {
+    regions = null;
+  }
+  boundaryCache.unshift({ box: padded, data: out, regions });
+  boundaryCache.length = Math.min(boundaryCache.length, 8);
+  return { features: out, regions };
 }
 
 /** Découpe l'emprise en zones (remplissage 4-connexe) séparées par les limites rasterisées. */
@@ -386,7 +443,6 @@ function buildRegions(features: BoundaryFeature[], box: LonLatBox): {
  */
 async function nameRegions(
   r: ReturnType<typeof buildRegions>,
-  url: string,
   signal?: AbortSignal,
 ): Promise<BoundaryRegions> {
   const names = r.seeds.map(() => '');
@@ -401,9 +457,9 @@ async function nameRegions(
             `area.a["boundary"="administrative"]["admin_level"~"^(2|4|6)$"];out tags;`,
         )
         .join('');
-    const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal: signal ?? timeoutSignal(30000) });
-    if (res.ok) {
-      const json = (await res.json()) as { elements?: Array<{ type: string; tags?: Record<string, string> }> };
+    const answer = await overpassRace<{ elements?: Array<{ type: string; tags?: Record<string, string> }> }>(body, signal);
+    if (answer) {
+      const json = answer.json;
       let current = -1;
       let bestLevel = -1;
       for (const el of json.elements ?? []) {
@@ -429,77 +485,177 @@ async function nameRegions(
 // Cache partagé aperçu / export
 // ---------------------------------------------------------------------------
 
-const cache = new Map<string, MarginData>();
-const pending = new Map<string, Promise<MarginData>>();
-/**
- * Échecs récents (serveur saturé, réseau) : la réponse incomplète est conservée jusqu'à
- * l'échéance de la prochaine tentative (15 s, 30 s, 60 s, 120 s), puis la requête est relancée.
- */
-const failures = new Map<string, { data: MarginData; until: number; count: number }>();
-const MAX_RETRIES = 4;
+type PartName = 'elevation' | 'boundaries';
 
-export function getCachedMarginData(key: string): MarginData | null {
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const f = failures.get(key);
-  return f && Date.now() < f.until ? f.data : null;
+interface PartState<T> {
+  value: T | null;
+  /** Chargement en cours. */
+  running: boolean;
+  /** Résultat obtenu (valeur définitive). */
+  ok: boolean;
+  /** Échecs successifs et échéance de la prochaine tentative. */
+  failures: number;
+  retryAt: number;
+}
+
+interface BoundaryValue {
+  features: BoundaryFeature[];
+  regions: BoundaryRegions | null;
+}
+
+/**
+ * Le relief et les limites sont chargés et mis en cache séparément : le guide du relief
+ * (quelques tuiles, ~1 s) s'affiche sans attendre la réponse, plus lente, des serveurs
+ * OpenStreetMap. En cas d'échec, nouvel essai différé (15 s, 30 s, 60 s, 120 s).
+ */
+const parts: Record<PartName, Map<string, PartState<unknown>>> = {
+  elevation: new Map(),
+  boundaries: new Map(),
+};
+const waiters = new Map<string, Array<() => void>>();
+const MAX_RETRIES = 4;
+const PART_CACHE_MAX = 24;
+
+function getPart<T>(name: PartName, key: string): PartState<T> | undefined {
+  return parts[name].get(key) as PartState<T> | undefined;
+}
+
+function setPart<T>(name: PartName, key: string, state: PartState<T>): void {
+  const map = parts[name];
+  map.delete(key);
+  map.set(key, state as PartState<unknown>);
+  if (map.size > PART_CACHE_MAX) {
+    const first = map.keys().next().value;
+    if (first !== undefined) map.delete(first);
+  }
+}
+
+/** La partie doit-elle être (re)chargée ? */
+function needsLoad(state: PartState<unknown> | undefined): boolean {
+  if (!state) return true;
+  if (state.running || state.ok) return false;
+  return state.failures <= MAX_RETRIES && Date.now() >= state.retryAt;
+}
+
+function isLoading(state: PartState<unknown> | undefined): boolean {
+  return !state || state.running || needsLoad(state);
+}
+
+/**
+ * Données connues pour l'emprise (éventuellement partielles), avec l'état de chargement de
+ * chaque partie demandée.
+ */
+export function getCachedMarginData(
+  key: string,
+  want: { elevation: boolean; boundaries: boolean } = { elevation: true, boundaries: true },
+): MarginData {
+  const e = getPart<ElevationGrid>('elevation', key);
+  const b = getPart<BoundaryValue>('boundaries', key);
+  return {
+    elevation: e?.value ?? null,
+    boundaries: b?.value?.features ?? null,
+    regions: b?.value?.regions ?? null,
+    loading: {
+      elevation: want.elevation && isLoading(e),
+      boundaries: want.boundaries && isLoading(b),
+    },
+  };
 }
 
 /** Délai (ms) avant la prochaine tentative pour une emprise en échec, sinon `null`. */
 export function marginDataRetryIn(key: string): number | null {
-  const f = failures.get(key);
-  if (!f || !Number.isFinite(f.until)) return null;
-  return Math.max(0, f.until - Date.now());
+  let best: number | null = null;
+  for (const name of ['elevation', 'boundaries'] as PartName[]) {
+    const st = getPart(name, key);
+    if (!st || st.ok || st.running || st.failures > MAX_RETRIES) continue;
+    const d = Math.max(0, st.retryAt - Date.now());
+    best = best === null ? d : Math.min(best, d);
+  }
+  return best;
 }
 
+function notify(key: string): void {
+  (waiters.get(key) ?? []).forEach((fn) => fn());
+}
+
+function runPart<T>(name: PartName, key: string, loader: () => Promise<T | null>): void {
+  const prev = getPart<T>(name, key);
+  setPart<T>(name, key, {
+    value: prev?.value ?? null,
+    running: true,
+    ok: false,
+    failures: prev?.failures ?? 0,
+    retryAt: 0,
+  });
+  void loader()
+    .catch(() => null)
+    .then((value) => {
+      const st = getPart<T>(name, key) ?? { value: null, running: true, ok: false, failures: 0, retryAt: 0 };
+      if (value !== null) {
+        setPart<T>(name, key, { value, running: false, ok: true, failures: 0, retryAt: 0 });
+      } else {
+        const failures = st.failures + 1;
+        setPart<T>(name, key, {
+          value: st.value,
+          running: false,
+          ok: false,
+          failures,
+          retryAt: failures > MAX_RETRIES ? Infinity : Date.now() + 15000 * 2 ** (failures - 1),
+        });
+      }
+      notify(key);
+    });
+}
+
+/**
+ * Lance le chargement des parties manquantes. `onUpdate` est appelé à chaque étape (relief
+ * prêt, tracés des limites reçus, zones nommées) ; la promesse est résolue quand toutes les
+ * parties demandées sont réglées (succès ou échec).
+ */
 export function ensureMarginData(
   key: string,
   sample: (u: number, v: number) => [number, number] | null,
   box: LonLatBox,
   want: { elevation: boolean; boundaries: boolean },
   aspect: number,
+  onUpdate?: (data: MarginData) => void,
 ): Promise<MarginData> {
-  const hit = getCachedMarginData(key);
-  if (hit) return Promise.resolve(hit);
-  const running = pending.get(key);
-  if (running) return running;
-
-  const cols = Math.max(24, Math.round(Math.sqrt(4200 * aspect)));
-  const rows = Math.max(24, Math.round(4200 / cols));
-  const job = Promise.all([
-    want.elevation ? loadElevationGrid(sample, cols, rows) : Promise.resolve(null),
-    want.boundaries ? loadAdminBoundaries(box) : Promise.resolve(null),
-  ]).then(([elevation, b]) => {
-    const data: MarginData = { elevation, boundaries: b ? b.features : null, regions: b ? b.regions : null };
-    pending.delete(key);
-    const incomplete = (want.elevation && !elevation) || (want.boundaries && !b);
-    if (incomplete) {
-      // Échec : pas de mise en cache définitive, nouvelle tentative différée et espacée.
-      const count = (failures.get(key)?.count ?? 0) + 1;
-      failures.set(key, {
-        data,
-        count,
-        until: count > MAX_RETRIES ? Infinity : Date.now() + 15000 * 2 ** (count - 1),
-      });
-      if (failures.size > 24) {
-        const first = failures.keys().next().value;
-        if (first !== undefined) failures.delete(first);
-      }
-      return data;
-    }
-    failures.delete(key);
-    cache.set(key, data);
-    if (cache.size > 12) {
-      const first = cache.keys().next().value;
-      if (first !== undefined) cache.delete(first);
-    }
-    return data;
+  if (want.elevation && needsLoad(getPart('elevation', key))) {
+    const cols = Math.max(24, Math.round(Math.sqrt(4200 * aspect)));
+    const rows = Math.max(24, Math.round(4200 / cols));
+    runPart('elevation', key, () => loadElevationGrid(sample, cols, rows));
+  }
+  if (want.boundaries && needsLoad(getPart('boundaries', key))) {
+    runPart<BoundaryValue>('boundaries', key, () =>
+      loadAdminBoundaries(box, undefined, (features) => {
+        // Tracés reçus : affichés tout de suite, les noms des zones suivront.
+        const st = getPart<BoundaryValue>('boundaries', key);
+        if (st) {
+          st.value = { features, regions: null };
+          notify(key);
+        }
+      }),
+    );
+  }
+  return new Promise((resolve) => {
+    const check = () => {
+      const data = getCachedMarginData(key, want);
+      onUpdate?.(data);
+      const settled = (!want.elevation || !getPart('elevation', key)?.running) &&
+        (!want.boundaries || !getPart('boundaries', key)?.running);
+      if (!settled) return;
+      const list = (waiters.get(key) ?? []).filter((fn) => fn !== check);
+      if (list.length) waiters.set(key, list);
+      else waiters.delete(key);
+      resolve(data);
+    };
+    waiters.set(key, [...(waiters.get(key) ?? []), check]);
+    check();
   });
-  pending.set(key, job);
-  return job;
 }
 
 /** Clé de cache des données d'une emprise (identique à l'écran et à l'export). */
 export function marginDataKey(extent: number[], projCode: string, want: { elevation: boolean; boundaries: boolean }): string {
-  return [projCode, ...extent.map((v) => Math.round(v / 10)), want.elevation ? 'E' : '', want.boundaries ? 'B' : ''].join('|');
+  void want; // le relief et les limites ont chacun leur cache sous la même clé d'emprise
+  return [projCode, ...extent.map((v) => Math.round(v / 10))].join('|');
 }

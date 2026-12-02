@@ -2318,6 +2318,12 @@ export class PrintLayoutController {
         },
         want,
         metrics.mapWidthMm / metrics.mapHeightMm,
+        // Affichage progressif : le relief, puis les tracés des limites, puis les noms des zones.
+        () => {
+          if (this.pendingMarginDataKey !== dataKey || !this.config.active) return;
+          this.cachedMarginaliaKey = '';
+          this.renderOverlayCanvas();
+        },
       ).then(() => {
         // Seule la dernière emprise demandée met à jour l'affichage.
         if (this.pendingMarginDataKey !== dataKey) return;
@@ -2370,8 +2376,8 @@ export class PrintLayoutController {
     let data: MarginData | null = { elevation: null, boundaries: null };
     if (want.elevation || want.boundaries) {
       const dataKey = marginDataKey(sheetExtent, projection.code, want);
-      data = getCachedMarginData(dataKey);
-      if (!data) {
+      data = getCachedMarginData(dataKey, want);
+      if (data.loading?.elevation || data.loading?.boundaries) {
         // Mise à jour dynamique : aucune donnée de l'emprise précédente n'est réaffichée ;
         // un indicateur animé s'affiche jusqu'au rééchantillonnage de la nouvelle emprise.
         this.scheduleMarginDataLoad(dataKey, transforms, metrics, want);

@@ -40,7 +40,7 @@ import {
 } from '../layout/carto-furniture.ts';
 import { buildMilitaryMarginalia, createSheetTransforms } from '../layout/military-marginalia.ts';
 import type { MtmSheet } from '../layout/mtm-index.ts';
-import { type MarginData, ensureMarginData, marginDataKey } from '../layout/margin-data.ts';
+import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
 import {
   type LayoutProjection,
   projectionLabel,
@@ -69,7 +69,7 @@ function maxBlockPx(): number {
 }
 
 /** Délai maximal d'attente des données d'habillage à l'export (altitudes, limites). */
-const MARGIN_DATA_EXPORT_TIMEOUT_MS = 25000;
+const MARGIN_DATA_EXPORT_TIMEOUT_MS = 40000;
 
 /**
  * Seuil au-delà duquel le nombre de tuiles estimé pour un export est jugé excessif
@@ -582,6 +582,37 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const now = new Date();
   const cartoucheMeta = buildCartoucheMeta(config, basemapId, projection, now);
 
+  const sheetMetricsForMarginalia = { mapLeftMm: marginMm, mapTopMm, mapWidthMm, mapHeightMm };
+  const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode, projection.gridCode);
+  const marginDataStart = performance.now();
+  let marginDataJob: { job: Promise<MarginData>; key: string; want: { elevation: boolean; boundaries: boolean } } | null = null;
+  if (template.template === 'military' && (config.milBlocks.elevationGuide || config.milBlocks.boundaries)) {
+    const want = { elevation: config.milBlocks.elevationGuide, boundaries: config.milBlocks.boundaries };
+    const corners = [
+      transforms.sheetMmToLonLat(marginMm, mapTopMm),
+      transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm + mapHeightMm),
+      transforms.sheetMmToLonLat(marginMm, mapTopMm + mapHeightMm),
+      transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm),
+    ].filter((c): c is [number, number] => c !== null);
+    const key = marginDataKey(mapExtent, epsgCode, want);
+    marginDataJob = {
+      key,
+      want,
+      job: ensureMarginData(
+        key,
+        (u, v) => transforms.sheetMmToLonLat(marginMm + u * mapWidthMm, mapTopMm + v * mapHeightMm),
+        {
+          west: Math.min(...corners.map((c) => c[0])),
+          east: Math.max(...corners.map((c) => c[0])),
+          south: Math.min(...corners.map((c) => c[1])),
+          north: Math.max(...corners.map((c) => c[1])),
+        },
+        want,
+        mapWidthMm / mapHeightMm,
+      ),
+    };
+  }
+
   const blockLimit = maxBlockPx();
   const cols = Math.max(1, Math.ceil(totalPxW / blockLimit));
   const rows = Math.max(1, Math.ceil(totalPxH / blockLimit));
@@ -852,39 +883,20 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const allLegendEntriesHidden =
     orderedLegendEntries.length > 0 && legendEntries.length === 0;
 
-  // Données d'habillage (altitudes, limites) : chargées si nécessaire avant l'assemblage
-  const sheetMetricsForMarginalia = { mapLeftMm: marginMm, mapTopMm, mapWidthMm, mapHeightMm };
-  const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode, projection.gridCode);
+  // Données d'habillage (altitudes, limites) : lancées dès le début de l'export (en parallèle du
+  // fond), attendues ici. Au-delà du délai, ce qui est arrivé est utilisé (relief seul, par ex.).
   let marginData: MarginData = { elevation: null, boundaries: null };
-  if (template.template === 'military' && (config.milBlocks.elevationGuide || config.milBlocks.boundaries)) {
+  if (marginDataJob) {
     onProgress?.(91, 'Chargement des altitudes et des limites administratives…');
-    const want = { elevation: config.milBlocks.elevationGuide, boundaries: config.milBlocks.boundaries };
-    const corners = [
-      transforms.sheetMmToLonLat(marginMm, mapTopMm),
-      transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm + mapHeightMm),
-      transforms.sheetMmToLonLat(marginMm, mapTopMm + mapHeightMm),
-      transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm),
-    ].filter((c): c is [number, number] => c !== null);
-    // Attente bornée : un serveur de données muet ne doit jamais bloquer l'export ; l'encart
-    // concerné indique alors que les données sont indisponibles.
-    const dataJob = ensureMarginData(
-      marginDataKey(mapExtent, epsgCode, want),
-      (u, v) => transforms.sheetMmToLonLat(marginMm + u * mapWidthMm, mapTopMm + v * mapHeightMm),
-      {
-        west: Math.min(...corners.map((c) => c[0])),
-        east: Math.max(...corners.map((c) => c[0])),
-        south: Math.min(...corners.map((c) => c[1])),
-        north: Math.max(...corners.map((c) => c[1])),
-      },
-      want,
-      mapWidthMm / mapHeightMm,
-    );
+    const remaining = Math.max(2000, MARGIN_DATA_EXPORT_TIMEOUT_MS - (performance.now() - marginDataStart));
     let dataTimer = 0;
-    const timeout = new Promise<MarginData>((resolve) => {
-      dataTimer = window.setTimeout(() => resolve({ elevation: null, boundaries: null }), MARGIN_DATA_EXPORT_TIMEOUT_MS);
+    const timeout = new Promise<null>((resolve) => {
+      dataTimer = window.setTimeout(() => resolve(null), remaining);
     });
-    marginData = await Promise.race([dataJob, timeout]);
+    const got = await Promise.race([marginDataJob.job, timeout]);
     window.clearTimeout(dataTimer);
+    const snap = got ?? getCachedMarginData(marginDataJob.key, marginDataJob.want);
+    marginData = { elevation: snap.elevation, boundaries: snap.boundaries, regions: snap.regions };
     throwIfAborted(abortSignal);
   }
 

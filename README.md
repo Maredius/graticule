@@ -150,7 +150,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 | [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), orthophotographies | TMS vectoriel et WMTS publics, sans clé. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
-| API Overpass ([overpass-api.de](https://overpass-api.de/) et miroirs) | Schéma des limites et noms des zones | Serveurs publics parfois saturés : quatre serveurs sont essayés à la suite, puis de nouveaux essais sont faits automatiquement. |
+| API Overpass ([overpass-api.de](https://overpass-api.de/) et miroirs) | Schéma des limites et noms des zones | Serveurs publics parfois saturés : quatre serveurs sont mis en concurrence (un nouveau toutes les 4 s tant qu'aucun n'a répondu), le plus rapide est réinterrogé en premier, puis de nouveaux essais sont faits automatiquement. Seuls les tronçons de limites situés dans la zone sont demandés. |
 | Modèle WMM 2025 (paquet [`geomagnetism`](https://www.npmjs.com/package/geomagnetism)) | Déclinaison magnétique | Calcul local, sans appel réseau. |
 
 Les attributions des fonds de carte figurent dans l'interface et sur les PDF exportés.
@@ -161,6 +161,7 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 
 - **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
 - **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
+- **Affichage progressif** : le guide du relief s'affiche sans attendre les limites ; les tracés des limites apparaissent dès réception, puis les noms des zones. À l'export, ces données sont chargées dès le début, en parallèle du fond.
 - **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
 - **Polices PDF** : les textes utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée. Les polices d'étiquette Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier. Les caractères hors du jeu Windows-1252 sont remplacés.
 
