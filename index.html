@@ -94,7 +94,8 @@
           <div class="ui-field ui-mb-0">
             <label class="ui-sr-only" for="select-basemap">Choisir un fond de carte</label>
             <select class="ui-select sig-select-sm" id="select-basemap" name="select-basemap">
-              <option value="ign-plan" selected>IGN Plan v2 (Géoplateforme)</option>
+              <option value="ign-plan-vecteur" selected>Plan IGN vectoriel (Géoplateforme)</option>
+              <option value="ign-plan">Plan IGN v2 images (Géoplateforme)</option>
               <option value="osm">OpenStreetMap</option>
               <option value="ign-ortho">IGN Orthophotos (Géoplateforme)</option>
             </select>
@@ -1035,14 +1036,6 @@
               </select>
             </div>
 
-            <div class="sig-field">
-              <label class="sig-label" for="layout-basemap-detail">Détail du fond de carte</label>
-              <select id="layout-basemap-detail" class="ui-select sig-select-sm">
-                <option value="auto" selected>Automatique (plans lisibles, photos nettes)</option>
-                <option value="scale">Adapté à l’échelle (textes lisibles)</option>
-                <option value="max">Maximal (le plus fin pour la résolution)</option>
-              </select>
-            </div>
 
             <div
               id="pdf-export-warning"

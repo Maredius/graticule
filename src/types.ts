@@ -10,7 +10,7 @@ export type ToolId =
   | 'label'
   | 'eraser';
 
-export type BasemapId = 'osm' | 'ign-plan' | 'ign-ortho';
+export type BasemapId = 'ign-plan-vecteur' | 'osm' | 'ign-plan' | 'ign-ortho';
 
 export type DashStyle = 'solid' | 'dash' | 'dot';
 
@@ -130,14 +130,6 @@ export interface PrintLayoutConfig {
   scaleDenominator: number;
   /** Résolution (DPI) du rendu raster de l'export PDF (150/200/300). */
   dpi: PdfExportDpi;
-  /**
-   * Niveau de détail du fond raster à l'export :
-   * - `scale` : niveau de tuiles adapté à l'échelle (pixel de tuile ≈ 0,28 mm sur le papier, comme
-   *   à l'écran) puis agrandi à la résolution d'export : textes et symboles lisibles ;
-   * - `max` : niveau le plus fin compatible avec la résolution d'export (DPI) ;
-   * - `auto` : `max` pour les orthophotos, `scale` pour les plans.
-   */
-  basemapDetail: 'auto' | 'scale' | 'max';
   extentLocked: boolean;
   lockedCenter3857: [number, number] | null;
 

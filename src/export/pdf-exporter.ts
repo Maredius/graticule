@@ -9,12 +9,14 @@ import Polygon from 'ol/geom/Polygon.js';
 import Circle from 'ol/geom/Circle.js';
 import type { Extent } from 'ol/extent.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
+import type BaseLayer from 'ol/layer/Base.js';
 import { getPointResolution, transform } from 'ol/proj.js';
 
 import type { BasemapId, PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
+  createExportPlanIgnVectorLayer,
   type ExportTileStats,
 } from '../map/basemaps.ts';
 import { extractStyleProps } from '../map/styles.ts';
@@ -257,6 +259,8 @@ function compositeOlLayersToBlockCanvas(
   blockW: number,
   /** Agrandissement du rendu OpenLayers vers le bloc (> 1 en mode de détail « échelle »). */
   upscale = 1,
+  /** Marge (en pixels du bloc) rendue autour du bloc puis rognée : contexte des étiquettes. */
+  offsetPx = 0,
 ): void {
   outCtx.save();
   outCtx.imageSmoothingEnabled = true;
@@ -283,8 +287,8 @@ function compositeOlLayersToBlockCanvas(
           m[1] * upscale,
           m[2] * upscale,
           m[3] * upscale,
-          m[4] * upscale,
-          m[5] * upscale,
+          m[4] * upscale - offsetPx,
+          m[5] * upscale - offsetPx,
         );
       } else {
         outCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -540,13 +544,11 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const spanX = mapExtent[2] - mapExtent[0];
   const spanY = mapExtent[3] - mapExtent[1];
   const unitsPerDevicePx = spanX / totalPxW;
-  // Niveau de détail du fond : en mode « échelle », les tuiles sont chargées à la résolution où
-  // un pixel de tuile mesure 0,28 mm sur le papier (pixel normalisé OGC, celui des tuiles écran),
-  // puis agrandies à la résolution d'export. Textes et symboles du plan gardent leur taille
-  // lisible, et le nombre de tuiles est divisé par (DPI / 90,7)².
-  const detailMode =
-    config.basemapDetail === 'auto' ? (basemapId === 'ign-ortho' ? 'max' : 'scale') : config.basemapDetail;
-  const detailFactor = detailMode === 'scale' ? Math.max(1, (config.dpi * 0.28) / 25.4) : 1;
+  // Niveau de détail du fond, toujours adapté à l'échelle : les tuiles sont chargées à la
+  // résolution où un pixel de tuile mesure 0,28 mm sur le papier (pixel normalisé OGC, celui des
+  // tuiles écran), puis agrandies à la résolution d'export. Textes et symboles du plan gardent
+  // leur taille de lecture, et le nombre de tuiles est divisé par (DPI / 90,7)².
+  const detailFactor = Math.max(1, (config.dpi * 0.28) / 25.4);
   const tileUnitsPerPx = unitsPerDevicePx * detailFactor;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
@@ -602,29 +604,59 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   let latestStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let lastTileActivity = performance.now();
 
-  const exportBasemapLayer = createExportBasemapLayer(
-    basemapId,
-    (tileStats) => {
-      latestStats = tileStats;
-      lastTileActivity = performance.now();
-      if (inWarmup || tileStats.requested <= 0) return;
-      const blockBasePct = 8 + (currentBlockIdx / totalBlocks) * 78;
-      const blockSpanPct = 78 / totalBlocks;
-      const tileRatio = Math.min(1, tileStats.settled / Math.max(1, tileStats.requested));
-      const pct = Math.min(86, Math.round(blockBasePct + tileRatio * blockSpanPct * 0.85));
-      onProgress?.(
-        pct,
-        `Tuiles ${dpiLabel} (${tileStats.settled}/${tileStats.requested}) — bloc ${currentBlockIdx + 1}/${totalBlocks}…`,
-      );
-    },
-    abortSignal,
-    detailMode === 'scale' ? 1 : -1,
-  );
+  const onExportTileProgress = (tileStats: ExportTileStats): void => {
+    latestStats = tileStats;
+    lastTileActivity = performance.now();
+    if (inWarmup || tileStats.requested <= 0) return;
+    const blockBasePct = 8 + (currentBlockIdx / totalBlocks) * 78;
+    const blockSpanPct = 78 / totalBlocks;
+    const tileRatio = Math.min(1, tileStats.settled / Math.max(1, tileStats.requested));
+    const pct = Math.min(86, Math.round(blockBasePct + tileRatio * blockSpanPct * 0.85));
+    onProgress?.(
+      pct,
+      `Tuiles ${dpiLabel} (${tileStats.settled}/${tileStats.requested}) — bloc ${currentBlockIdx + 1}/${totalBlocks}…`,
+    );
+  };
+
+  // Plan IGN vectoriel : dessiné directement à la résolution d'export (pixelRatio = facteur de
+  // détail), textes et traits nets. En cas d'indisponibilité du style, repli sur le Plan IGN images.
+  let useVector = basemapId === 'ign-plan-vecteur';
+  let exportBasemapLayer: BaseLayer | null = null;
+  let tileGrid: TileGrid | null = null;
+  if (useVector) {
+    onProgress?.(3, 'Chargement du style Plan IGN vectoriel…');
+    const vector = createExportPlanIgnVectorLayer(onExportTileProgress);
+    try {
+      const source = await Promise.race([
+        vector.ready,
+        new Promise<never>((_, reject) =>
+          window.setTimeout(() => reject(new Error('Délai dépassé')), 20000),
+        ),
+      ]);
+      exportBasemapLayer = vector.layer;
+      tileGrid = source.getTileGrid();
+    } catch (err) {
+      console.warn('[SIG-Graticule] Plan IGN vectoriel indisponible, repli sur les tuiles images :', err);
+      useVector = false;
+    }
+  }
+  if (!exportBasemapLayer) {
+    const rasterLayer = createExportBasemapLayer(
+      basemapId === 'ign-plan-vecteur' ? 'ign-plan' : basemapId,
+      onExportTileProgress,
+      abortSignal,
+      1,
+    );
+    exportBasemapLayer = rasterLayer;
+    tileGrid = rasterLayer.getSource()?.getTileGrid() ?? null;
+  }
+  // Marge de rendu autour de chaque bloc (pixels CSS) pour que les étiquettes proches d'une
+  // jointure soient placées avec le même contexte dans les deux blocs voisins.
+  const blockPadCss = useVector ? 96 : 0;
 
   // Garde-fou : estime le nombre de tuiles nécessaires avant de lancer le rendu mosaïque,
   // et avertit si l'export s'annonce particulièrement lourd (ex. A0 au 1:100 000 à 300 DPI,
   // soit ~115,6 km × 80,8 km : plusieurs milliers de tuiles).
-  const tileGrid = exportBasemapLayer.getSource()?.getTileGrid() ?? null;
   const estimatedTiles = tileGrid
     ? estimateExportTileCount(
         tileGrid,
@@ -658,7 +690,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   const exportMap = new OlMap({
     target: hostEl,
-    pixelRatio: 1,
+    pixelRatio: useVector ? detailFactor : 1,
     maxTilesLoading: 64,
     interactions: [],
     controls: [],
@@ -688,6 +720,14 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     exportView.setResolution(Math.max(spanX / warmupW, unitsPerDevicePx * 4));
     await waitForMapRenderComplete(exportMap, abortSignal, 4000);
     inWarmup = false;
+    if (useVector) {
+      // Les polices des toponymes sont chargées à la volée : on attend qu'elles soient prêtes
+      // pour ne pas figer une police de repli dans le PDF.
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((resolve) => window.setTimeout(resolve, 5000)),
+      ]);
+    }
 
     const failedDuringWarmup = latestStats.failed;
 
@@ -721,9 +761,11 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         // puis agrandissement lissé à la taille du bloc lors de la composition.
         const renderW = Math.max(2, Math.ceil(blockPxW / detailFactor));
         const renderH = Math.max(2, Math.ceil(blockPxH / detailFactor));
-        hostEl.style.width = `${renderW}px`;
-        hostEl.style.height = `${renderH}px`;
-        exportMap.setSize([renderW, renderH]);
+        const hostW = renderW + 2 * blockPadCss;
+        const hostH = renderH + 2 * blockPadCss;
+        hostEl.style.width = `${hostW}px`;
+        hostEl.style.height = `${hostH}px`;
+        exportMap.setSize([hostW, hostH]);
         exportView.setResolution(tileUnitsPerPx);
         exportView.setCenter([centerX, centerY]);
 
@@ -742,7 +784,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         blockCtx.fillStyle = '#f4f4f6';
         blockCtx.fillRect(0, 0, blockPxW, blockPxH);
 
-        compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, blockPxW / renderW);
+        const upscale = blockPxW / renderW;
+        compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, upscale, blockPadCss * upscale);
 
         const jpegBytes = await canvasToJpegBytes(blockCanvas, 0.92);
         blocks.push({
@@ -940,9 +983,17 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   onProgress?.(98, 'Préparation du téléchargement PDF…');
   await nextAnimationFrame();
 
+  // Nom de fichier : titre, feuille (coupure MTM ou format ISO), échelle, date et heure
+  // (HHMMSS) de l'export, résolution. Ex. carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf
   const orientSlug = config.orientation === 'landscape' ? 'paysage' : 'portrait';
   const titleSlug = slugifyFilenamePart(cartoucheMeta.mapTitle);
-  const fileName = `carte-${titleSlug}_${config.format}-${orientSlug}_1-${safeScale}_${formatDateIso(now)}.pdf`;
+  const sheetSlug = mtm
+    ? `MTM-${slugifyFilenamePart(mtm.sheet.number)}`
+    : `${config.format}-${orientSlug}`;
+  const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((v) => String(v).padStart(2, '0'))
+    .join('');
+  const fileName = `carte-${titleSlug}_${sheetSlug}_1-${safeScale}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
 
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(pdfBlob);
