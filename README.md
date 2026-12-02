@@ -70,7 +70,7 @@ Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, d
 
 - Coordonnées du curseur en **WGS84** (degrés décimaux et DMS) et en **MGRS** dans la barre d'état.
 - Carroyage de mise en page **MGRS**, **UTM** ou **WGS84** : pas automatique ou imposé (100 m à 100 km), couleur, opacité, style de trait, halo, étiquettes de bordure, police et taille.
-- En carroyage MGRS / UTM, la vue est reprojetée dans le **fuseau UTM** de la feuille (`EPSG:326xx` / `EPSG:327xx`), pour un quadrillage parfaitement orthogonal. Les géométries restent stockées en `EPSG:3857` et sont reprojetées à la volée.
+- En carroyage MGRS / UTM, la vue est reprojetée dans le **fuseau UTM** de la feuille (`EPSG:326xx` / `EPSG:327xx`), pour un quadrillage parfaitement orthogonal. Les géométries sont alors réexprimées dans ce fuseau (les cercles gardent leur rayon au sol) ; l'historique conserve un format de référence en `EPSG:3857`.
 
 ### Mise en page
 
@@ -127,17 +127,18 @@ Chaque feuille MTM est affichée dans une **projection de Mercator transverse ce
 Le guide des altitudes et le schéma des limites s'appuient sur des données téléchargées à la demande :
 
 - elles se **mettent à jour** quand la feuille bouge : un indicateur « Actualisation » s'affiche pendant le chargement, puis l'encart est recalculé dès que la carte s'arrête ;
-- les tuiles d'altitude et les réponses OpenStreetMap sont **mises en cache** pour éviter les requêtes répétées ;
+- l'affichage est **progressif** : le guide des altitudes (~1 s) n'attend pas les limites ; les tracés des limites apparaissent dès leur réception, puis les noms des zones ;
+- altitudes et limites ont chacune leur **cache** : un déplacement de la feuille ne recharge que ce qui manque ;
 - en cas d'échec (serveur saturé), un **nouvel essai automatique** a lieu après 15 s, 30 s, 60 s puis 120 s ;
-- à l'export, Graticule attend ces données avant d'assembler le PDF.
+- à l'export, ces données sont chargées **dès le début**, en parallèle du fond de carte, et attendues jusqu'à 40 s au total : passé ce délai, le PDF contient ce qui est arrivé (le guide des altitudes seul, par exemple).
 
 ### Export PDF
 
 - Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
 - Nom de fichier explicite : titre, feuille, échelle, date, heure et résolution (ex. `carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf`).
 - **Fond adapté à l'échelle** : le fond est chargé au niveau où un pixel mesure environ 0,28 mm sur le papier (comme à l'écran), si bien que textes et symboles gardent leur taille de lecture. Le Plan IGN vectoriel est ensuite dessiné directement à la résolution d'export (textes nets) ; les fonds en images (orthophotos, OSM, Plan IGN v2) sont agrandis et restent limités par leur résolution d'origine.
-- Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue) : pas de mélange de niveaux de zoom dans le PDF.
-- Fond de carte rendu par blocs dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
+- Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue, 3 min au plus) : pas de mélange de niveaux de zoom dans le PDF.
+- Fond de carte rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon) puis compressés en JPEG, et PDF assemblé dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
 - **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.
 - **Aperçu fidèle** : l'habillage militaire est calculé une seule fois sous forme de primitives en millimètres, puis peint à l'identique à l'écran et dans le PDF.
 
@@ -161,7 +162,6 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 
 - **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
 - **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
-- **Affichage progressif** : le guide du relief s'affiche sans attendre les limites ; les tracés des limites apparaissent dès réception, puis les noms des zones. À l'export, ces données sont chargées dès le début, en parallèle du fond.
 - **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
 - **Polices PDF** : les textes utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée. Les polices d'étiquette Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier. Les caractères hors du jeu Windows-1252 sont remplacés.
 
@@ -206,7 +206,7 @@ npm run preview  # sert le build de production
 ### Stack technique
 
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
-- **OpenLayers** : carte, interactions, rendu vectoriel et reprojection des fonds.
+- **OpenLayers** : carte, interactions, rendu vectoriel et reprojection des fonds ; **ol-mapbox-style** pour le style du Plan IGN en tuiles vectorielles.
 - **proj4** (projections UTM et Mercator transverses locales), **mgrs** (carroyage militaire), **@turf/turf** (géométrie), **geomagnetism** (déclinaison WMM).
 - **jsPDF** : assemblage des PDF dans un module Worker.
 - Charte graphique autonome : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework d'interface.
@@ -219,7 +219,7 @@ src/
 ├── types.ts                      Types partagés (outils, styles, configuration de mise en page)
 ├── theme.css · icons.css · style.css
 ├── map/
-│   ├── basemaps.ts               Fonds de carte et attributions
+│   ├── basemaps.ts               Fonds de carte (Plan IGN vectoriel, tuiles images), attributions
 │   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions
 │   ├── styles.ts                 Styles OpenLayers des entités
 │   ├── geometry-utils.ts         Calculs géométriques
@@ -246,7 +246,7 @@ src/
 - **Une seule géométrie de feuille.** `paper-math.ts` calcule les dimensions du papier, les marges (homogènes ou asymétriques en gabarit militaire) et le cadre utile. L'aperçu et l'export en dépendent tous les deux, ce qui garantit qu'ils coïncident.
 - **Habillage en primitives.** `military-marginalia.ts` produit une liste de traits, aplats et textes en millimètres, peinte par Canvas 2D à l'écran et par jsPDF (`pdf-marginalia.ts`) à l'export.
 - **Projection active.** Selon le carroyage et le gabarit : Web Mercator, fuseau UTM, ou Mercator transverse centrée sur le méridien d'une feuille MTM. Toutes les projections enregistrées disposent de conversions directes entre elles.
-- **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites. L'aperçu affiche un indicateur pendant le chargement ; l'export attend les données.
+- **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites. Relief et limites sont chargés séparément et affichés au fur et à mesure ; l'export les attend dans un délai borné.
 
 ---
 
