@@ -131,7 +131,8 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 ### Export PDF
 
 - Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
-- **Détail du fond de carte** : *Adapté à l'échelle* charge les tuiles au niveau où un pixel de tuile mesure 0,28 mm sur le papier (comme à l'écran), puis les agrandit à la résolution d'export : textes et symboles du plan restent lisibles, avec beaucoup moins de tuiles. *Maximal* charge le niveau le plus fin permis par la résolution. *Automatique* (par défaut) retient *Adapté à l'échelle* pour les plans et *Maximal* pour les orthophotos.
+- Nom de fichier explicite : titre, feuille, échelle, date, heure et résolution (ex. `carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf`).
+- **Fond adapté à l'échelle** : les tuiles sont chargées au niveau où un pixel de tuile mesure environ 0,28 mm sur le papier (comme à l'écran), puis agrandies à la résolution d'export. Textes et symboles du plan gardent leur taille de lecture, avec beaucoup moins de tuiles à charger.
 - Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue) : pas de mélange de niveaux de zoom dans le PDF.
 - Fond de carte rendu par blocs dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
 - **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.

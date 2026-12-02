@@ -540,13 +540,11 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const spanX = mapExtent[2] - mapExtent[0];
   const spanY = mapExtent[3] - mapExtent[1];
   const unitsPerDevicePx = spanX / totalPxW;
-  // Niveau de détail du fond : en mode « échelle », les tuiles sont chargées à la résolution où
-  // un pixel de tuile mesure 0,28 mm sur le papier (pixel normalisé OGC, celui des tuiles écran),
-  // puis agrandies à la résolution d'export. Textes et symboles du plan gardent leur taille
-  // lisible, et le nombre de tuiles est divisé par (DPI / 90,7)².
-  const detailMode =
-    config.basemapDetail === 'auto' ? (basemapId === 'ign-ortho' ? 'max' : 'scale') : config.basemapDetail;
-  const detailFactor = detailMode === 'scale' ? Math.max(1, (config.dpi * 0.28) / 25.4) : 1;
+  // Niveau de détail du fond, toujours adapté à l'échelle : les tuiles sont chargées à la
+  // résolution où un pixel de tuile mesure 0,28 mm sur le papier (pixel normalisé OGC, celui des
+  // tuiles écran), puis agrandies à la résolution d'export. Textes et symboles du plan gardent
+  // leur taille de lecture, et le nombre de tuiles est divisé par (DPI / 90,7)².
+  const detailFactor = Math.max(1, (config.dpi * 0.28) / 25.4);
   const tileUnitsPerPx = unitsPerDevicePx * detailFactor;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
@@ -618,7 +616,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       );
     },
     abortSignal,
-    detailMode === 'scale' ? 1 : -1,
+    1,
   );
 
   // Garde-fou : estime le nombre de tuiles nécessaires avant de lancer le rendu mosaïque,
@@ -940,9 +938,17 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   onProgress?.(98, 'Préparation du téléchargement PDF…');
   await nextAnimationFrame();
 
+  // Nom de fichier : titre, feuille (coupure MTM ou format ISO), échelle, date et heure
+  // (HHMMSS) de l'export, résolution. Ex. carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf
   const orientSlug = config.orientation === 'landscape' ? 'paysage' : 'portrait';
   const titleSlug = slugifyFilenamePart(cartoucheMeta.mapTitle);
-  const fileName = `carte-${titleSlug}_${config.format}-${orientSlug}_1-${safeScale}_${formatDateIso(now)}.pdf`;
+  const sheetSlug = mtm
+    ? `MTM-${slugifyFilenamePart(mtm.sheet.number)}`
+    : `${config.format}-${orientSlug}`;
+  const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((v) => String(v).padStart(2, '0'))
+    .join('');
+  const fileName = `carte-${titleSlug}_${sheetSlug}_1-${safeScale}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
 
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(pdfBlob);

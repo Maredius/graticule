@@ -139,7 +139,6 @@ export class PrintLayoutController {
     mapTitle: 'Document cartographique',
     mapCredits: '',
 
-    basemapDetail: 'auto',
     sheetTemplate: 'standard',
     milCountry: 'FRANCE',
     milSheetNumber: '',
@@ -1351,11 +1350,6 @@ export class PrintLayoutController {
     });
 
     // Résolution d'export PDF (DPI) — arbitrage finesse / temps de génération
-    const selDetail = document.getElementById('layout-basemap-detail') as HTMLSelectElement | null;
-    selDetail?.addEventListener('change', () => {
-      const v = selDetail.value;
-      if (v === 'auto' || v === 'scale' || v === 'max') this.config.basemapDetail = v;
-    });
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     selDpi?.addEventListener('change', () => {
       const val = parseInt(selDpi.value, 10);
@@ -1548,8 +1542,6 @@ export class PrintLayoutController {
 
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     if (selDpi) selDpi.value = String(c.dpi);
-    const selDetail = document.getElementById('layout-basemap-detail') as HTMLSelectElement | null;
-    if (selDetail) selDetail.value = c.basemapDetail;
 
     const chkFeatureScale = document.getElementById('layout-feature-scale') as HTMLInputElement | null;
     if (chkFeatureScale) chkFeatureScale.checked = c.featureScalePreview;
