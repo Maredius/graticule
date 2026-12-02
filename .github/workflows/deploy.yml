@@ -34,3 +34,28 @@ jobs:
         run: |
           curl -fsSL https://rclone.org/install.sh | sudo bash
           rclone sync ./dist "SCW:${{ secrets.SCW_BUCKET }}" --progress
+
+      # Purge complète du cache Edge Services après chaque mise en ligne : la nouvelle
+      # version (index.html notamment) est servie immédiatement, sans purge manuelle.
+      # Nécessite le secret SCW_EDGE_PIPELINE_ID (ID du pipeline Edge Services) et une clé
+      # API disposant de la permission EdgeServicesFullAccess (SCW_EDGE_SECRET_KEY, ou à défaut
+      # la clé secrète déjà utilisée pour le bucket).
+      - name: Purge Scaleway Edge Services cache
+        continue-on-error: true
+        env:
+          PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
+          EDGE_SECRET_KEY: ${{ secrets.SCW_EDGE_SECRET_KEY }}
+          FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$PIPELINE_ID" ]; then
+            echo "::warning::SCW_EDGE_PIPELINE_ID non défini : purge du cache Edge Services ignorée."
+            exit 0
+          fi
+          TOKEN="${EDGE_SECRET_KEY:-$FALLBACK_SECRET_KEY}"
+          curl --fail-with-body -sS -X POST \
+            "https://api.scaleway.com/edge-services/v1beta1/purge-requests" \
+            -H "X-Auth-Token: ${TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{\"pipeline_id\": \"${PIPELINE_ID}\", \"all\": true}"
+          echo
+          echo "Purge complète du cache Edge Services demandée."

@@ -193,10 +193,55 @@ function waitForMapRenderComplete(
   });
 }
 
+/**
+ * Attend que toutes les tuiles visibles soient chargées (`rendercomplete`). Abandon seulement si
+ * aucune activité de tuile n'est observée pendant `stallMs`, ou au bout de `maxMs`.
+ */
+function waitForTilesSettled(
+  olMap: OlMap,
+  abortSignal: AbortSignal | undefined,
+  lastActivity: () => number,
+  stallMs: number,
+  maxMs: number,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+      return;
+    }
+    const start = performance.now();
+    let settled = false;
+    const done = (forceSync: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearInterval(watch);
+      abortSignal?.removeEventListener('abort', onAbort);
+      if (forceSync) olMap.renderSync();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      window.clearInterval(watch);
+      reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+    };
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+    const watch = window.setInterval(() => {
+      const now = performance.now();
+      const since = Math.max(start, lastActivity());
+      if (now - since > stallMs || now - start > maxMs) done(true);
+    }, 500);
+    olMap.once('rendercomplete', () => done(false));
+    olMap.renderSync();
+  });
+}
+
 function compositeOlLayersToBlockCanvas(
   hostEl: HTMLElement,
   outCtx: CanvasRenderingContext2D,
   blockW: number,
+  /** Agrandissement du rendu OpenLayers vers le bloc (> 1 en mode de détail « échelle »). */
+  upscale = 1,
 ): void {
   outCtx.save();
   outCtx.imageSmoothingEnabled = true;
@@ -218,7 +263,14 @@ function compositeOlLayersToBlockCanvas(
         .split(',')
         .map((v) => Number(v.trim()));
       if (m.length === 6 && m.every(Number.isFinite)) {
-        outCtx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+        outCtx.setTransform(
+          m[0] * upscale,
+          m[1] * upscale,
+          m[2] * upscale,
+          m[3] * upscale,
+          m[4] * upscale,
+          m[5] * upscale,
+        );
       } else {
         outCtx.setTransform(1, 0, 0, 1, 0, 0);
       }
@@ -473,6 +525,14 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const spanX = mapExtent[2] - mapExtent[0];
   const spanY = mapExtent[3] - mapExtent[1];
   const unitsPerDevicePx = spanX / totalPxW;
+  // Niveau de détail du fond : en mode « échelle », les tuiles sont chargées à la résolution où
+  // un pixel de tuile mesure 0,28 mm sur le papier (pixel normalisé OGC, celui des tuiles écran),
+  // puis agrandies à la résolution d'export. Textes et symboles du plan gardent leur taille
+  // lisible, et le nombre de tuiles est divisé par (DPI / 90,7)².
+  const detailMode =
+    config.basemapDetail === 'auto' ? (basemapId === 'ign-ortho' ? 'max' : 'scale') : config.basemapDetail;
+  const detailFactor = detailMode === 'scale' ? Math.max(1, (config.dpi * 0.28) / 25.4) : 1;
+  const tileUnitsPerPx = unitsPerDevicePx * detailFactor;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
   const computedGrid = config.gridEnabled
@@ -524,11 +584,13 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   let currentBlockIdx = 0;
   let inWarmup = true;
   let latestStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  let lastTileActivity = performance.now();
 
   const exportBasemapLayer = createExportBasemapLayer(
     basemapId,
     (tileStats) => {
       latestStats = tileStats;
+      lastTileActivity = performance.now();
       if (inWarmup || tileStats.requested <= 0) return;
       const blockBasePct = 8 + (currentBlockIdx / totalBlocks) * 78;
       const blockSpanPct = 78 / totalBlocks;
@@ -540,6 +602,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       );
     },
     abortSignal,
+    detailMode === 'scale' ? 1 : -1,
   );
 
   // Garde-fou : estime le nombre de tuiles nécessaires avant de lancer le rendu mosaïque,
@@ -552,7 +615,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         epsgCode,
         centerActive,
         sheetCenter3857,
-        unitsPerDevicePx,
+        tileUnitsPerPx,
         groundWidthM,
         groundHeightM,
       )
@@ -638,13 +701,20 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         const centerX = bMinX + (blockPxW / 2) * unitsPerDevicePx;
         const centerY = bMaxY - (blockPxH / 2) * unitsPerDevicePx;
 
-        hostEl.style.width = `${blockPxW}px`;
-        hostEl.style.height = `${blockPxH}px`;
-        exportMap.setSize([blockPxW, blockPxH]);
-        exportView.setResolution(unitsPerDevicePx);
+        // Rendu du fond à la résolution des tuiles retenue (plus grossière en mode « échelle »),
+        // puis agrandissement lissé à la taille du bloc lors de la composition.
+        const renderW = Math.max(2, Math.ceil(blockPxW / detailFactor));
+        const renderH = Math.max(2, Math.ceil(blockPxH / detailFactor));
+        hostEl.style.width = `${renderW}px`;
+        hostEl.style.height = `${renderH}px`;
+        exportMap.setSize([renderW, renderH]);
+        exportView.setResolution(tileUnitsPerPx);
         exportView.setCenter([centerX, centerY]);
 
-        await waitForMapRenderComplete(exportMap, abortSignal, 5000);
+        // Attente de TOUTES les tuiles du bloc : sans quoi des zones restent sur le fond de
+        // secours d'un autre niveau de zoom (mosaïque de niveaux dans le PDF). L'attente ne
+        // s'arrête que si plus aucune tuile n'arrive pendant 30 s (serveur muet), 3 min au plus.
+        await waitForTilesSettled(exportMap, abortSignal, () => lastTileActivity, 30000, 180000);
 
         blockCanvas.width = blockPxW;
         blockCanvas.height = blockPxH;
@@ -652,7 +722,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         blockCtx.fillStyle = '#f4f4f6';
         blockCtx.fillRect(0, 0, blockPxW, blockPxH);
 
-        compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW);
+        compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, blockPxW / renderW);
 
         const jpegBytes = await canvasToJpegBytes(blockCanvas, 0.92);
         blocks.push({

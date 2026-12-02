@@ -110,6 +110,8 @@ export function createExportBasemapLayer(
   basemapId: BasemapId,
   onTileProgress?: (stats: ExportTileStats) => void,
   abortSignal?: AbortSignal,
+  /** Sens de choix du niveau de zoom : -1 = plus fin (défaut), 0 = le plus proche, 1 = plus grossier. */
+  zDirection: -1 | 0 | 1 = -1,
 ): TileLayer<XYZ> {
   const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const cfg = BASEMAP_CONFIGS[basemapId];
@@ -120,7 +122,7 @@ export function createExportBasemapLayer(
     maxZoom: cfg.maxZoom,
     cacheSize: 4096,
     transition: 0,
-    zDirection: -1,
+    zDirection,
     tileLoadFunction: (tile, src) => {
       const imgTile = tile as ImageTile;
       const img = imgTile.getImage() as HTMLImageElement;
