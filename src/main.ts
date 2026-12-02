@@ -201,7 +201,13 @@ const map = new Map({
     vectorLayer,
   ],
   controls: undefined,
-  interactions: defaultInteractions({ mouseWheelZoom: false }).extend([
+  // Rotation de la carte désactivée (pincement à deux doigts, Alt+Maj+glisser) : la mise en
+  // page, le carroyage et l'export supposent une vue orientée nord en haut.
+  interactions: defaultInteractions({
+    mouseWheelZoom: false,
+    altShiftDragRotate: false,
+    pinchRotate: false,
+  }).extend([
     // Configuration explicite : le pinch-to-zoom d'un trackpad émet un `wheel` avec
     // `ctrlKey: true`, que la condition doit accepter. Le zoom reste actif sans focus.
     new MouseWheelZoom({
@@ -212,6 +218,7 @@ const map = new Map({
   view: new View({
     center: fromLonLat([2.2137, 46.6033]),
     zoom: 6,
+    enableRotation: false,
   }),
 });
 map.addControl(scaleLineControl);
