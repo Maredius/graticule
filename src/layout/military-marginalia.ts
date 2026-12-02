@@ -1496,7 +1496,7 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const g = ctx.data?.elevation ?? null;
       if (!g) {
         p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
-        if (ctx.data) {
+        if (ctx.data && !ctx.data.loading?.elevation) {
           p.text(bx + bw / 2, by + bh / 2, 'Altitudes indisponibles', 4.6, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
         } else {
           drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
@@ -1675,7 +1675,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const { bx, by, bw, bh } = miniBox(ctx, x + 1 * fs, cy, w - 2 * fs, h - (cy - y) - legendH - 1 * fs);
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
       if (!list) {
-        if (ctx.data) {
+        if (ctx.data && !ctx.data.loading?.boundaries) {
           p.text(bx + bw / 2, by + bh / 2 - 1 * fs, 'Serveur OpenStreetMap', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
           p.text(bx + bw / 2, by + bh / 2 + 1.2 * fs, 'indisponible — nouvel essai auto.', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
         } else {
