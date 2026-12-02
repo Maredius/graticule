@@ -2255,3 +2255,17 @@ dialog.sig-modal.ui-modal::backdrop {
 #layout-military-fields > .sig-lock-hint + .sig-subhead {
   margin-top: 10px;
 }
+
+
+/* Barre flottante de mise en page : centrée dans le corridor libre (position calculée en JS),
+   version compacte (icônes seules, résumé tronqué) quand ce corridor est étroit. */
+.sig-layout-floating-bar.is-compact {
+  gap: 0.35rem;
+  padding: 0.25rem 0.3rem 0.25rem 0.55rem;
+}
+.sig-layout-floating-bar.is-compact .sig-lock-pill-btn > span:not([class*="ui-icon-"]) {
+  display: none;
+}
+.sig-layout-floating-bar.is-compact .sig-layout-floating__summary {
+  font-size: 0.7rem;
+}

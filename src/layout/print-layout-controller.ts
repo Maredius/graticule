@@ -139,6 +139,7 @@ export class PrintLayoutController {
     mapTitle: 'Document cartographique',
     mapCredits: '',
 
+    basemapDetail: 'auto',
     sheetTemplate: 'standard',
     milCountry: 'FRANCE',
     milSheetNumber: '',
@@ -228,6 +229,16 @@ export class PrintLayoutController {
 
     this.overlayCanvas = document.getElementById('print-layout-canvas') as HTMLCanvasElement;
     this.floatingBar = document.getElementById('layout-floating-bar') as HTMLElement;
+    // Repositionne la barre flottante quand la carte ou un panneau change de taille
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => this.syncFloatingBarPosition());
+      for (const id of ['left-panel', 'right-panel', 'floating-toolbar']) {
+        const el = document.getElementById(id);
+        if (el) ro.observe(el);
+      }
+      const target = this.map.getTargetElement();
+      if (target) ro.observe(target);
+    }
     this.loupeOverlayCanvas = document.getElementById('loupe-overlay-canvas') as HTMLCanvasElement;
 
     this.loupeBasemaps = {
@@ -293,12 +304,56 @@ export class PrintLayoutController {
     }
   }
 
+  /**
+   * Marges gauche / droite de la carte masquées par l'interface (barre d'outils, panneaux),
+   * mesurées dans le DOM : le corridor libre reste juste quelle que soit la taille d'écran
+   * (téléphone, tablette, grand écran). Valeurs fixes de repli si la mesure est impossible.
+   */
   private getSafeCorridorInsets(): { leftSafeInset: number; rightSafeInset: number } {
     const leftPanelEl = document.getElementById('left-panel');
     const rightPanelEl = document.getElementById('right-panel');
+    const mapEl = this.map.getTargetElement();
+    const mapRect = mapEl?.getBoundingClientRect();
+    if (mapRect && mapRect.width > 0) {
+      let left = 0;
+      let right = 0;
+      const toolbar = document.getElementById('floating-toolbar');
+      for (const el of [toolbar, leftPanelEl]) {
+        if (!el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.right > mapRect.left && r.left < mapRect.left + mapRect.width / 2) {
+          left = Math.max(left, r.right - mapRect.left);
+        }
+      }
+      if (rightPanelEl && !rightPanelEl.hidden) {
+        const r = rightPanelEl.getBoundingClientRect();
+        if (r.width > 0 && r.left < mapRect.right && r.right > mapRect.left + mapRect.width / 2) {
+          right = Math.max(right, mapRect.right - r.left);
+        }
+      }
+      return { leftSafeInset: left + 12, rightSafeInset: right + 12 };
+    }
     const leftSafeInset = leftPanelEl && !leftPanelEl.hidden ? 364 : 68;
     const rightSafeInset = rightPanelEl && !rightPanelEl.hidden ? 340 : 16;
     return { leftSafeInset, rightSafeInset };
+  }
+
+  /**
+   * Centre la barre flottante (résumé, « Fixer l'emprise ») dans le corridor libre de la carte
+   * et la compacte (icônes seules) quand ce corridor est étroit : elle n'est plus recouverte par
+   * le panneau Mise en page sur téléphone ou petit écran.
+   */
+  private syncFloatingBarPosition(): void {
+    const bar = this.floatingBar;
+    const mapEl = this.map.getTargetElement();
+    if (!bar || bar.hidden || !mapEl) return;
+    const mapW = mapEl.getBoundingClientRect().width;
+    if (mapW <= 0) return;
+    const { leftSafeInset, rightSafeInset } = this.getSafeCorridorInsets();
+    const corridor = Math.max(160, mapW - leftSafeInset - rightSafeInset);
+    bar.style.left = `${leftSafeInset + corridor / 2}px`;
+    bar.style.maxWidth = `${corridor}px`;
+    bar.classList.toggle('is-compact', corridor < 560);
   }
 
   public setActive(active: boolean): void {
@@ -324,6 +379,7 @@ export class PrintLayoutController {
 
     this.overlayCanvas.hidden = false;
     this.floatingBar.hidden = false;
+    this.syncFloatingBarPosition();
 
     this.callbacks.onModeChange(true);
 
@@ -733,7 +789,8 @@ export class PrintLayoutController {
         projection: target,
         center: newCenter,
         resolution: newResolution,
-        rotation: view.getRotation(),
+        rotation: 0,
+        enableRotation: false,
         constrainResolution: view.getConstrainResolution(),
       }),
     );
@@ -1294,6 +1351,11 @@ export class PrintLayoutController {
     });
 
     // Résolution d'export PDF (DPI) — arbitrage finesse / temps de génération
+    const selDetail = document.getElementById('layout-basemap-detail') as HTMLSelectElement | null;
+    selDetail?.addEventListener('change', () => {
+      const v = selDetail.value;
+      if (v === 'auto' || v === 'scale' || v === 'max') this.config.basemapDetail = v;
+    });
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     selDpi?.addEventListener('change', () => {
       const val = parseInt(selDpi.value, 10);
@@ -1486,6 +1548,8 @@ export class PrintLayoutController {
 
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     if (selDpi) selDpi.value = String(c.dpi);
+    const selDetail = document.getElementById('layout-basemap-detail') as HTMLSelectElement | null;
+    if (selDetail) selDetail.value = c.basemapDetail;
 
     const chkFeatureScale = document.getElementById('layout-feature-scale') as HTMLInputElement | null;
     if (chkFeatureScale) chkFeatureScale.checked = c.featureScalePreview;
@@ -1949,6 +2013,7 @@ export class PrintLayoutController {
 
   public renderAll(): void {
     if (!this.config.active) return;
+    this.syncFloatingBarPosition();
     this.syncMtmInfo();
     this.renderOverlayCanvas();
     this.syncLoupeView();

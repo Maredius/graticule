@@ -131,6 +131,8 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 ### Export PDF
 
 - Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
+- **Détail du fond de carte** : *Adapté à l'échelle* charge les tuiles au niveau où un pixel de tuile mesure 0,28 mm sur le papier (comme à l'écran), puis les agrandit à la résolution d'export : textes et symboles du plan restent lisibles, avec beaucoup moins de tuiles. *Maximal* charge le niveau le plus fin permis par la résolution. *Automatique* (par défaut) retient *Adapté à l'échelle* pour les plans et *Maximal* pour les orthophotos.
+- Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue) : pas de mélange de niveaux de zoom dans le PDF.
 - Fond de carte rendu par blocs dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
 - **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.
 - **Aperçu fidèle** : l'habillage militaire est calculé une seule fois sous forme de primitives en millimètres, puis peint à l'identique à l'écran et dans le PDF.
@@ -248,7 +250,8 @@ src/
 Chaque modification de la branche `main` déclenche le workflow GitHub Actions [`deploy.yml`](.github/workflows/deploy.yml) :
 
 1. installation des dépendances (`npm ci`) et build (`npm run build`) ;
-2. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone`.
+2. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone` ;
+3. purge complète du cache **Edge Services** (si configuré), pour que la nouvelle version soit servie immédiatement.
 
 Secrets GitHub nécessaires :
 
@@ -258,8 +261,10 @@ Secrets GitHub nécessaires :
 | `SCW_ACCESS_KEY_ID` | Clé d'accès API Scaleway |
 | `SCW_SECRET_ACCESS_KEY` | Clé secrète API Scaleway |
 | `SCW_BUCKET` | Nom du bucket qui héberge le site |
+| `SCW_EDGE_PIPELINE_ID` | *(optionnel)* ID du pipeline Edge Services à purger après chaque déploiement |
+| `SCW_EDGE_SECRET_KEY` | *(optionnel)* Clé secrète API avec la permission `EdgeServicesFullAccess` ; à défaut, `SCW_SECRET_ACCESS_KEY` est utilisée |
 
-Après un déploiement, si l'ancienne version reste affichée, faites un rechargement forcé (`Ctrl` + `Maj` + `R`) ou purgez le cache Edge Services du bucket dans la console Scaleway. Les fichiers JS et CSS changent de nom à chaque build : seul `index.html` peut rester en cache.
+Sans purge automatique, ou si l'ancienne version reste affichée, faites un rechargement forcé (`Ctrl` + `Maj` + `R`) ou purgez le cache Edge Services dans la console Scaleway. Les fichiers JS et CSS changent de nom à chaque build : seul `index.html` peut rester en cache.
 
 ---
 
