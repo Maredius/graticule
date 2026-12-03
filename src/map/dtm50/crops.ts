@@ -33,8 +33,7 @@
  *   et sous les routes (SPO_025, SPO_055).
  */
 
-import Feature from 'ol/Feature.js';
-import GeoJSON from 'ol/format/GeoJSON.js';
+import type Feature from 'ol/Feature.js';
 import type Geometry from 'ol/geom/Geometry.js';
 import type MultiPolygon from 'ol/geom/MultiPolygon.js';
 import type Polygon from 'ol/geom/Polygon.js';
@@ -42,16 +41,13 @@ import Fill from 'ol/style/Fill.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style, { type StyleFunction } from 'ol/style/Style.js';
 import Text from 'ol/style/Text.js';
-import type { Extent } from 'ol/extent.js';
-import { transformExtent } from 'ol/proj.js';
-import type Projection from 'ol/proj/Projection.js';
-import VectorSource from 'ol/source/Vector.js';
+import type VectorSource from 'ol/source/Vector.js';
 import { DTM50, mm, pt } from './palette.ts';
 import { getPattern, type PatternName } from './pictos.ts';
 import { dtm50RenderContext, type Dtm50StyleOptions } from './style.ts';
+import { createWfsCellSource, type WfsLoadStats } from './wfs.ts';
 
-/** Service WFS de la Géoplateforme et couche du dernier millésime du RPG. */
-export const RPG_WFS_URL = 'https://data.geopf.fr/wfs/ows';
+/** Couche WFS du dernier millésime du RPG (Géoplateforme). */
 export const RPG_TYPENAME = 'RPG.LATEST:parcelles_graphiques';
 
 /** Crédit de la source (licence ouverte Etalab). */
@@ -63,12 +59,6 @@ export const RPG_ATTRIBUTION = '© IGN — Registre parcellaire graphique (RPG),
  * (plusieurs dizaines de milliers sur une feuille), sont limitées aux échelles de la feuille.
  */
 export const CROPS_MAX_SCALE = 110_000;
-
-/** Nombre maximal d'objets par requête WFS (`CountDefault` du service). */
-const WFS_PAGE_SIZE = 5000;
-
-/** Côté des dalles de chargement, en mètres de la projection de la vue (Web Mercator ou UTM). */
-const CELL_SIZE_M = 4096;
 
 /** Surface minimale (mm² sur la carte) d'une surface écrite (LPO_008 : 12 × 12 mm). */
 const LABEL_MIN_AREA_MM2 = 144;
@@ -186,108 +176,24 @@ const CLASS_PROP = 'dtm50Crop';
 // Chargement (WFS)
 // ---------------------------------------------------------------------------------------------
 
-/** Dalles carrées de `CELL_SIZE_M` couvrant l'emprise (unités métriques de la projection). */
-function cellStrategy(extent: Extent): Extent[] {
-  const out: Extent[] = [];
-  const x0 = Math.floor(extent[0] / CELL_SIZE_M);
-  const y0 = Math.floor(extent[1] / CELL_SIZE_M);
-  const x1 = Math.floor(extent[2] / CELL_SIZE_M);
-  const y1 = Math.floor(extent[3] / CELL_SIZE_M);
-  // Garde-fou : une emprise démesurée (vue d'ensemble) ne déclenche pas de chargement.
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4000) return [];
-  for (let x = x0; x <= x1; x++) {
-    for (let y = y0; y <= y1; y++) {
-      out.push([x * CELL_SIZE_M, y * CELL_SIZE_M, (x + 1) * CELL_SIZE_M, (y + 1) * CELL_SIZE_M]);
-    }
-  }
-  return out;
-}
-
-/** URL d'une page de la requête GetFeature (emprise en Web Mercator). */
-export function rpgGetFeatureUrl(bbox3857: Extent, startIndex: number): string {
-  const params = new URLSearchParams({
-    SERVICE: 'WFS',
-    VERSION: '2.0.0',
-    REQUEST: 'GetFeature',
-    TYPENAMES: RPG_TYPENAME,
-    OUTPUTFORMAT: 'application/json',
-    SRSNAME: 'EPSG:3857',
-    BBOX: `${bbox3857.map((v) => v.toFixed(1)).join(',')},EPSG:3857`,
-    PROPERTYNAME: 'code_cultu,code_group,geom',
-    COUNT: String(WFS_PAGE_SIZE),
-    STARTINDEX: String(startIndex),
-  });
-  return `${RPG_WFS_URL}?${params.toString()}`;
-}
-
-export interface CropLoadStats {
-  requested: number;
-  settled: number;
-  failed: number;
-}
-
-async function fetchJson(url: string, attempts = 3): Promise<unknown> {
-  let lastError: unknown = null;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return await response.json();
-      lastError = new Error(`HTTP ${response.status}`);
-      if (response.status < 500 && response.status !== 429) break;
-    } catch (err) {
-      lastError = err;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
-  }
-  throw lastError;
-}
-
 /**
- * Source des parcelles du RPG, chargée par dalles de 4 km dans la projection de la vue. Les
- * parcelles à cheval sur deux dalles ne sont gardées qu'une fois (identifiant WFS).
+ * Source des parcelles du RPG, chargée par dalles de 4 km dans la projection de la vue (voir
+ * `wfs.ts`). Seules les parcelles représentées sont gardées.
  */
-export function createCropSource(onProgress?: (stats: CropLoadStats) => void): VectorSource<Feature<Geometry>> {
-  const stats: CropLoadStats = { requested: 0, settled: 0, failed: 0 };
-  const format = new GeoJSON();
-  const source: VectorSource<Feature<Geometry>> = new VectorSource({
+export function createCropSource(onProgress?: (stats: WfsLoadStats) => void): VectorSource<Feature<Geometry>> {
+  return createWfsCellSource({
+    typeName: RPG_TYPENAME,
+    propertyNames: ['code_cultu', 'code_group', 'geom'],
     attributions: RPG_ATTRIBUTION,
-    strategy: cellStrategy,
-    loader: (extent, _resolution, projection: Projection, success, failure) => {
-      stats.requested += 1;
-      onProgress?.(stats);
-      const bbox = transformExtent(extent, projection, 'EPSG:3857');
-      void (async () => {
-        const loaded: Feature<Geometry>[] = [];
-        try {
-          for (let start = 0; ; start += WFS_PAGE_SIZE) {
-            const json = await fetchJson(rpgGetFeatureUrl(bbox, start));
-            const features = format.readFeatures(json, {
-              dataProjection: 'EPSG:3857',
-              featureProjection: projection,
-            }) as Feature<Geometry>[];
-            for (const f of features) {
-              const cls = cropClassOf(f.get('code_cultu'), f.get('code_group'));
-              if (!cls) continue;
-              f.set(CLASS_PROP, cls, true);
-              loaded.push(f);
-            }
-            if (features.length < WFS_PAGE_SIZE) break;
-          }
-          source.addFeatures(loaded);
-          stats.settled += 1;
-          onProgress?.(stats);
-          success?.(loaded);
-        } catch (err) {
-          console.warn('[SIG-Graticule] Parcelles RPG indisponibles :', err);
-          stats.settled += 1;
-          stats.failed += 1;
-          onProgress?.(stats);
-          failure?.();
-        }
-      })();
+    label: 'Parcelles RPG',
+    onProgress,
+    accept: (f) => {
+      const cls = cropClassOf(f.get('code_cultu'), f.get('code_group'));
+      if (!cls) return false;
+      f.set(CLASS_PROP, cls, true);
+      return true;
     },
   });
-  return source;
 }
 
 // ---------------------------------------------------------------------------------------------

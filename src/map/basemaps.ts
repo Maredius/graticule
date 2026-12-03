@@ -19,6 +19,7 @@ import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/bui
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
+import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
 import LayerGroup from 'ol/layer/Group.js';
 import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
@@ -30,7 +31,7 @@ import type Projection from 'ol/proj/Projection.js';
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
   'ign-plan-vecteur': '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles)',
-  dtm50: '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; RPG, ASP) ; symbologie simili DTM50',
+  dtm50: '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; RPG, ASP ; BD HAIE) ; symbologie simili DTM50',
   'ign-plan': '© IGN — Géoplateforme (Plan IGN v2)',
   'ign-ortho': '© IGN — Géoplateforme (BD ORTHO®)',
 };
@@ -321,11 +322,12 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const mainStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const buildingStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let cropStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  let hedgeStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const report = () =>
     options.onTileProgress?.({
-      requested: mainStats.requested + buildingStats.requested + cropStats.requested,
-      settled: mainStats.settled + buildingStats.settled + cropStats.settled,
-      failed: mainStats.failed + buildingStats.failed + cropStats.failed,
+      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested,
+      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled,
+      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed,
     });
 
   const mainSource = createDtm50Source({
@@ -405,8 +407,25 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     updateWhileInteracting: false,
     style: createCropStyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe }),
   });
+  // Haies de la BD HAIE (voir `dtm50/hedges.ts`) : au-dessus des cultures, sous la zone bâtie
+  // (SPO_052), les forêts et l'eau du Plan IGN.
+  const hedgeLayer = new VectorLayer({
+    source: createHedgeSource(
+      exportMode
+        ? (stats) => {
+            hedgeStats = { ...stats };
+            report();
+          }
+        : undefined,
+    ),
+    maxResolution: (HEDGES_MAX_SCALE / scaleDenominator(1)) * 1.0001,
+    renderBuffer: 60,
+    updateWhileInteracting: false,
+    style: createHedgeStyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe }),
+  });
   const layers = [
     cropLayer,
+    hedgeLayer,
     // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés (par les
     // cultures, en dessous, quand elles le sont).
     buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff')),
