@@ -206,6 +206,40 @@ function spire(ctx: Ctx, color: string, h: number): void {
   ctx.fill();
 }
 
+
+/** Éolienne obstacle (P00300, P00301 si `multiple`), relevée sur l'annexe H. */
+function voWindTurbine(ctx: Ctx, multiple: boolean): void {
+  const hub: [number, number] = [1.34, 1.32];
+  const base: [number, number] = [1.34, 3.92];
+  if (multiple) {
+    seg(ctx, 0.81, 1.92, 0.81, base[1], B072, 0.35);
+    seg(ctx, 1.92, 2.37, 1.92, base[1], B072, 0.35);
+    seg(ctx, 0.42, base[1], 2.32, base[1], B072, 0.15);
+  } else {
+    seg(ctx, 0.67, base[1], 2.04, base[1], B072, 0.15);
+  }
+  seg(ctx, hub[0], hub[1], hub[0], base[1] - 0.3, B072, 0.35);
+  // Pales en feuille : bord droit côté horaire, bord bombé de l'autre.
+  for (const tip of [
+    [1.7, 0.0],
+    [0.03, 1.77],
+    [2.34, 2.29],
+  ] as [number, number][]) {
+    const dx = tip[0] - hub[0];
+    const dy = tip[1] - hub[1];
+    const len = Math.hypot(dx, dy);
+    const nx = -dy / len;
+    const ny = dx / len;
+    ctx.beginPath();
+    ctx.moveTo(hub[0], hub[1]);
+    ctx.quadraticCurveTo(hub[0] + dx * 0.5 + nx * 0.42, hub[1] + dy * 0.5 + ny * 0.42, tip[0], tip[1]);
+    ctx.quadraticCurveTo(hub[0] + dx * 0.55 - nx * 0.05, hub[1] + dy * 0.55 - ny * 0.05, hub[0], hub[1]);
+    ctx.fillStyle = B072;
+    ctx.fill();
+  }
+  circle(ctx, base[0], base[1], 0.25, WHITE, B072, 0.1);
+}
+
 export const PICTOS = {
   /** P00205 point coté (rond noir). */
   spot: { w: 0.5, h: 0.5, anchor: [0.25, 0.25], draw: (c) => circle(c, 0.25, 0.25, 0.25, K) },
@@ -311,6 +345,34 @@ export const PICTOS = {
       spire(c, B072, 3.75);
       circle(c, 1.425, 3.7, 0.25, WHITE, B072, 0.1);
     },
+  },
+  /** P00101 obstacles verticaux multiples (bleu 072) : deux flèches accolées, rond de 0,5 mm. */
+  obstructionMultiple: {
+    w: 4.16,
+    h: 3.7,
+    anchor: [2.08, 3.45],
+    draw: (c) => {
+      spire(c, B072, 3.7);
+      c.save();
+      c.translate(4.16 - 2.85, 0);
+      spire(c, B072, 3.7);
+      c.restore();
+      circle(c, 2.08, 3.45, 0.25, B072);
+    },
+  },
+  /** P00300 éolienne obstacle (bleu 072) : pales, mât de 0,35 mm, cercle ouvert de 0,6 mm. */
+  windTurbineObstruction: {
+    w: 2.372,
+    h: 4.25,
+    anchor: [1.34, 3.92],
+    draw: (c) => voWindTurbine(c, false),
+  },
+  /** P00301 éoliennes obstacles multiples (bleu 072) : P00300 flanqué de deux mâts. */
+  windTurbineObstructionMultiple: {
+    w: 2.372,
+    h: 4.25,
+    anchor: [1.34, 3.92],
+    draw: (c) => voWindTurbine(c, true),
   },
   /** P00020 pylône de ligne électrique (bleu 072). */
   pylon: {

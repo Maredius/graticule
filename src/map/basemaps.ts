@@ -13,10 +13,18 @@ import type FeatureFormat from 'ol/format/Feature.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
-import { createDtm50StyleFunction, type Dtm50StyleRole } from './dtm50/style.ts';
+import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { annotateBridges, annotateBuildings } from './dtm50/buildings.ts';
+import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
+import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import LayerGroup from 'ol/layer/Group.js';
+import VectorLayer from 'ol/layer/Vector.js';
+import VectorSource from 'ol/source/Vector.js';
+import { all as allStrategy } from 'ol/loadingstrategy.js';
+import type Feature from 'ol/Feature.js';
+import type Point from 'ol/geom/Point.js';
+import type Projection from 'ol/proj/Projection.js';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
@@ -25,6 +33,17 @@ export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   'ign-plan': '© IGN — Géoplateforme (Plan IGN v2)',
   'ign-ortho': '© IGN — Géoplateforme (BD ORTHO®)',
 };
+
+/**
+ * Mention des sources d'un fond. Pour le simili DTM50, la licence du SIA impose de citer le
+ * service et la date de mise à jour des obstacles utilisés.
+ */
+export function basemapCredits(id: BasemapId): string {
+  const base = BASEMAP_ATTRIBUTIONS_TEXT[id];
+  if (id !== 'dtm50') return base;
+  const sia = siaAttribution();
+  return sia ? `${base} ; ${sia}` : base;
+}
 
 /** Fonds servis en tuiles images (le Plan IGN vectoriel a son propre circuit, voir plus bas). */
 type RasterBasemapId = Exclude<BasemapId, 'ign-plan-vecteur' | 'dtm50'>;
@@ -147,8 +166,8 @@ export function retryingVectorTileLoad(
    * une autre résolution (traits épaissis, détails manquants).
    */
   onFinalFailure?: () => void,
-  /** Traitement des objets d'une tuile décodée, avant affichage. */
-  postProcess?: (features: FeatureLike[]) => void,
+  /** Traitement des objets d'une tuile décodée, avant affichage (éventuellement différé). */
+  postProcess?: (features: FeatureLike[], projection: Projection) => void | Promise<void>,
 ): LoadFunction {
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
@@ -164,7 +183,7 @@ export function retryingVectorTileLoad(
               const features = buf.byteLength
                 ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
                 : [];
-              postProcess?.(features);
+              await postProcess?.(features, projection);
               vt.setFeatures(features);
               return;
             }
@@ -228,7 +247,7 @@ interface Dtm50SourceSpec {
   stats: ExportTileStats;
   report: () => void;
   exportMode: boolean;
-  postProcess?: (features: FeatureLike[]) => void;
+  postProcess?: (features: FeatureLike[], projection: Projection) => void | Promise<void>;
 }
 
 function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
@@ -311,7 +330,13 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     report,
     exportMode,
     sourceResolutionFactor: options.sourceResolutionFactor,
-    postProcess: annotateBridges,
+    // Les doublons Plan IGN / obstacles du SIA se repèrent au chargement : la liste du SIA doit
+    // donc être là avant la première tuile.
+    postProcess: async (features, projection) => {
+      annotateBridges(features);
+      await loadSiaObstacles();
+      markSiaDuplicates(features, projection);
+    },
   });
   const buildingsSource = createDtm50Source({
     tileSize: 128,
@@ -320,7 +345,11 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     stats: buildingStats,
     report,
     exportMode,
-    postProcess: annotateBuildings,
+    postProcess: async (features, projection) => {
+      annotateBuildings(features);
+      await loadSiaObstacles();
+      markSiaDuplicates(features, projection);
+    },
   });
   const style = (role: Dtm50StyleRole) =>
     createDtm50StyleFunction({
@@ -359,12 +388,41 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     buildingsLayer('buildings'),
     mainLayer('mainAbove'),
     buildingsLayer('buildingSymbols'),
+    createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),
   ];
-  layers.forEach((l) => l.set(DTM50_SOURCE_KIND, l.getSource() === mainSource ? 'main' : 'buildings'));
+  layers.forEach((l) => {
+    const source = l.getSource();
+    if (source === mainSource) l.set(DTM50_SOURCE_KIND, 'main');
+    else if (source === buildingsSource) l.set(DTM50_SOURCE_KIND, 'buildings');
+  });
   const group = new LayerGroup({ layers, visible: options.visible ?? true });
   // Tuiles de motifs du catalogue : redessin une fois chargées.
   void loadDtm50Assets().then(() => refreshDtm50Basemap(group));
   return group;
+}
+
+/**
+ * Obstacles à la navigation aérienne du SIA (catalogue DTM50, § 2.2.2), au-dessus de tout le
+ * reste du fond. Liste chargée une fois, puis convertie dans la projection de la vue.
+ */
+function createSiaObstacleLayer(
+  styleOptions: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
+): VectorLayer<VectorSource<Feature<Point>>> {
+  const source: VectorSource<Feature<Point>> = new VectorSource({
+    strategy: allStrategy,
+    loader: (_extent, _resolution, projection, success) => {
+      void loadSiaObstacles().then(() => {
+        source.addFeatures(siaObstacleFeatures(projection));
+        success?.(source.getFeatures());
+      });
+    },
+  });
+  return new VectorLayer({
+    source,
+    declutter: true,
+    renderBuffer: 120,
+    style: createObstacleStyleFunction(styleOptions, () => source.getFeatures()),
+  });
 }
 
 /** Propriété des couches du fond DTM50 : niveau de tuiles lu (`main` ou `buildings`). */

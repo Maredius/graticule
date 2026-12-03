@@ -14,7 +14,7 @@ import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
 import type { BasemapId, PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import {
-  BASEMAP_ATTRIBUTIONS_TEXT,
+  basemapCredits,
   createExportBasemapLayer,
   createExportPlanIgnVectorLayer,
   createDtm50Basemap,
@@ -22,6 +22,7 @@ import {
   type ExportTileStats,
 } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
+import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
 import { extractStyleProps } from '../map/styles.ts';
 import { getFeatureCentroid } from '../map/geometry-utils.ts';
 import {
@@ -148,7 +149,7 @@ export function buildCartoucheMeta(
 
   const crsLabel = projectionLabel(projection);
 
-  const baseSource = BASEMAP_ATTRIBUTIONS_TEXT[basemapId];
+  const baseSource = basemapCredits(basemapId);
   const customCredits = config.mapCredits.trim();
   const creditsLabel = customCredits
     ? `${customCredits} • ${baseSource}`
@@ -662,7 +663,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     // Simili DTM50 : symboles en millimètres papier, rendus au facteur de détail de l'export.
     // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
     onProgress?.(3, 'Préparation de la symbologie simili DTM50…');
-    await Promise.all([loadMarginFonts(), loadDtm50Assets()]);
+    await Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles()]);
     const centerLat = toLonLat(sheetCenter3857)[1];
     const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
     const dtm50Layer = createDtm50Basemap({
@@ -945,7 +946,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           mtm: mtm ?? null,
           data: marginData,
           legendEntries: allLegendEntriesHidden ? [] : legendEntries,
-          basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[basemapId],
+          basemapCredits: basemapCredits(basemapId),
           date: now,
         })
       : undefined;
