@@ -9,10 +9,11 @@
 
 export const MARGIN_FONT_FAMILY = 'Graticule Condensed';
 
-export type MarginFontStyle = 'normal' | 'bold' | 'italic' | 'bolditalic';
+export type MarginFontStyle = 'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic';
 
 const FILES: Record<MarginFontStyle, string> = {
   normal: 'RobotoCondensed-Regular.ttf',
+  medium: 'RobotoCondensed-Medium.ttf',
   bold: 'RobotoCondensed-Bold.ttf',
   italic: 'RobotoCondensed-Italic.ttf',
   bolditalic: 'RobotoCondensed-BoldItalic.ttf',
@@ -40,7 +41,7 @@ export function loadMarginFonts(): Promise<boolean> {
   const faces = (Object.keys(FILES) as MarginFontStyle[]).map(
     (style) =>
       new FontFace(MARGIN_FONT_FAMILY, `url(${fontUrl(style)})`, {
-        weight: style.startsWith('bold') ? '700' : '400',
+        weight: style.startsWith('bold') ? '700' : style === 'medium' ? '500' : '400',
         style: style.endsWith('italic') ? 'italic' : 'normal',
       }),
   );
