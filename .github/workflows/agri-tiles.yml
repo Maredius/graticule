@@ -1,0 +1,130 @@
+name: Build agri tiles (RPG, BD HAIE)
+
+# Tuiles vectorielles des cultures (RPG) et des haies (BD HAIE) du simili DTM50, fabriquées avec
+# tippecanoe et déposées dans le bucket du site, sous `tiles/` (préfixe que le déploiement ne
+# touche pas). À lancer à la main : le RPG paraît une fois par an, la BD HAIE plus rarement.
+# Sans ces fichiers, le site lit les mêmes données sur le WFS de la Géoplateforme.
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Jeu à fabriquer : rpg, haies, ou vide pour les deux"
+        required: false
+        default: ""
+      zones:
+        description: "Essai : zones RPG seules (ex. R75,R84), vide pour toute la France"
+        required: false
+        default: ""
+      upload:
+        description: "Déposer les fichiers sur le bucket (sinon : artefact de 3 jours)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agri-tiles
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Les archives régionales du RPG décompressées pèsent plusieurs Go chacune : on libère le
+      # disque du runner (outils préinstallés inutiles ici).
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/.ghcup /usr/share/swift || true
+          df -h /
+
+      - name: Install GDAL, 7-Zip and build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gdal-bin 7zip build-essential libsqlite3-dev zlib1g-dev
+          ogr2ogr --version
+
+      - name: Build tippecanoe
+        run: |
+          git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git "$RUNNER_TEMP/tippecanoe"
+          make -C "$RUNNER_TEMP/tippecanoe" -j"$(nproc)"
+          sudo make -C "$RUNNER_TEMP/tippecanoe" install
+          tippecanoe --version
+
+      - name: Build tiles
+        env:
+          ONLY: ${{ inputs.only }}
+          ZONES: ${{ inputs.zones }}
+        run: |
+          args=("$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work")
+          [ -n "$ONLY" ] && args+=(--only "$ONLY")
+          [ -n "$ZONES" ] && args+=(--zones "$ZONES")
+          python3 scripts/agri-tiles.py "${args[@]}"
+          ls -la "$RUNNER_TEMP/tiles"
+
+      - name: Keep tiles as artifact
+        if: ${{ !inputs.upload }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agri-tiles
+          path: ${{ runner.temp }}/tiles/*.pmtiles
+          retention-days: 3
+
+      - name: Upload tiles to Scaleway
+        if: ${{ inputs.upload }}
+        env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          # copy (et non sync) : seuls les fichiers fabriqués sont remplacés.
+          rclone copy "$RUNNER_TEMP/tiles" "SCW:${{ secrets.SCW_BUCKET }}/tiles" \
+            --include "*.pmtiles" --s3-chunk-size 64M \
+            --header-upload "Cache-Control: public, max-age=86400" --progress
+
+      - name: Purge Scaleway Edge Services cache
+        if: ${{ inputs.upload }}
+        continue-on-error: true
+        env:
+          PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
+          EDGE_SECRET_KEY: ${{ secrets.SCW_EDGE_SECRET_KEY }}
+          FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$PIPELINE_ID" ]; then
+            echo "::warning::SCW_EDGE_PIPELINE_ID non défini : purge du cache Edge Services ignorée."
+            exit 0
+          fi
+          TOKEN="${EDGE_SECRET_KEY:-$FALLBACK_SECRET_KEY}"
+          curl --fail-with-body -sS -X POST \
+            "https://api.scaleway.com/edge-services/v1beta1/purge-requests" \
+            -H "X-Auth-Token: ${TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "{\"pipeline_id\": \"${PIPELINE_ID}\", \"all\": true}"
+
+      # Les PMTiles se lisent par requêtes partielles : le site doit répondre 206 à un `Range`.
+      - name: Check HTTP Range requests on the site
+        if: ${{ inputs.upload }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://app.graticule.fr' }}
+        run: |
+          for f in "$RUNNER_TEMP"/tiles/*.pmtiles; do
+            url="$SITE_URL/tiles/$(basename "$f")"
+            code=$(curl -s -o /tmp/head.bin -w '%{http_code}' -r 0-126 "$url")
+            size=$(stat -c %s /tmp/head.bin)
+            magic=$(head -c 7 /tmp/head.bin)
+            echo "$url → HTTP $code, $size octets, en-tête « $magic »"
+            if [ "$code" != "206" ] || [ "$magic" != "PMTiles" ]; then
+              echo "::error::$url ne répond pas aux requêtes partielles (attendu : 206 et en-tête PMTiles). Le site restera sur le WFS."
+              exit 1
+            fi
+          done

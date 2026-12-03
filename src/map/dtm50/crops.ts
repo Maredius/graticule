@@ -35,8 +35,6 @@
 
 import type Feature from 'ol/Feature.js';
 import type Geometry from 'ol/geom/Geometry.js';
-import type MultiPolygon from 'ol/geom/MultiPolygon.js';
-import type Polygon from 'ol/geom/Polygon.js';
 import Fill from 'ol/style/Fill.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style, { type StyleFunction } from 'ol/style/Style.js';
@@ -46,6 +44,7 @@ import { DTM50, mm, pt } from './palette.ts';
 import { getPattern, type PatternName } from './pictos.ts';
 import { dtm50RenderContext, type Dtm50StyleOptions } from './style.ts';
 import { createWfsCellSource, type WfsLoadStats } from './wfs.ts';
+import { featureArea } from './measure.ts';
 
 /** Couche WFS du dernier millésime du RPG (Géoplateforme). */
 export const RPG_TYPENAME = 'RPG.LATEST:parcelles_graphiques';
@@ -233,14 +232,6 @@ const Z_TINT = 1;
 const Z_PATTERN = 2;
 const Z_LABEL = 3;
 
-function areaOf(geometry: Geometry | undefined): number {
-  if (!geometry) return 0;
-  const type = geometry.getType();
-  if (type === 'Polygon') return (geometry as Polygon).getArea();
-  if (type === 'MultiPolygon') return (geometry as MultiPolygon).getArea();
-  return 0;
-}
-
 /** Fonction de style de la couche des cultures. */
 export function createCropStyleFunction(
   options: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
@@ -250,7 +241,9 @@ export function createCropStyleFunction(
   return (feature, resolution) => {
     const ctx = dtm50RenderContext(options, resolution);
     if (ctx.s > CROPS_MAX_SCALE) return undefined;
-    const cls = feature.get(CLASS_PROP) as CropClass | undefined;
+    // WFS : classe posée au chargement ; tuiles vectorielles : classée ici.
+    const cls =
+      (feature.get(CLASS_PROP) as CropClass | undefined) ?? cropClassOf(feature.get('code_cultu'), feature.get('code_group'));
     if (!cls) return undefined;
     const key = `${ctx.k}|${ctx.pr}`;
     if (key !== cacheKey) {
@@ -277,7 +270,7 @@ export function createCropStyleFunction(
     if (!label) return styles;
     // LPO_008 : surface d'au moins 144 mm² sur la carte (12 × 12 mm).
     const mapMm = (mm(1) * ctx.k * resolution) ** 2;
-    if (areaOf(feature.getGeometry() as Geometry | undefined) < LABEL_MIN_AREA_MM2 * mapMm) return styles;
+    if (featureArea(feature) < LABEL_MIN_AREA_MM2 * mapMm) return styles;
     // Annexe D, caractéristique 1 : noir, 6 pt ; halo de 0,5 mm sur un motif (LPO_022).
     return [
       ...styles,

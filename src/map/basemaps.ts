@@ -20,12 +20,15 @@ import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeature
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
+import { agriTilesKnown, createAgriTileSource, probeAgriTiles, type AgriTileset } from './dtm50/agri-tiles.ts';
+import type { StyleFunction } from 'ol/style/Style.js';
 import LayerGroup from 'ol/layer/Group.js';
 import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
 import { all as allStrategy } from 'ol/loadingstrategy.js';
 import type Feature from 'ol/Feature.js';
 import type Point from 'ol/geom/Point.js';
+import type Geometry from 'ol/geom/Geometry.js';
 import type Projection from 'ol/proj/Projection.js';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
@@ -389,43 +392,78 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // Ordre du catalogue, les deux niveaux de tuiles mêlés (chaque couche se dessine en entier
   // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
   // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
-  // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond.
-  const cropSource = createCropSource(
-    exportMode
-      ? (stats) => {
-          cropStats = { ...stats };
-          report();
-        }
-      : undefined,
+  // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond, et haies de la BD
+  // HAIE (voir `dtm50/hedges.ts`) au-dessus, sous la zone bâtie (SPO_052), les forêts et l'eau.
+  // Chacune a deux sources : les tuiles PMTiles servies avec le site (voir `dtm50/agri-tiles.ts`)
+  // et, à défaut, le WFS de la Géoplateforme. Une seule des deux couches est visible.
+  const styleOptions = { pixelRatio, scaleDenominator, loupe: options.loupe };
+  const cropStyle = createCropStyleFunction(styleOptions);
+  const hedgeStyle = createHedgeStyleFunction(styleOptions);
+  const onCropProgress = exportMode
+    ? (stats: ExportTileStats) => {
+        cropStats = { ...stats };
+        report();
+      }
+    : undefined;
+  const onHedgeProgress = exportMode
+    ? (stats: ExportTileStats) => {
+        hedgeStats = { ...stats };
+        report();
+      }
+    : undefined;
+  const agriLayers = (
+    name: AgriTileset,
+    maxScale: number,
+    style: StyleFunction,
+    wfsSource: () => VectorSource<Feature<Geometry>>,
+    onProgress: ((stats: ExportTileStats) => void) | undefined,
+    background?: string,
+  ): [VectorTileLayer, VectorLayer<VectorSource<Feature<Geometry>>>] => {
+    const maxResolution = (maxScale / scaleDenominator(1)) * 1.0001;
+    const tiles = new VectorTileLayer({
+      source: createAgriTileSource(name, { sourceResolutionFactor: options.sourceResolutionFactor, onProgress }),
+      declutter: true,
+      background,
+      maxResolution,
+      preload: 0,
+      renderBuffer: 60,
+      visible: false,
+      style,
+    });
+    const wfs = new VectorLayer<VectorSource<Feature<Geometry>>>({
+      // Source créée au premier affichage : rien n'est demandé au WFS quand les tuiles servent.
+      declutter: true,
+      background,
+      maxResolution,
+      renderBuffer: 60,
+      updateWhileInteracting: false,
+      visible: false,
+      style,
+    });
+    const choose = (useTiles: boolean) => {
+      if (!useTiles && !wfs.getSource()) wfs.setSource(wfsSource());
+      tiles.setVisible(useTiles);
+      wfs.setVisible(!useTiles);
+    };
+    const known = agriTilesKnown(name);
+    if (known !== undefined) choose(known);
+    else void probeAgriTiles(name).then(choose);
+    return [tiles, wfs];
+  };
+  const [cropTiles, cropWfs] = agriLayers(
+    'rpg',
+    CROPS_MAX_SCALE,
+    cropStyle,
+    () => createCropSource(onCropProgress),
+    onCropProgress,
+    '#ffffff',
   );
-  const cropLayer = new VectorLayer({
-    source: cropSource,
-    declutter: true,
-    background: '#ffffff',
-    maxResolution: cropsMaxResolution * 1.0001,
-    renderBuffer: 60,
-    updateWhileInteracting: false,
-    style: createCropStyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe }),
-  });
-  // Haies de la BD HAIE (voir `dtm50/hedges.ts`) : au-dessus des cultures, sous la zone bâtie
-  // (SPO_052), les forêts et l'eau du Plan IGN.
-  const hedgeLayer = new VectorLayer({
-    source: createHedgeSource(
-      exportMode
-        ? (stats) => {
-            hedgeStats = { ...stats };
-            report();
-          }
-        : undefined,
-    ),
-    maxResolution: (HEDGES_MAX_SCALE / scaleDenominator(1)) * 1.0001,
-    renderBuffer: 60,
-    updateWhileInteracting: false,
-    style: createHedgeStyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe }),
-  });
+  const [hedgeTiles, hedgeWfs] = agriLayers('haies', HEDGES_MAX_SCALE, hedgeStyle, () => createHedgeSource(onHedgeProgress), onHedgeProgress);
   const layers = [
-    cropLayer,
-    hedgeLayer,
+    cropTiles,
+    cropWfs,
+    hedgeTiles,
+    hedgeWfs,
     // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés (par les
     // cultures, en dessous, quand elles le sont).
     buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff')),
