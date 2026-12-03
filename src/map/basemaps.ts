@@ -15,6 +15,8 @@ import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
 import { createDtm50StyleFunction } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
+import { annotateBuildings } from './dtm50/buildings.ts';
+import LayerGroup from 'ol/layer/Group.js';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
@@ -145,6 +147,8 @@ export function retryingVectorTileLoad(
    * une autre résolution (traits épaissis, détails manquants).
    */
   onFinalFailure?: () => void,
+  /** Traitement des objets d'une tuile décodée, avant affichage. */
+  postProcess?: (features: FeatureLike[]) => void,
 ): LoadFunction {
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
@@ -160,6 +164,7 @@ export function retryingVectorTileLoad(
               const features = buf.byteLength
                 ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
                 : [];
+              postProcess?.(features);
               vt.setFeatures(features);
               return;
             }
@@ -197,6 +202,12 @@ export interface Dtm50LayerOptions {
    * Web Mercator à 46,5° N ; la carte principale et l'export fournissent le leur.
    */
   scaleDenominator?: (resolution: number) => number;
+  /**
+   * Mètres de la projection de la vue par unité Web Mercator au centre (1 en Web Mercator,
+   * cos(latitude) en UTM). OpenLayers compare sinon une résolution UTM à celles de la grille
+   * Web Mercator et charge un niveau trop détaillé (et trop lourd) en zone UTM.
+   */
+  sourceResolutionFactor?: () => number;
   /** Effet loupe au-delà du 1:50 000 (carte principale) ; sans loupe, taille papier (export). */
   loupe?: boolean;
   onTileProgress?: (stats: ExportTileStats) => void;
@@ -207,40 +218,44 @@ export function scaleFromGroundResolution(groundMetersPerPx: number): number {
   return groundMetersPerPx / 0.00028;
 }
 
-/**
- * Fond « simili DTM50 » : tuiles vectorielles du Plan IGN dessinées avec la symbologie du
- * catalogue de représentation DTM50 (DGIWG 252-2), voir `dtm50/style.ts`.
- *
- * Les tuiles sont déclarées en 256 px (au lieu de 512) : la source charge ainsi le niveau
- * immédiatement plus détaillé, celui qui porte bâtiments, chemins et toponymes complets au
- * 1:50 000, sans changer la taille des symboles (fixée en millimètres papier par le style).
- */
-export function createDtm50Layer(options: Dtm50LayerOptions = {}): VectorTileLayer {
-  const scaleDenominator =
-    options.scaleDenominator ??
-    ((resolution: number) => scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180)));
-  const pixelRatio = options.pixelRatio ?? (() => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
-  const format = new MVT();
-  const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
-  const report = () => options.onTileProgress?.({ ...stats });
+/** En dessous de cette échelle, les bâtiments viennent du niveau de tuiles plus détaillé. */
+export const DTM50_BUILDINGS_MAX_SCALE = 150_000;
+
+interface Dtm50SourceSpec {
+  tileSize: number;
+  sourceResolutionFactor?: () => number;
+  format: MVT;
+  stats: ExportTileStats;
+  report: () => void;
+  exportMode: boolean;
+  postProcess?: (features: FeatureLike[]) => void;
+}
+
+function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
+  const { stats, report } = spec;
   const source = new VectorTileSource({
-    format,
+    format: spec.format,
     url: PLAN_IGN_TILES_URL,
-    tileGrid: createXYZ({ maxZoom: 18, tileSize: 256 }),
+    tileGrid: createXYZ({ maxZoom: 18, tileSize: spec.tileSize }),
     attributions: IGN_ATTRIBUTION_HTML,
-    zDirection: 0,
+    // Niveau le plus proche (en échelle logarithmique) de la résolution ramenée en Web Mercator.
+    zDirection: (target: number, high: number, low: number) => {
+      const t = target / (spec.sourceResolutionFactor?.() ?? 1);
+      return t > Math.sqrt(high * low) ? 1 : -1;
+    },
     transition: 0,
     tileLoadFunction: retryingVectorTileLoad(
-      format,
+      spec.format,
       report,
-      options.onTileProgress
+      spec.exportMode
         ? () => {
             stats.failed += 1;
           }
         : undefined,
+      spec.postProcess,
     ),
   });
-  if (options.onTileProgress) {
+  if (spec.exportMode) {
     source.on('tileloadstart', () => {
       stats.requested += 1;
       report();
@@ -255,35 +270,107 @@ export function createDtm50Layer(options: Dtm50LayerOptions = {}): VectorTileLay
       report();
     });
   }
-  const layer = new VectorTileLayer({
-    source,
+  return source;
+}
+
+/**
+ * Fond « simili DTM50 » : tuiles vectorielles du Plan IGN dessinées avec la symbologie du
+ * catalogue de représentation DTM50 (DGIWG 252-2), voir `dtm50/style.ts`. Deux couches :
+ *
+ * - la carte (toutes les couches IGN sauf les bâtiments) : tuiles déclarées en 256 px au lieu
+ *   de 512, pour charger au 1:50 000 le niveau qui porte chemins et toponymes complets, sans
+ *   changer la taille des symboles (fixée en millimètres papier par le style) ;
+ * - en dessous du 1:150 000, les bâtiments et la zone bâtie, lus seuls (128 px) dans le niveau
+ *   suivant, le seul qui contienne maisons, fermes, églises et châteaux d'eau, puis
+ *   sélectionnés selon les règles du catalogue (voir `dtm50/buildings.ts`). Placée sous la
+ *   carte, cette couche laisse routes et écritures passer par-dessus les bâtiments.
+ */
+export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup {
+  const scaleDenominator =
+    options.scaleDenominator ??
+    ((resolution: number) => scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180)));
+  const pixelRatio = options.pixelRatio ?? (() => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
+  const exportMode = Boolean(options.onTileProgress);
+  // Résolution limite des bâtiments détaillés (l'échelle est proportionnelle à la résolution).
+  const buildingsMaxResolution = DTM50_BUILDINGS_MAX_SCALE / scaleDenominator(1);
+  const buildingsActive = (resolution: number) => resolution <= buildingsMaxResolution;
+
+  const mainStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  const buildingStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  const report = () =>
+    options.onTileProgress?.({
+      requested: mainStats.requested + buildingStats.requested,
+      settled: mainStats.settled + buildingStats.settled,
+      failed: mainStats.failed + buildingStats.failed,
+    });
+
+  const main = new VectorTileLayer({
+    source: createDtm50Source({
+      tileSize: 256,
+      format: new MVT(),
+      stats: mainStats,
+      report,
+      exportMode,
+      sourceResolutionFactor: options.sourceResolutionFactor,
+    }),
     declutter: true,
-    background: '#ffffff',
-    visible: options.visible ?? true,
+    // Fond blanc porté par la couche des bâtiments quand elle est affichée (elle est dessous).
+    background: (resolution) => (buildingsActive(resolution) ? '' : '#ffffff'),
     preload: 0,
     renderBuffer: 120,
     style: createDtm50StyleFunction({
       pixelRatio,
       scaleDenominator,
       loupe: options.loupe,
+      role: 'main',
+      buildingsBelow: buildingsActive,
     }),
   });
+  const buildings = new VectorTileLayer({
+    source: createDtm50Source({
+      tileSize: 128,
+      sourceResolutionFactor: options.sourceResolutionFactor,
+      format: new MVT({ layers: ['bati_surf', 'bati_zone_surf'] }),
+      stats: buildingStats,
+      report,
+      exportMode,
+      postProcess: annotateBuildings,
+    }),
+    declutter: true,
+    background: '#ffffff',
+    maxResolution: buildingsMaxResolution * 1.0001,
+    preload: 0,
+    renderBuffer: 60,
+    style: createDtm50StyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe, role: 'buildings' }),
+  });
+  const group = new LayerGroup({ layers: [buildings, main], visible: options.visible ?? true });
   // Tuiles de motifs du catalogue : redessin une fois chargées.
-  void loadDtm50Assets().then(() => layer.changed());
-  return layer;
+  void loadDtm50Assets().then(() => refreshDtm50Basemap(group));
+  return group;
+}
+
+/** Redessine les couches du fond DTM50 (après chargement des polices ou des motifs). */
+export function refreshDtm50Basemap(group: BaseLayer): void {
+  if (group instanceof LayerGroup) group.getLayers().forEach((l) => l.changed());
+  else group.changed();
 }
 
 /** Résolue quand le Plan IGN vectoriel de la carte principale est prêt (rejetée sinon). */
 export let mainPlanIgnVectorReady: Promise<unknown> = Promise.resolve();
 
 export function createBasemaps(
-  options: { dtm50Scale?: (resolution: number) => number } = {},
+  options: { dtm50Scale?: (resolution: number) => number; dtm50SourceFactor?: () => number } = {},
 ): Record<BasemapId, BaseLayer> {
   const planVector = createPlanIgnVectorLayer({ visible: true });
   mainPlanIgnVectorReady = planVector.ready;
   return {
     'ign-plan-vecteur': planVector.layer,
-    dtm50: createDtm50Layer({ visible: false, scaleDenominator: options.dtm50Scale, loupe: true }),
+    dtm50: createDtm50Basemap({
+      visible: false,
+      scaleDenominator: options.dtm50Scale,
+      sourceResolutionFactor: options.dtm50SourceFactor,
+      loupe: true,
+    }),
     osm: new TileLayer({
       preload: 1,
       source: new XYZ({

@@ -22,6 +22,14 @@ import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
+import {
+  CHRISTIAN_BUILDINGS,
+  IN_BUILT_UP,
+  LANDMARK_BUILDINGS,
+  LARGER_THAN_SYMBOL,
+  ORDINARY_BUILDINGS,
+  VERY_LARGE,
+} from './buildings.ts';
 
 export interface Dtm50StyleOptions {
   /** Rapport de pixels du rendu (écran : `devicePixelRatio`, export : facteur de détail). */
@@ -34,6 +42,13 @@ export interface Dtm50StyleOptions {
    * symboles gardent leur taille papier à toutes les grandes échelles.
    */
   loupe?: boolean;
+  /**
+   * `main` : la carte (sans les bâtiments quand la couche des bâtiments est affichée dessous) ;
+   * `buildings` : seulement les bâtiments et la zone bâtie, lus dans le niveau plus détaillé.
+   */
+  role?: 'main' | 'buildings';
+  /** Couche `main` : vrai quand la couche des bâtiments est affichée sous elle. */
+  buildingsBelow?: (resolution: number) => boolean;
 }
 
 /** Agrandissement maximal de l'effet loupe (1:6 250 pour une carte au 1:50 000). */
@@ -118,7 +133,13 @@ function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stro
   return new Stroke({ color, width: width(ctx, wMm), lineDash: dash(ctx, pattern), lineJoin: 'round' });
 }
 
-function picto(ctx: Ctx, name: PictoName, zIndex = Z.point, atInterior = false): Style {
+function picto(
+  ctx: Ctx,
+  name: PictoName,
+  zIndex: number = Z.point,
+  atInterior = false,
+  declutterMode: 'obstacle' | 'none' = 'obstacle',
+): Style {
   const { canvas, anchor } = getPicto(name, ctx.pr, ctx.k);
   return new Style({
     zIndex,
@@ -127,9 +148,41 @@ function picto(ctx: Ctx, name: PictoName, zIndex = Z.point, atInterior = false):
       img: canvas,
       scale: 1 / ctx.pr,
       anchor,
-      declutterMode: 'obstacle',
+      // `none` : dessiné avec la couche (sous les routes de la carte), hors du tri des écritures.
+      declutterMode,
     }),
   });
+}
+
+/**
+ * Bâtiments (couche détaillée) selon le catalogue : hors zone bâtie, carré de 0,5 mm (PO_7188)
+ * ou forme réelle s'il est plus grand (PO_7173) ; dans la zone bâtie, seulement les bâtiments
+ * remarquables et les très grands (§ 2.2.1.1). Retourne `undefined` pour les objets de
+ * `bati_surf` qui ne sont pas des bâtiments (serres, cimetières, terrains de sport…).
+ */
+function buildingStyles(
+  ctx: Ctx,
+  symbo: string,
+  inBuiltUp: boolean,
+  larger: boolean,
+  veryLarge: boolean,
+): Style[] | null | undefined {
+  const landmark = LANDMARK_BUILDINGS.has(symbo);
+  if (!landmark && !ORDINARY_BUILDINGS.has(symbo)) return undefined;
+  if (ctx.s > 110_000) return null;
+  if (inBuiltUp && !landmark && !veryLarge) return null;
+  // Symboles ponctuels propres : château d'eau (P00142), moulin ou tour (P00144), monument (P00136).
+  if (symbo === 'CHATEAU_EAU_SURF') return [picto(ctx, 'waterTower', Z.point, true)];
+  if (symbo === 'TOUR_MOULIN_SURF') return [picto(ctx, 'windmill', Z.point, true)];
+  if (symbo === 'MONUMENT_SURF' || symbo === 'ARC_TRIOMPHE_SURF') return [picto(ctx, 'monument', Z.point, true)];
+  const christian = CHRISTIAN_BUILDINGS.has(symbo);
+  if (!larger) {
+    // P00075 (croix sur carré de 0,5 mm) pour un édifice chrétien, sinon P00050.
+    return [picto(ctx, christian ? 'church' : 'building', Z.building, true, christian ? 'obstacle' : 'none')];
+  }
+  const out = [area(DTM50.black, Z.building)];
+  if (christian) out.push(picto(ctx, 'church', Z.point, true));
+  return out;
 }
 
 /** Point intérieur d'une surface des tuiles (pour y poser un pictogramme). */
@@ -585,6 +638,8 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   // routier_ponc
   BARRIERE: { picto: 'gate', maxScale: 40_000 },
   PEAGE_PONC: { picto: 'checkpoint', maxScale: 150_000 },
+  // Stèle : monument commémoratif (PO_0985, P00136).
+  STELE: { picto: 'monument', maxScale: 60_000 },
 };
 
 /** Styles géométriques (hors textes) d'un objet, ou `null` s'il n'est pas représenté. */
@@ -701,6 +756,15 @@ function geometryStyles(
     }
 
     case 'oro_lin':
+      // Levée de terre : remblai sans voie (PO_1775), P00067 de 0,8 mm tous les 1,5 mm.
+      if (symbo === 'LEVEE') {
+        return s <= 75_000
+          ? [
+              line(ctx, DTM50.brown, 0.15, Z.talus),
+              marks(ctx, { kind: 'tick', color: DTM50.brown, spacing: 1.5, offset: 0.75, length: 0.8, lw: 0.15 }, Z.talus),
+            ]
+          : null;
+      }
       if (symbo !== 'TALUS' || s > 60_000) return null;
       return [
         line(ctx, DTM50.brown, 0.15, Z.talus),
@@ -1227,12 +1291,29 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
       cacheKey = scaleKey;
     }
     const layer = String(feature.get('layer') ?? '');
+    const role = options.role ?? 'main';
+    const buildingLayer = layer === 'bati_surf' || layer === 'bati_zone_surf';
+    if (role === 'buildings' && !buildingLayer) return undefined;
+    if (role === 'main' && buildingLayer && options.buildingsBelow?.(resolution)) return undefined;
     if (layer.startsWith('toponyme_')) return labelStyle(ctx, layer, feature) ?? undefined;
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return spotStyle(ctx, feature, symbo) ?? undefined;
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
-    const key = `${layer}|${symbo}|${nature}|${geomType}`;
+    let key = `${layer}|${symbo}|${nature}|${geomType}`;
+    if (role === 'buildings' && layer === 'bati_surf') {
+      const inBuiltUp = feature.get(IN_BUILT_UP) === true;
+      const larger = feature.get(LARGER_THAN_SYMBOL) === true;
+      const veryLarge = feature.get(VERY_LARGE) === true;
+      key += `|${inBuiltUp}|${larger}|${veryLarge}`;
+      let cached = cache.get(key);
+      if (cached === undefined) {
+        const b = buildingStyles(ctx, symbo, inBuiltUp, larger, veryLarge);
+        cached = b === undefined ? geometryStyles(ctx, layer, symbo, nature, geomType) : b;
+        cache.set(key, cached);
+      }
+      return cached ?? undefined;
+    }
     let styles = cache.get(key);
     if (styles === undefined) {
       styles = geometryStyles(ctx, layer, symbo, nature, geomType);
