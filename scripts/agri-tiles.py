@@ -75,23 +75,23 @@ def latest_entries(name: str) -> list[str]:
     """Dernière édition GeoPackage de chaque zone, d'après les pages du flux Atom."""
     spec = DATASETS[name]
     seen: dict[str, tuple[tuple, str]] = {}
-    found_any = set()
-    for page in range(1, 200):
-        try:
-            text = fetch_text(FEED.format(resource=spec["resource"], page=page))
-        except Exception as err:  # page au-delà de la dernière, ou erreur
-            log(f"  page {page} : {err}")
+    # Flux Atom paginé par 10 (`gpf_dl:pagecount`), du plus ancien au plus récent : les
+    # éditions GeoPackage ne sont que sur les dernières pages, il faut tout parcourir.
+    page, pagecount = 1, None
+    while pagecount is None or page <= pagecount:
+        text = fetch_text(FEED.format(resource=spec["resource"], page=page))
+        if pagecount is None:
+            m = re.search(r'pagecount="(\d+)"', text)
+            pagecount = int(m.group(1)) if m else 200
+            log(f"  {spec['resource']} : {pagecount} pages")
+        if "<entry" not in text:
             break
-        matches = {m.group(0): m for m in spec["entry"].finditer(text)}
-        new = set(matches) - found_any
-        if not new:
-            break
-        found_any |= new
-        for entry, m in matches.items():
+        for m in spec["entry"].finditer(text):
             major, minor, _crs, zone, date = m.groups()
             key = (date, int(major), int(minor))
             if zone not in seen or key > seen[zone][0]:
-                seen[zone] = (key, entry)
+                seen[zone] = (key, m.group(0))
+        page += 1
     entries = [entry for _, entry in sorted(seen.values(), key=lambda v: v[1])]
     if not entries:
         sys.exit(f"Aucune édition GeoPackage trouvée pour {spec['resource']}.")
