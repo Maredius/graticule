@@ -89,18 +89,21 @@ Le gabarit **Carte militaire** reproduit la présentation des cartes topographiq
 
 | Zone | Contenu |
 | --- | --- |
-| **Bandeau supérieur** | Pays ou région, échelle, nom de la feuille, édition, série, numéro de feuille, mention de protection (« NON PROTÉGÉ » par défaut, répétée en pied de feuille). |
-| **Cadre** | Filet noir, coordonnées géographiques des quatre angles, graduations en minutes (ou secondes) le long du filet, étiquettes du quadrillage UTM façon NGA (deux chiffres principaux, valeur complète `⁴24 000m E.` sur la première ligne). |
-| **Légende** | Producteur, date des informations, légende des objets dessinés. |
-| **Échelles** | Échelles graphiques en kilomètres, miles terrestres et milles nautiques (talon subdivisé), équidistance des courbes, unité des altitudes. |
+| **Bandeau supérieur** | Pays ou région (nom de série), « CARTE TOPOGRAPHIQUE » et échelle à gauche ; nom de la feuille au centre ; édition, série et numéro de feuille à droite. |
+| **Mention de protection** | Aucune pour « NON PROTÉGÉ » (valeur par défaut). Une mention de diffusion restreinte s'inscrit en bas à droite ; une classification (confidentiel et au-delà) en haut à droite et en bas à droite, en brun-rouge comme le prévoit la DTM50. |
+| **Cadre** | Filet noir, coordonnées géographiques des quatre angles, graduations à la minute qui chevauchent le filet et valeurs toutes les 5′ (10′ au 1:100 000), étiquettes du quadrillage UTM façon NGA (deux chiffres principaux, valeur complète `⁴24 000m E.` sur la première ligne), longueur d'une seconde de latitude et de longitude sur les quatre côtés. |
+| **Légende** | Note de publication (mois et année, producteur, producteur des données), date des informations, légende des objets dessinés. |
+| **Échelles** | Échelles graphiques en kilomètres, miles terrestres et milles nautiques (talon subdivisé), note de vérification de l'échelle d'impression, unité des altitudes puis équidistance des courbes. |
 | **Notes géodésiques** | Ellipsoïde, système géodésique, projection, carroyage, référence altimétrique. |
 | **Déclinaison** | Diagramme NG / Nq / Nm (modèle **WMM 2025**) avec arcs, valeurs en degrés et en millièmes OTAN, convergence des méridiens, variation annuelle, règles de conversion gisement ↔ azimut magnétique. Les angles trop faibles sont exagérés et signalés comme tels. |
 | **Référence de carroyage** | Encadré façon NGA : exemple de carré de 1 000 m, identification des carrés de 100 000 m et de leurs limites (notation `⁵³00`), désignation de zone, mode opératoire de lecture à 100 m (ou 10 m) avec exemples. |
-| **Guide des pentes** | Abaque trapézoïdal (écarts AB entre deux courbes et AC entre deux courbes maîtresses), en pourcentages et en degrés, calculé d'après l'équidistance et l'échelle. |
+| **Guide des pentes** | Abaque de 5 % (2,9°) à 15 % (8,5°) sur 6 courbes (écarts AB entre deux courbes et AC entre deux courbes maîtresses), calculé d'après l'équidistance et l'échelle, avec le rappel du système géodésique (WGS 84) en dessous. |
 | **Guide des altitudes** | Teintes haut / moyen / bas, limites entre classes, points cotés, quadrillage de 10 km, calculés à partir d'un modèle numérique de terrain. |
-| **Schéma des limites** | Frontières, régions et départements (ou équivalents) issus d'OpenStreetMap, avec le nom de chaque zone inscrit en son centre. |
+| **Schéma des limites** | Frontières, régions et départements (ou équivalents) issus d'OpenStreetMap, avec le nom de chaque zone inscrit en son centre et la note de non-garantie des limites en dessous. |
 | **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante. |
 | **Notes** | Avertissements libres et sources. |
+
+L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes et leur placement, en français. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
 
 Chaque élément peut être désactivé. Quand la largeur manque (petits formats), les blocs les moins prioritaires sont retirés automatiquement et les notes passent sous la légende.
 
@@ -163,7 +166,7 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 - **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
 - **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
 - **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
-- **Polices PDF** : les textes utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée. Les polices d'étiquette Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier. Les caractères hors du jeu Windows-1252 sont remplacés.
+- **Polices PDF** : l'habillage militaire est composé en Roboto Condensed, incorporée au PDF. Les autres textes (étiquettes, gabarit standard) utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée : Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier, et les caractères hors du jeu Windows-1252 sont remplacés.
 
 ---
 
@@ -230,6 +233,7 @@ src/
 │   ├── grid-engine.ts            Carroyage MGRS / UTM / WGS84
 │   ├── carto-furniture.ts        Flèche du Nord, légende, cartouche (gabarit standard)
 │   ├── military-marginalia.ts    Habillage militaire (primitives en mm, peinture Canvas)
+│   ├── margin-fonts.ts           Police étroite de l'habillage (aperçu et PDF)
 │   ├── mtm-index.ts              Découpage MGCP Topographic Map (DTM50)
 │   └── margin-data.ts            Altitudes (Terrain Tiles) et limites (Overpass), caches
 ├── export/

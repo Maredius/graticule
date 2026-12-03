@@ -39,6 +39,7 @@ import {
   filterHiddenLegendEntries,
 } from '../layout/carto-furniture.ts';
 import { buildMilitaryMarginalia, createSheetTransforms } from '../layout/military-marginalia.ts';
+import { loadMarginFonts, marginFontsForPdf } from '../layout/margin-fonts.ts';
 import type { MtmSheet } from '../layout/mtm-index.ts';
 import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
 import {
@@ -900,6 +901,11 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     throwIfAborted(abortSignal);
   }
 
+  // Police étroite de l'habillage militaire : chargée avant la mesure des textes, puis
+  // incorporée au PDF pour que les largeurs calculées correspondent au rendu.
+  const marginFonts =
+    template.template === 'military' && (await loadMarginFonts()) ? await marginFontsForPdf() : null;
+
   // Habillage hors-cadre du gabarit militaire, calculé ici (mesure des textes, WMM, MGRS)
   const marginalia =
     template.template === 'military'
@@ -938,6 +944,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     sheetTemplate: template.template,
     neatlineInMarginalia: Boolean(mtm),
     marginalia,
+    marginFonts,
     mapWidthMm,
     mapHeightMm,
     formatScale,

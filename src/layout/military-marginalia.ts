@@ -16,6 +16,7 @@ import type { LegendEntry } from './carto-furniture.ts';
 import { formatScaleDenominator } from './paper-math.ts';
 import type { MtmSheet } from './mtm-index.ts';
 import type { MarginData } from './margin-data.ts';
+import { MARGIN_FONT_FAMILY } from './margin-fonts.ts';
 
 // ============================================================================
 // Primitives
@@ -52,6 +53,8 @@ export interface MgText {
   color?: string;
   /** Halo clair sous le texte (lisibilité sur le fond cartographique) */
   halo?: string;
+  /** Rotation en degrés, sens trigonométrique (texte le long d'un bord vertical). */
+  rot?: number;
 }
 
 export interface MgCircle {
@@ -71,17 +74,18 @@ export type MgPrim = MgPath | MgText | MgCircle;
 export const PT_TO_MM = 25.4 / 72;
 
 // ============================================================================
-// Mesure du texte (Helvetica / Times, identique aux polices PDF standard)
+// Mesure du texte : police étroite de l'habillage (identique à l'aperçu et au PDF)
 // ============================================================================
 
 let measureCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
 
 function getMeasureCtx(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
   if (measureCtx) return measureCtx;
-  if (typeof OffscreenCanvas !== 'undefined') {
-    measureCtx = new OffscreenCanvas(8, 8).getContext('2d');
-  } else if (typeof document !== 'undefined') {
+  // Canvas du document de préférence : il voit les polices chargées dans `document.fonts`.
+  if (typeof document !== 'undefined') {
     measureCtx = document.createElement('canvas').getContext('2d');
+  } else if (typeof OffscreenCanvas !== 'undefined') {
+    measureCtx = new OffscreenCanvas(8, 8).getContext('2d');
   }
   return measureCtx;
 }
@@ -90,7 +94,7 @@ export function cssFontFor(t: Pick<MgText, 'font' | 'bold' | 'italic'>, px: numb
   const family =
     t.font === 'serif'
       ? '"Times New Roman", Times, "Liberation Serif", serif'
-      : 'Helvetica, Arial, "Liberation Sans", sans-serif';
+      : `"${MARGIN_FONT_FAMILY}", "Roboto Condensed", "Arial Narrow", sans-serif`;
   return `${t.italic ? 'italic ' : ''}${t.bold ? '700' : '400'} ${px}px ${family}`;
 }
 
@@ -238,6 +242,8 @@ const INK = '#1a1a1a';
 const INK_SOFT = '#3d3d3d';
 const RED = '#b3261e';
 const BROWN = '#8a4b14';
+/** « Dk-Brown 1815 » (brun-rouge) de la DTM50 : classification, système géodésique. */
+const DK_BROWN = '#7c2529';
 
 // ============================================================================
 // Outils géodésiques
@@ -461,11 +467,15 @@ function drawGraticuleTicks(p: Painter, ctx: MarginaliaContext, e: NeatEdges): v
     const span = Math.abs(samples[samples.length - 1].v - samples[0].v);
     if (span <= 0) continue;
     const degPerMm = span / lenMm;
-    const tickStep = ANGLE_STEPS_DEG.find((s) => s / degPerMm >= 5.5 * fs) ?? 10;
-    const labelStep =
-      ANGLE_STEPS_DEG.find(
-        (s) => s >= tickStep * 3 && Math.abs(s / tickStep - Math.round(s / tickStep)) < 1e-6 && s / degPerMm >= 24 * fs,
-      ) ?? tickStep * 5;
+    // Coupure MTM (DTM50 § 3.3.1.5.1) : graduations à la minute, valeurs toutes les 5′ au
+    // 1:50 000 et toutes les 10′ au 1:100 000. Cadre libre : pas adapté à la longueur du bord.
+    const dtm = Boolean(ctx.mtm);
+    const tickStep = dtm ? 1 / 60 : (ANGLE_STEPS_DEG.find((s) => s / degPerMm >= 5.5 * fs) ?? 10);
+    const labelStep = dtm
+      ? (ctx.config.scaleDenominator >= 100000 ? 10 : 5) / 60
+      : (ANGLE_STEPS_DEG.find(
+          (s) => s >= tickStep * 3 && Math.abs(s / tickStep - Math.round(s / tickStep)) < 1e-6 && s / degPerMm >= 24 * fs,
+        ) ?? tickStep * 5);
 
     for (let i = 1; i < samples.length; i++) {
       const s0 = samples[i - 1];
@@ -484,9 +494,17 @@ function drawGraticuleTicks(p: Painter, ctx: MarginaliaContext, e: NeatEdges): v
 
         const isLabel = Math.abs(val / labelStep - Math.round(val / labelStep)) < 1e-6;
         const len = (isLabel ? 2.6 : 1.4) * fs;
-        p.line([[x, y], [x + d.inward[0] * len, y + d.inward[1] * len]], isLabel ? 0.25 : 0.18);
+        if (dtm) {
+          // Les graduations géographiques chevauchent le filet (petite partie à l'intérieur),
+          // ce qui les distingue des amorces du quadrillage UTM, entièrement extérieures.
+          const inLen = (isLabel ? 1.1 : 0.7) * fs;
+          const outLen = (isLabel ? 1.9 : 1.2) * fs;
+          p.line([[x - d.inward[0] * outLen, y - d.inward[1] * outLen], [x + d.inward[0] * inLen, y + d.inward[1] * inLen]], isLabel ? 0.25 : 0.18);
+        } else {
+          p.line([[x, y], [x + d.inward[0] * len, y + d.inward[1] * len]], isLabel ? 0.25 : 0.18);
+        }
         if (isLabel) {
-          const off = len + 0.6 * fs;
+          const off = (dtm ? 1.1 * fs : len) + 0.6 * fs;
           p.text(x + d.inward[0] * off, y + d.inward[1] * off, formatTickAngle(val, labelStep), 5.2, {
             align: d.side === 'left' ? 'left' : d.side === 'right' ? 'right' : 'center',
             base: d.side === 'top' ? 'top' : d.side === 'bottom' ? 'bottom' : 'middle',
@@ -599,6 +617,52 @@ function drawGridNeatLabels(p: Painter, ctx: MarginaliaContext, e: NeatEdges, st
   }
 }
 
+/** Longueur (m) d'une seconde de latitude et de longitude à la latitude `lat` (WGS 84). */
+function secondLengths(lat: number): { lat: number; lon: number } {
+  const f = lat * DEG;
+  const mPerDegLat = 111132.954 - 559.822 * Math.cos(2 * f) + 1.175 * Math.cos(4 * f);
+  const mPerDegLon = 111412.84 * Math.cos(f) - 93.5 * Math.cos(3 * f);
+  return { lat: mPerDegLat / 3600, lon: mPerDegLon / 3600 };
+}
+
+/**
+ * Notes d'équivalence (DTM50 § 3.3.1.6) sur les quatre côtés du filet : longueur d'une
+ * seconde de latitude (côtés est et ouest, texte vertical) et de longitude (nord et sud).
+ */
+function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
+  const s = ctx.mtm?.sheet;
+  if (!s || e.left.length < 2 || e.top.length < 2) return;
+  const fs = p.fs;
+  const pt = 4.6;
+  const capH = pt * PT_TO_MM * fs * 0.72;
+  const fmt = (v: number) => v.toFixed(1).replace('.', ',');
+  const midLat = (s.north + s.south) / 2;
+  const latTxt = `1″ DE LATITUDE = ${fmt(secondLengths(midLat).lat)} M`;
+  // Largeur occupée par les étiquettes du quadrillage le long des bords est et ouest
+  const gridLabW = 2.1 * fs + p.w('00', 7.2, { bold: true });
+  const latW = p.w(latTxt, pt);
+
+  const lMid = e.left[Math.floor(e.left.length / 2)];
+  const rMid = e.right[Math.floor(e.right.length / 2)];
+  // Ouest : texte montant, glyphes vers l'extérieur de la feuille
+  p.text(lMid[0] - gridLabW - 1.2 * fs, lMid[1] + latW / 2, latTxt, pt, { rot: 90, color: INK_SOFT });
+  // Est : texte descendant
+  p.text(rMid[0] + gridLabW + 1.2 * fs, rMid[1] - latW / 2, latTxt, pt, { rot: -90, color: INK_SOFT });
+
+  const gridLabH = 2 * fs + 7.2 * PT_TO_MM * fs;
+  const at = (pts: MmPt[], t: number) => pts[Math.min(pts.length - 1, Math.round(t * (pts.length - 1)))];
+  const top = at(e.top, 0.75);
+  const topY = Math.min(...e.top.map((q) => q[1])) - gridLabH - 0.8 * fs;
+  if (topY - capH > 12.6 * fs) {
+    p.text(top[0], topY, `1″ DE LONGITUDE = ${fmt(secondLengths(s.north).lon)} M`, pt, { align: 'center', color: INK_SOFT });
+  }
+  const bottom = at(e.bottom, 0.75);
+  const botY = Math.max(...e.bottom.map((q) => q[1])) + gridLabH + 0.8 * fs + capH;
+  if (botY < ctx.sheet.mapTopMm + ctx.sheet.mapHeightMm + 10 * fs) {
+    p.text(bottom[0], botY, `1″ DE LONGITUDE = ${fmt(secondLengths(s.south).lon)} M`, pt, { align: 'center', color: INK_SOFT });
+  }
+}
+
 // ============================================================================
 // 2. Bandeau supérieur et pied de feuille
 // ============================================================================
@@ -613,6 +677,17 @@ function sheetIdentity(ctx: MarginaliaContext): Array<[string, string]> {
   return out;
 }
 
+/**
+ * Mention de protection (DTM50 § 3.2) : aucune pour une carte non protégée ; mention de
+ * diffusion restreinte en bas à droite seulement ; classification (confidentiel et au-delà)
+ * en haut à droite et en bas à droite. Toujours en brun-rouge (« Dk-Brown 1815 »).
+ */
+function classificationOf(ctx: MarginaliaContext): { text: string; classified: boolean } | null {
+  const t = ctx.config.milClassification.trim().toUpperCase();
+  if (!t || /^(NON[\s-]*PROT[ÉE]G[ÉE]|NON[\s-]*CLASSIFI[ÉE]E?|UNCLASSIFIED|NP)$/.test(t)) return null;
+  return { text: t, classified: /SECRET|CONFIDENTI/.test(t) };
+}
+
 function drawHeader(p: Painter, ctx: MarginaliaContext): void {
   const { config: cfg, sheet } = ctx;
   const fs = p.fs;
@@ -620,19 +695,17 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
   const R = sheet.mapLeftMm + sheet.mapWidthMm;
   const yBase = 9.5 * fs;
 
-  const classification = cfg.milClassification.trim().toUpperCase();
-  if (classification) {
-    p.text(sheet.widthMm / 2, 2.6 * fs, classification, 7, { align: 'center', base: 'top', bold: true, color: RED });
-  }
-
-  // Gauche : pays / région + échelle
+  // Gauche : nom de la série (pays / région), nom du produit et échelle (DTM50 § 3.1.2)
   const country = cfg.milCountry.trim().toUpperCase();
   const scaleTxt = formatScaleDenominator(cfg.scaleDenominator).replace(' : ', ':');
   let x = L;
   if (country) {
     p.text(x, yBase, country, 9, { bold: true, base: 'alphabetic' });
-    x += p.w(country, 9, { bold: true }) + 3 * fs;
+    x += p.w(country, 9, { bold: true }) + 2.4 * fs;
   }
+  const product = 'CARTE TOPOGRAPHIQUE';
+  p.text(x, yBase, product, 7, { base: 'alphabetic' });
+  x += p.w(product, 7) + 2.4 * fs;
   p.text(x, yBase, scaleTxt, 9, { bold: true, base: 'alphabetic' });
   const leftEnd = x + p.w(scaleTxt, 9, { bold: true });
 
@@ -647,13 +720,22 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
     xr -= p.w(lab, 5.5) + 4 * fs;
   }
 
-  // Centre : nom de la feuille (romain gras espacé, réduit si nécessaire)
+  // Classification : centrée entre le nom de la feuille et l'édition (réserve la place)
+  const cls = classificationOf(ctx);
+  const clsW = cls?.classified ? p.w(cls.text, 7, { bold: true }) + 6 * fs : 0;
+
+  // Centre : nom de la feuille (linéale étroite grasse, espacée, réduite si nécessaire)
   const title = (cfg.mapTitle.trim() || 'SANS TITRE').toUpperCase();
   const spaced = title.split(' ').map((w) => w.split('').join(' ')).join('   ');
-  const room = Math.max(30 * fs, 2 * Math.min(sheet.widthMm / 2 - leftEnd, xr - sheet.widthMm / 2) - 6 * fs);
-  let pt = 22;
-  while (pt > 9 && p.w(spaced, pt, { font: 'serif', bold: true }) > room) pt -= 1;
-  p.text(sheet.widthMm / 2, 12 * fs, spaced, pt, { font: 'serif', bold: true, align: 'center', base: 'alphabetic' });
+  const room = Math.max(30 * fs, 2 * Math.min(sheet.widthMm / 2 - leftEnd, xr - clsW - sheet.widthMm / 2) - 6 * fs);
+  let pt = 24;
+  while (pt > 9 && p.w(spaced, pt, { bold: true }) > room) pt -= 1;
+  p.text(sheet.widthMm / 2, 12 * fs, spaced, pt, { bold: true, align: 'center', base: 'alphabetic' });
+
+  if (cls?.classified) {
+    const titleRight = sheet.widthMm / 2 + p.w(spaced, pt, { bold: true }) / 2;
+    p.text((titleRight + xr) / 2, yBase, cls.text, 7, { bold: true, align: 'center', base: 'alphabetic', color: DK_BROWN });
+  }
 }
 
 function drawFooter(p: Painter, ctx: MarginaliaContext): void {
@@ -663,28 +745,30 @@ function drawFooter(p: Painter, ctx: MarginaliaContext): void {
   const L = sheet.mapLeftMm;
   const R = sheet.mapLeftMm + sheet.mapWidthMm;
 
+  // Bandeau inférieur (DTM50 § 3.1.4) : nom, pays, feuille, série, édition
+  const num = sheetNumberOf(ctx);
   const parts = [
     [cfg.mapTitle.trim().toUpperCase(), cfg.milCountry.trim().toUpperCase()].filter(Boolean).join(', '),
-    sheetNumberOf(ctx),
-    cfg.milSeries.trim(),
+    num ? `FEUILLE ${num}` : '',
+    cfg.milSeries.trim() ? `SÉRIE ${cfg.milSeries.trim()}` : '',
     cfg.milEdition.trim() ? `ÉDITION ${cfg.milEdition.trim()}` : '',
   ].filter(Boolean);
   const leftTxt = parts.join('   ');
   p.text(L, y, leftTxt, 7.5, { bold: true, base: 'alphabetic' });
   const leftEnd = L + p.w(leftTxt, 7.5, { bold: true });
 
-  const classification = cfg.milClassification.trim().toUpperCase();
-  let centerHalf = 0;
-  if (classification) {
-    p.text(sheet.widthMm / 2, y, classification, 7, { align: 'center', base: 'alphabetic', bold: true, color: RED });
-    centerHalf = p.w(classification, 7, { bold: true }) / 2 + 4 * fs;
+  // Mention de protection ou classification : en bas à droite, brun-rouge
+  const cls = classificationOf(ctx);
+  let right = R;
+  if (cls) {
+    p.text(R, y, cls.text, 7, { align: 'right', base: 'alphabetic', bold: true, color: DK_BROWN });
+    right = R - p.w(cls.text, 7, { bold: true }) - 5 * fs;
   }
 
   const d = ctx.date;
   const dateTxt = `Édité le ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()} — Graticule`;
-  const rightStart = classification ? sheet.widthMm / 2 + centerHalf : leftEnd + 6 * fs;
-  const maxW = Math.max(20 * fs, R - rightStart);
-  p.text(R, y, truncateToWidth(dateTxt, 5.5 * fs, maxW), 5.5, { align: 'right', base: 'alphabetic', color: INK_SOFT });
+  const maxW = Math.max(20 * fs, right - leftEnd - 6 * fs);
+  p.text(right, y, truncateToWidth(dateTxt, 5.5 * fs, maxW), 5.5, { align: 'right', base: 'alphabetic', color: INK_SOFT });
 }
 
 // ============================================================================
@@ -705,6 +789,14 @@ function blockTitle(p: Painter, x: number, y: number, w: number, s: string): num
 }
 
 // ----- Légende + producteur ---------------------------------------------------
+
+/** Producteur des données du fond, déduit de ses crédits (note de publication). */
+function dataProducerOf(credits: string): string {
+  const out: string[] = [];
+  if (/IGN/i.test(credits)) out.push('l’IGN');
+  if (/OpenStreetMap|OSM/i.test(credits)) out.push('les contributeurs d’OpenStreetMap');
+  return out.join(' et ');
+}
 
 function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => boolean): MarginBlock {
   const fs = p.fs;
@@ -727,12 +819,20 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
     width: 50 * fs,
     draw: (x, y, w, h) => {
       let cy = y;
+      // Note de publication (DTM50 § 3.1.7.1) : date, producteur, producteur des données
       const issuer = cfg.mapIssuer.trim();
+      const d = ctx.date;
+      const when = `${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+      p.text(x, cy, issuer ? `Préparé et publié en ${when} par` : `Préparé et publié en ${when}`, 5.2, { base: 'top', italic: true, color: INK_SOFT });
+      cy += 5.2 * PT_TO_MM * fs + 0.6 * fs;
       if (issuer) {
-        p.text(x, cy, 'Préparé et publié par', 5.2, { base: 'top', italic: true, color: INK_SOFT });
-        cy += 5.2 * PT_TO_MM * fs + 0.6 * fs;
         p.text(x, cy, truncateToWidth(issuer.toUpperCase(), 6.4 * fs, w, { bold: true }), 6.4, { base: 'top', bold: true });
-        cy += 6.4 * PT_TO_MM * fs + 0.8 * fs;
+        cy += 6.4 * PT_TO_MM * fs + 0.6 * fs;
+      }
+      const dataProducer = dataProducerOf(ctx.basemapCredits);
+      if (dataProducer) {
+        p.text(x, cy, truncateToWidth(`à partir de données produites par ${dataProducer}`, 5.2 * fs, w, { italic: true }), 5.2, { base: 'top', italic: true, color: INK_SOFT });
+        cy += 5.2 * PT_TO_MM * fs + 0.8 * fs;
       }
       const info = cfg.milInfoDate.trim();
       if (info) {
@@ -922,13 +1022,29 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         }
       }
 
-      cy += 0.6 * fs;
+      // Note de vérification de l'échelle d'impression (DTM50 § 3.3.2.3)
+      if (cfg.milBlocks.scaleBars) {
+        const cm = (10000 / scale) * 100;
+        const cmTxt = Number.isInteger(cm) ? String(cm) : cm.toFixed(1).replace('.', ',');
+        const verif = `POUR VÉRIFIER QUE LA CARTE EST IMPRIMÉE À LA BONNE ÉCHELLE : 10 000 M (10 CARRÉS DU QUADRILLAGE) DOIVENT MESURER EXACTEMENT ${cmTxt} CM, HORIZONTALEMENT ET VERTICALEMENT.`;
+        const vLh = 4.2 * PT_TO_MM * fs + 0.35 * fs;
+        for (const l of wrapText(verif, 4.2 * fs, Math.min(w, barsW + 6 * fs))) {
+          p.text(x + w / 2, cy, l, 4.2, { align: 'center', base: 'top', color: INK_SOFT });
+          cy += vLh;
+        }
+        cy += 0.6 * fs;
+      }
+
+      // Unité des altitudes, puis équidistance juste en dessous (DTM50 § 3.3.3 et 3.3.4)
+      cy += 0.4 * fs;
+      p.text(x + w / 2, cy, 'ALTITUDES EN MÈTRES', 5.6, { bold: true, align: 'center', base: 'top', color: RED });
+      cy += 5.6 * PT_TO_MM * fs + 0.8 * fs;
       if (cfg.milContourInterval > 0) {
         p.text(x + w / 2, cy, `ÉQUIDISTANCE DES COURBES : ${cfg.milContourInterval} MÈTRES`, 6.2, { bold: true, align: 'center', base: 'top', color: BROWN });
-        cy += 6.2 * PT_TO_MM * fs + 0.8 * fs;
+        cy += 6.2 * PT_TO_MM * fs + 1.6 * fs;
+      } else {
+        cy += 0.8 * fs;
       }
-      p.text(x + w / 2, cy, 'ALTITUDES EN MÈTRES', 5.6, { bold: true, align: 'center', base: 'top', color: RED });
-      cy += 5.6 * PT_TO_MM * fs + 1.6 * fs;
 
       if (!showGeo) return;
       const proj = ctx.projection;
@@ -1320,7 +1436,26 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
 
 // ----- Guide des pentes (façon NGA) ---------------------------------------------
 
-function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null {
+/** Hauteur réservée au rappel du système géodésique sous le guide des pentes. */
+function datumNoteHeight(fs: number): number {
+  return (4.2 + 12) * PT_TO_MM * fs + 2.4 * fs;
+}
+
+/**
+ * Rappel du système géodésique horizontal (DTM50 § 3.3.1.2) : en gros caractères brun-rouge,
+ * en bas à droite, sous le guide des pentes.
+ */
+function drawDatumNote(p: Painter, x: number, bottom: number, w: number): void {
+  const fs = p.fs;
+  p.text(x + w / 2, bottom, 'WGS 84', 12, { bold: true, align: 'center', base: 'bottom', color: DK_BROWN });
+  p.text(x + w / 2, bottom - 12 * PT_TO_MM * fs - 0.5 * fs, 'SYSTÈME GÉODÉSIQUE', 4.2, { bold: true, align: 'center', base: 'bottom', color: DK_BROWN });
+}
+
+/**
+ * Guide des pentes (DTM50 § 3.3.5) : 11 lignes de 5 % (2,9°) à 15 % (8,5°) et 6 verticales
+ * couvrant 6 courbes (5 équidistances), calculé d'après l'échelle et l'équidistance.
+ */
+function makeSlopeBlock(p: Painter, ctx: MarginaliaContext, withDatum: boolean): MarginBlock | null {
   const cfg = ctx.config;
   if (!(cfg.milContourInterval > 0)) return null;
   const fs = p.fs;
@@ -1328,27 +1463,27 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null 
   const scale = cfg.scaleDenominator;
   /** Écart papier (mm) entre deux courbes maîtresses (5 équidistances) pour une pente en %. */
   const widthAC = (pct: number) => ((5 * CI) / (pct / 100) / scale) * 1000;
-  const candidates = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100];
+  const rows = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  const graphW = widthAC(rows[0]);
+  const tooWide = graphW > 90 * fs;
+  const width = Math.max(40 * fs, tooWide ? 40 * fs : graphW + 14 * fs);
 
   return {
     id: 'slope',
     dropRank: 6,
-    width: 40 * fs,
+    width,
     draw: (x, y, w, h) => {
+      if (withDatum) {
+        drawDatumNote(p, x, y + h, w);
+        h -= datumNoteHeight(fs);
+      }
       let cy = blockTitle(p, x, y, w, 'GUIDE DES PENTES');
       p.text(x + 1 * fs, cy, 'POURCENTAGE', 3.8, { base: 'top' });
       p.text(x + w - 1 * fs, cy, 'DEGRÉ', 3.8, { base: 'top', align: 'right' });
       cy += 3.8 * PT_TO_MM * fs + 1.6 * fs;
       const gx = x + 7 * fs;
-      const gW = w - 14 * fs;
       const yb = y + h - 7.6 * fs;
-      const startIdx = candidates.findIndex((c) => widthAC(c) <= gW);
-      if (startIdx < 0 || yb - cy < 8 * fs) {
-        p.text(x + w / 2, cy + 2 * fs, 'Non représentable à cette échelle', 4.6, { align: 'center', base: 'top', italic: true });
-        return;
-      }
-      const rows = candidates.slice(startIdx, startIdx + 11).filter((c) => widthAC(c) >= 1.2 * fs);
-      if (rows.length < 3) {
+      if (tooWide || yb - cy < 8 * fs) {
         p.text(x + w / 2, cy + 2 * fs, 'Non représentable à cette échelle', 4.6, { align: 'center', base: 'top', italic: true });
         return;
       }
@@ -1359,17 +1494,16 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null 
         p.line([[gx, ry], [gx + wr, ry]], 0.15);
         p.text(gx - 1 * fs, ry, `${pct}%`, 4.2, { align: 'right', base: 'middle' });
         const deg = Math.atan(pct / 100) / DEG;
-        p.text(gx + gW + 1 * fs, ry, `${deg.toFixed(1).replace('.', ',')}°`, 4.2, { base: 'middle' });
+        p.text(gx + graphW + 1 * fs, ry, `${deg.toFixed(1).replace('.', ',')}°`, 4.2, { base: 'middle' });
       });
       p.line([[gx, rowY(0)], [gx, rowY(rows.length - 1)]], 0.2);
       for (let k = 1; k <= 5; k++) {
         p.line(rows.map((pct, i) => [gx + (widthAC(pct) * k) / 5, rowY(i)] as MmPt), k === 5 ? 0.22 : 0.12);
       }
-      const w0 = widthAC(rows[0]);
       const lblY = yb + 0.7 * fs;
       p.text(gx, lblY, 'A', 4.4, { align: 'center', base: 'top', bold: true });
-      p.text(gx + w0 / 5, lblY, 'B', 4.4, { align: 'center', base: 'top', bold: true });
-      p.text(gx + w0, lblY, 'C', 4.4, { align: 'center', base: 'top', bold: true });
+      p.text(gx + graphW / 5, lblY, 'B', 4.4, { align: 'center', base: 'top', bold: true });
+      p.text(gx + graphW, lblY, 'C', 4.4, { align: 'center', base: 'top', bold: true });
       p.text(x, y + h - 2.6 * fs, 'AB : écart horizontal entre deux courbes', 3.8, { base: 'bottom' });
       p.text(x, y + h, 'AC : écart horizontal entre deux courbes maîtresses', 3.8, { base: 'bottom' });
     },
@@ -1671,6 +1805,14 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     draw: (x, y, w, h) => {
       const cy = blockTitle(p, x, y, w, 'LIMITES');
       const list = ctx.data?.boundaries ?? null;
+      // Note de non-garantie sous le schéma (DTM50 § 3.4.1.1)
+      const discLines = wrapText(BOUNDARY_DISCLAIMER, 3.8 * fs, w - 1 * fs, { italic: true });
+      const discLh = 3.8 * PT_TO_MM * fs + 0.4 * fs;
+      const discH = discLines.length * discLh + 0.8 * fs;
+      discLines.forEach((l, i) => {
+        p.text(x + w / 2, y + h - (discLines.length - 1 - i) * discLh, l, 3.8, { align: 'center', base: 'bottom', italic: true, color: INK_SOFT });
+      });
+      h -= discH;
       const legendH = list && list.length ? 9 * fs : 0;
       const { bx, by, bw, bh } = miniBox(ctx, x + 1 * fs, cy, w - 2 * fs, h - (cy - y) - legendH - 1 * fs);
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
@@ -1886,13 +2028,16 @@ function stackBlocks(id: string, blocks: MarginBlock[], dropRank: number, weight
 
 // ----- Notes et sources --------------------------------------------------------
 
+const BOUNDARY_DISCLAIMER = 'Le tracé des limites ne fait pas nécessairement autorité.';
+
 function notesParagraphs(ctx: MarginaliaContext): string[] {
   const cfg = ctx.config;
   const paras: string[] = [];
   if (cfg.milNotes.trim()) paras.push(cfg.milNotes.trim());
   if (cfg.mapCredits.trim()) paras.push(cfg.mapCredits.trim());
   paras.push(`Fond cartographique : ${ctx.basemapCredits}.`);
-  paras.push('Les limites représentées ne font pas autorité.');
+  // Sous le schéma des limites quand il est affiché (DTM50 § 3.4.1.1), sinon dans les notes
+  if (!cfg.milBlocks.boundaries) paras.push(BOUNDARY_DISCLAIMER);
   return paras;
 }
 
@@ -1936,6 +2081,7 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   if (cfg.milBlocks.graticuleTicks) drawGraticuleTicks(p, ctx, edges);
   if (ctx.mtm && ctx.projection.isUtm) drawGridNeatLabels(p, ctx, edges, 1000);
   if (cfg.milBlocks.cornerCoords) drawCornerCoordinates(p, ctx, edges);
+  if (ctx.mtm && ctx.projection.isUtm) drawEquivalencyNotes(p, ctx, edges);
   drawHeader(p, ctx);
   drawFooter(p, ctx);
 
@@ -1955,7 +2101,7 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
     makeScaleBlock(p, ctx),
     cfg.milBlocks.declination ? makeDeclinationBlock(p, ctx) : null,
     cfg.milBlocks.gridReference ? makeGridRefBlock(p, ctx) : null,
-    cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx) : null,
+    cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx, cfg.milBlocks.geodetic) : null,
     cfg.milBlocks.elevationGuide ? makeElevationBlock(p, ctx) : null,
     small.length > 1 ? stackBlocks('stack', small, 7, [2, 1]) : (small[0] ?? null),
     cfg.milBlocks.notes ? makeNotesBlock(p, ctx) : null,
@@ -2045,15 +2191,25 @@ export function paintMarginaliaOnCanvas(
       ctx.font = cssFontFor(pr, px);
       ctx.textAlign = pr.align ?? 'left';
       ctx.textBaseline = pr.base ?? 'alphabetic';
+      let tx = X(pr.x);
+      let ty = Y(pr.y);
+      if (pr.rot) {
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate((-pr.rot * Math.PI) / 180);
+        tx = 0;
+        ty = 0;
+      }
       if (pr.halo) {
         ctx.strokeStyle = pr.halo;
         ctx.lineWidth = Math.max(1, px * 0.22);
         ctx.lineJoin = 'round';
-        ctx.strokeText(pr.s, X(pr.x), Y(pr.y));
+        ctx.strokeText(pr.s, tx, ty);
         ctx.lineJoin = 'miter';
       }
       ctx.fillStyle = pr.color ?? INK;
-      ctx.fillText(pr.s, X(pr.x), Y(pr.y));
+      ctx.fillText(pr.s, tx, ty);
+      if (pr.rot) ctx.restore();
     }
   }
   ctx.restore();

@@ -26,6 +26,7 @@ import type {
 } from '../types.ts';
 import { type MtmScale, type MtmSheet, mtmAdjoining, mtmIndexLines, mtmSheetAt } from './mtm-index.ts';
 import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
+import { loadMarginFonts } from './margin-fonts.ts';
 import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
@@ -229,6 +230,13 @@ export class PrintLayoutController {
     this.map = map;
     this.vectorSource = vectorSource;
     this.callbacks = callbacks;
+
+    // Police étroite de l'habillage militaire : une fois chargée, les textes sont remesurés.
+    void loadMarginFonts().then((ok) => {
+      if (!ok) return;
+      this.cachedMarginaliaKey = '';
+      if (this.config.active) this.renderOverlayCanvas();
+    });
 
     this.overlayCanvas = document.getElementById('print-layout-canvas') as HTMLCanvasElement;
     this.floatingBar = document.getElementById('layout-floating-bar') as HTMLElement;
