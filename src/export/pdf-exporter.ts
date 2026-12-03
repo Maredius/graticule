@@ -17,6 +17,7 @@ import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
   createExportPlanIgnVectorLayer,
+  createDtm50Layer,
   type ExportTileStats,
 } from '../map/basemaps.ts';
 import { extractStyleProps } from '../map/styles.ts';
@@ -652,10 +653,22 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   // Plan IGN vectoriel : dessiné directement à la résolution d'export (pixelRatio = facteur de
   // détail), textes et traits nets. En cas d'indisponibilité du style, repli sur le Plan IGN images.
-  let useVector = basemapId === 'ign-plan-vecteur';
+  let useVector = basemapId === 'ign-plan-vecteur' || basemapId === 'dtm50';
   let exportBasemapLayer: BaseLayer | null = null;
   let tileGrid: TileGrid | null = null;
-  if (useVector) {
+  if (basemapId === 'dtm50') {
+    // Simili DTM50 : symboles en millimètres papier, rendus au facteur de détail de l'export.
+    // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
+    onProgress?.(3, 'Préparation de la symbologie simili DTM50…');
+    await loadMarginFonts();
+    const dtm50Layer = createDtm50Layer({
+      pixelRatio: () => detailFactor,
+      scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,
+      onTileProgress: onExportTileProgress,
+    });
+    exportBasemapLayer = dtm50Layer;
+    tileGrid = dtm50Layer.getSource()?.getTileGrid() ?? null;
+  } else if (useVector) {
     onProgress?.(3, 'Chargement du style Plan IGN vectoriel…');
     const vector = createExportPlanIgnVectorLayer(onExportTileProgress);
     try {
@@ -674,7 +687,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   }
   if (!exportBasemapLayer) {
     const rasterLayer = createExportBasemapLayer(
-      basemapId === 'ign-plan-vecteur' ? 'ign-plan' : basemapId,
+      basemapId === 'ign-plan-vecteur' || basemapId === 'dtm50' ? 'ign-plan' : basemapId,
       onExportTileProgress,
       abortSignal,
       1,
@@ -813,7 +826,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         blockCanvas.width = blockPxW;
         blockCanvas.height = blockPxH;
         blockCtx.setTransform(1, 0, 0, 1, 0, 0);
-        blockCtx.fillStyle = '#f4f4f6';
+        // Simili DTM50 : fond papier blanc (le gris clair signale ailleurs une zone sans tuile).
+        blockCtx.fillStyle = basemapId === 'dtm50' ? '#ffffff' : '#f4f4f6';
         blockCtx.fillRect(0, 0, blockPxW, blockPxH);
 
         const upscale = blockPxW / renderW;

@@ -47,11 +47,26 @@ L'application fonctionne **100 % côté client** : pas de serveur applicatif, pa
 | Fond | Source |
 | --- | --- |
 | Plan IGN vectoriel *(par défaut)* | IGN — Géoplateforme (tuiles vectorielles TMS, style « standard ») |
+| Simili DTM50 militaire | IGN — Géoplateforme (mêmes tuiles vectorielles), symbologie inspirée du DTM50 |
 | Plan IGN v2 images | IGN — Géoplateforme (WMTS) |
 | Orthophotographies | IGN — Géoplateforme (WMTS) |
 | OpenStreetMap | Tuiles standard OSM |
 
 Le Plan IGN vectoriel est dessiné par le navigateur (bibliothèque `ol-mapbox-style`) : routes, bâtiments, courbes de niveau et toponymes restent nets à toutes les résolutions, à l'écran comme à l'export. Si son style est injoignable, l'application bascule sur le Plan IGN en images.
+
+#### Simili DTM50 militaire
+
+Les tuiles vectorielles du Plan IGN sont dessinées avec une symbologie reprise du catalogue de représentation DTM50 (DGIWG 252-2) : routes à bord noir et âme brun 1815 (largeur selon le nombre de voies), voies ferrées à traverses, courbes de niveau brunes (maîtresses 0,2 mm, normales 0,1 mm), hydrographie cyan, forêts vert 362 tramé avec motif d'arbres selon l'essence, bâti noir sur zone bâtie tramée, frontières et limites de région du catalogue. Les écritures sont en Roboto Condensed, aux corps de l'annexe D ; les noms d'eau sont en bleu foncé 662 (lecture en lumière rouge). La table de correspondance entre codes IGN et objets DTM50 est tenue à part ; le code est dans `src/map/dtm50/`.
+
+La symbologie est calibrée pour le **1:50 000** : épaisseurs et corps sont des millimètres et des points papier, rendus avec le pixel normalisé de 0,28 mm. À l'écran, l'encart du fond indique l'échelle courante et propose de caler l'affichage au 1:50 000 :
+
+| Échelle | Rendu |
+| --- | --- |
+| 1:50 000 (± 5 %) | Conforme : la carte s'affiche comme elle sera imprimée. |
+| Plus grande, ou jusqu'au 1:75 000 | Symboles et écritures à leur taille papier ; seule la densité de la carte change. |
+| Au-delà du 1:75 000 | Vue d'ensemble : symboles réduits, détails (bâtiments, chemins, courbes normales…) masqués. |
+
+À l'export, la même règle s'applique à l'échelle de la mise en page, qui rappelle quand elle diffère du 1:50 000. Pictogrammes et motifs sont des reprises simplifiées (le catalogue n'en fournit pas de fichiers) ; sources, feux et balises, absents du catalogue, ont un symbole maison. Haies, cultures (RPG) et obstacles (SIA) ne sont pas encore intégrés.
 
 Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, des panneaux latéraux flottants et un thème clair ou sombre.
 
@@ -166,6 +181,7 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 - **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
 - **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
 - **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
+- **Simili DTM50** : rendu vérifié sur des tuiles de test reproduisant les couches et attributs du Plan IGN ; la répartition réelle des objets selon le niveau de tuile (notamment des toponymes) peut demander des ajustements de seuils. Les noms le long des lignes peuvent se répéter d'une tuile à l'autre.
 - **Polices PDF** : l'habillage militaire est composé en Roboto Condensed, incorporée au PDF. Les autres textes (étiquettes, gabarit standard) utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée : Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier, et les caractères hors du jeu Windows-1252 sont remplacés.
 
 ---
@@ -222,7 +238,8 @@ src/
 ├── types.ts                      Types partagés (outils, styles, configuration de mise en page)
 ├── theme.css · icons.css · style.css
 ├── map/
-│   ├── basemaps.ts               Fonds de carte (Plan IGN vectoriel, tuiles images), attributions
+│   ├── basemaps.ts               Fonds de carte (Plan IGN vectoriel, simili DTM50, tuiles images), attributions
+│   ├── dtm50/                    Symbologie simili DTM50 : palette, motifs et pictogrammes, fonction de style
 │   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions
 │   ├── styles.ts                 Styles OpenLayers des entités
 │   ├── geometry-utils.ts         Calculs géométriques

@@ -1,22 +1,26 @@
 import TileLayer from 'ol/layer/Tile.js';
 import VectorTileLayer from 'ol/layer/VectorTile.js';
-import type VectorTileSource from 'ol/source/VectorTile.js';
+import VectorTileSource from 'ol/source/VectorTile.js';
 import { applyStyle } from 'ol-mapbox-style';
 import type BaseLayer from 'ol/layer/Base.js';
 import XYZ from 'ol/source/XYZ.js';
 import type ImageTile from 'ol/ImageTile.js';
 import TileState from 'ol/TileState.js';
+import MVT from 'ol/format/MVT.js';
+import { createXYZ } from 'ol/tilegrid.js';
 import type { BasemapId } from '../types.ts';
+import { createDtm50StyleFunction } from './dtm50/style.ts';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
   'ign-plan-vecteur': '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles)',
+  dtm50: '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles) ; symbologie simili DTM50',
   'ign-plan': '© IGN — Géoplateforme (Plan IGN v2)',
   'ign-ortho': '© IGN — Géoplateforme (BD ORTHO®)',
 };
 
 /** Fonds servis en tuiles images (le Plan IGN vectoriel a son propre circuit, voir plus bas). */
-type RasterBasemapId = Exclude<BasemapId, 'ign-plan-vecteur'>;
+type RasterBasemapId = Exclude<BasemapId, 'ign-plan-vecteur' | 'dtm50'>;
 
 const BASEMAP_CONFIGS: Record<
   RasterBasemapId,
@@ -102,14 +106,89 @@ export function createExportPlanIgnVectorLayer(
   return { layer: vector.layer, ready };
 }
 
+/** Tuiles vectorielles du Plan IGN (Géoplateforme), données brutes sans style. */
+export const PLAN_IGN_TILES_URL = 'https://data.geopf.fr/tms/1.0.0/PLAN.IGN/{z}/{x}/{y}.pbf';
+
+export interface Dtm50LayerOptions {
+  visible?: boolean;
+  /** Rapport de pixels du rendu (défaut : celui de l'écran). */
+  pixelRatio?: () => number;
+  /**
+   * Dénominateur d'échelle pour une résolution de vue (pixel normalisé de 0,28 mm). Défaut :
+   * Web Mercator à 46,5° N ; la carte principale et l'export fournissent le leur.
+   */
+  scaleDenominator?: (resolution: number) => number;
+  onTileProgress?: (stats: ExportTileStats) => void;
+}
+
+/** Dénominateur d'échelle d'une résolution exprimée en mètres au sol par pixel normalisé. */
+export function scaleFromGroundResolution(groundMetersPerPx: number): number {
+  return groundMetersPerPx / 0.00028;
+}
+
+/**
+ * Fond « simili DTM50 » : tuiles vectorielles du Plan IGN dessinées avec la symbologie du
+ * catalogue de représentation DTM50 (DGIWG 252-2), voir `dtm50/style.ts`.
+ *
+ * Les tuiles sont déclarées en 256 px (au lieu de 512) : la source charge ainsi le niveau
+ * immédiatement plus détaillé, celui qui porte bâtiments, chemins et toponymes complets au
+ * 1:50 000, sans changer la taille des symboles (fixée en millimètres papier par le style).
+ */
+export function createDtm50Layer(options: Dtm50LayerOptions = {}): VectorTileLayer {
+  const scaleDenominator =
+    options.scaleDenominator ??
+    ((resolution: number) => scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180)));
+  const pixelRatio = options.pixelRatio ?? (() => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
+  const source = new VectorTileSource({
+    format: new MVT(),
+    url: PLAN_IGN_TILES_URL,
+    tileGrid: createXYZ({ maxZoom: 18, tileSize: 256 }),
+    attributions: IGN_ATTRIBUTION_HTML,
+    zDirection: 0,
+    transition: 0,
+  });
+  if (options.onTileProgress) {
+    const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+    const cb = options.onTileProgress;
+    source.on('tileloadstart', () => {
+      stats.requested += 1;
+      cb({ ...stats });
+    });
+    source.on('tileloadend', () => {
+      stats.settled += 1;
+      cb({ ...stats });
+    });
+    source.on('tileloaderror', () => {
+      stats.settled += 1;
+      stats.failed += 1;
+      cb({ ...stats });
+    });
+  }
+  return new VectorTileLayer({
+    source,
+    declutter: true,
+    background: '#ffffff',
+    visible: options.visible ?? true,
+    preload: 0,
+    renderBuffer: 120,
+    style: createDtm50StyleFunction({
+      pixelRatio,
+      scaleDenominator,
+    }),
+  });
+}
+
 /** Résolue quand le Plan IGN vectoriel de la carte principale est prêt (rejetée sinon). */
 export let mainPlanIgnVectorReady: Promise<unknown> = Promise.resolve();
 
-export function createBasemaps(): Record<BasemapId, BaseLayer> {
+export function createBasemaps(
+  options: { dtm50Scale?: (resolution: number) => number } = {},
+): Record<BasemapId, BaseLayer> {
   const planVector = createPlanIgnVectorLayer({ visible: true });
   mainPlanIgnVectorReady = planVector.ready;
   return {
     'ign-plan-vecteur': planVector.layer,
+    dtm50: createDtm50Layer({ visible: false, scaleDenominator: options.dtm50Scale }),
     osm: new TileLayer({
       preload: 1,
       source: new XYZ({
