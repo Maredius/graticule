@@ -192,7 +192,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--only", choices=sorted(DATASETS))
-    parser.add_argument("--zones", help="zones à traiter (ex. R75,R84), pour un essai")
+    parser.add_argument("--zones", help="régions du RPG à traiter (ex. R75,R84), pour un essai")
     parser.add_argument("--from-files", nargs="*", default=[],
                         help="GeoPackage locaux au lieu des téléchargements : rpg=a.gpkg,b.gpkg")
     parser.add_argument("--work-dir", type=Path, help="répertoire de travail (défaut : temporaire)")
@@ -220,7 +220,8 @@ def main() -> None:
             log("  éditions retenues : " + ", ".join(entries))
             for entry in entries:
                 zone = DATASETS[name]["entry"].match(entry).group(4)
-                if zones and zone not in zones:
+                # Le filtre d'essai ne vise que les régions du RPG (la BD HAIE est d'un seul tenant).
+                if zones and name == "rpg" and zone not in zones:
                     continue
                 prepare_zone(name, entry, work, fgb_dir / f"{entry}.fgb")
         inputs = sorted(fgb_dir.glob("*.fgb"))
