@@ -1,7 +1,7 @@
 /**
  * Style des obstacles verticaux du SIA (catalogue DTM50, § 2.2.2).
  *
- * - Symbole : éolienne obstacle (P00300), pylône (P00292) ou obstacle vertical (P00008).
+ * - Symbole : éolienne obstacle (P00300) ou obstacle vertical (P00008).
  * - Regroupement (§ 2.2.2.2) : des obstacles dont les symboles se toucheraient ou seraient à
  *   moins de 5 mm l'un de l'autre sont remplacés par un symbole multiple (P00301 pour des
  *   éoliennes, P00101 sinon), placé sur l'obstacle le plus haut (altitude du sommet).
@@ -20,7 +20,7 @@ import Text from 'ol/style/Text.js';
 import { DTM50, mm, pt } from './palette.ts';
 import { getPicto, type PictoName } from './pictos.ts';
 import { dtm50RenderContext, type Dtm50StyleOptions } from './style.ts';
-import type { ObstacleKind, SiaObstacle } from './obstacles.ts';
+import { OBSTACLE_NAMES, type ObstacleKind, type SiaObstacle } from './obstacles.ts';
 
 const FONT_FAMILY = '"Graticule Condensed", "Roboto Condensed", "Arial Narrow", sans-serif';
 
@@ -35,18 +35,6 @@ const VO_MIN_GAP_MM = 5;
 /** Distance de partage d'une écriture (§ 2.2.2.1). */
 const VO_LABEL_GROUP_MM = 10;
 
-const NAMES: Record<ObstacleKind, [string, string]> = {
-  eolienne: ['éolienne', 'éoliennes'],
-  pylone: ['pylône', 'pylônes'],
-  antenne: ['antenne', 'antennes'],
-  cheminee: ['cheminée', 'cheminées'],
-  tour: ['tour', 'tours'],
-  chateau_eau: ["château d'eau", "châteaux d'eau"],
-  eglise: ['clocher', 'clochers'],
-  grue: ['grue', 'grues'],
-  batiment: ['bâtiment', 'bâtiments'],
-  autre: ['', ''],
-};
 
 interface Group {
   /** Obstacle portant le symbole (le plus haut). */
@@ -119,7 +107,7 @@ function assignLabels(groups: Group[], distance: number): void {
   for (const w of writers) {
     if (w.kind === 'mixte') w.g.label = '';
     else {
-      const [one, many] = NAMES[w.kind as ObstacleKind];
+      const [one, many] = OBSTACLE_NAMES[w.kind as ObstacleKind];
       w.g.label = w.members > 1 ? many : one;
     }
   }
@@ -128,9 +116,9 @@ function assignLabels(groups: Group[], distance: number): void {
 function symbolFor(g: Group): PictoName {
   const onlyWind = g.kinds.size === 1 && g.kinds.has('eolienne');
   if (g.count > 1) return onlyWind ? 'windTurbineObstructionMultiple' : 'obstructionMultiple';
-  if (onlyWind) return 'windTurbineObstruction';
-  if (g.kinds.has('pylone')) return 'pylonObstruction';
-  return 'obstruction';
+  // Le symbole « pylône » (P00292) est réservé aux pylônes des lignes électriques (§ 2.2.3) :
+  // les pylônes du SIA (pylônes de télécommunication pour la plupart) prennent P00008.
+  return onlyWind ? 'windTurbineObstruction' : 'obstruction';
 }
 
 /** Fonction de style de la couche des obstacles du SIA. */

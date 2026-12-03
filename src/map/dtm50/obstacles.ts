@@ -25,14 +25,44 @@ import type RenderFeature from 'ol/render/Feature.js';
 export type ObstacleKind =
   | 'eolienne'
   | 'pylone'
+  | 'mat'
   | 'antenne'
-  | 'cheminee'
-  | 'tour'
   | 'chateau_eau'
+  | 'cheminee'
+  | 'torchere'
+  | 'phare'
   | 'eglise'
   | 'grue'
+  | 'silo'
+  | 'centrale'
+  | 'pile_pont'
+  | 'cable'
+  | 'terril'
+  | 'tour'
   | 'batiment'
   | 'autre';
+
+/** Nom écrit (singulier, pluriel) de chaque nature (catalogue § 2.2.2.1). */
+export const OBSTACLE_NAMES: Record<ObstacleKind, [string, string]> = {
+  eolienne: ['éolienne', 'éoliennes'],
+  pylone: ['pylône', 'pylônes'],
+  mat: ['mât', 'mâts'],
+  antenne: ['antenne', 'antennes'],
+  chateau_eau: ["château d'eau", "châteaux d'eau"],
+  cheminee: ['cheminée', 'cheminées'],
+  torchere: ['torchère', 'torchères'],
+  phare: ['phare', 'phares'],
+  eglise: ['église', 'églises'],
+  grue: ['grue', 'grues'],
+  silo: ['silo', 'silos'],
+  centrale: ['centrale', 'centrales'],
+  pile_pont: ['pile de pont', 'piles de pont'],
+  cable: ['câble', 'câbles'],
+  terril: ['terril', 'terrils'],
+  tour: ['tour', 'tours'],
+  batiment: ['bâtiment', 'bâtiments'],
+  autre: ['', ''],
+};
 
 export interface SiaObstacle {
   id: string;
@@ -78,6 +108,7 @@ const IGN_OBSTACLE_POINTS: Record<string, 'eolienne' | 'other'> = {
   EGLISE: 'other',
   TOUR_MOULIN_PONC: 'other',
   SILO_PONC: 'other',
+  PHARE: 'other',
 };
 
 /** Bâtiments du Plan IGN dont le pictogramme est remplacé (couche `bati_surf`). */
@@ -111,7 +142,15 @@ export function loadSiaObstacles(): Promise<void> {
         const file = (await res.json()) as SiaObstacleFile;
         cycle = file.cycle ?? '';
         obstacles = file.data
-          .map(([id, lon, lat, hgt, zvh, kind, lit]) => ({ id, lon, lat, hgt, zvh, kind, lit: lit === 1 }))
+          .map(([id, lon, lat, hgt, zvh, kind, lit]) => ({
+            id,
+            lon,
+            lat,
+            hgt,
+            zvh,
+            kind: kind in OBSTACLE_NAMES ? kind : 'autre',
+            lit: lit === 1,
+          }))
           .filter((o) => o.hgt >= VO_MIN_HEIGHT_M);
         for (const o of obstacles) {
           const key = cellKey(o.lon, o.lat);

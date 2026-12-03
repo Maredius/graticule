@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - main
+  # Obstacles du SIA : nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi). Remise en
+  # ligne chaque jeudi matin avec le fichier du cycle en vigueur.
+  schedule:
+    - cron: "23 5 * * 4"
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -17,6 +22,20 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Liste des obstacles à la navigation aérienne du SIA (simili DTM50). En cas d'échec, le
+      # fichier du dépôt est gardé.
+      - name: Refresh SIA obstacles
+        continue-on-error: true
+        run: |
+          pip install --quiet openpyxl
+          python3 scripts/sia-obstacles.py --fetch public/dtm50/obstacles-sia.json \
+            || echo "::warning::Obstacles du SIA non mis à jour : fichier du dépôt conservé."
 
       - name: Install dependencies and build
         run: |

@@ -3,6 +3,10 @@
 
 Usage :
     python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx [sortie.json]
+    python3 scripts/sia-obstacles.py --fetch [sortie.json]
+
+`--fetch` télécharge le fichier du cycle AIRAC en vigueur (à défaut, celui du cycle précédent)
+depuis le site du SIA ; c'est ce que fait la mise en ligne automatique (GitHub Actions).
 
 Le fichier xlsx est publié à chaque cycle AIRAC (28 jours) par le Service de l'Information
 Aéronautique ; il se télécharge depuis la page ENR 5.4 de l'eAIP France
@@ -16,26 +20,38 @@ altitude du sommet, nature, balisage) ; les coordonnées en degrés-minutes-seco
 hauteurs en pieds sont converties.
 """
 
+import datetime
 import json
 import re
 import sys
+import tempfile
 import unicodedata
+import urllib.request
 from pathlib import Path
 
 import openpyxl
 
 FT = 0.3048
 
+# Natures du fichier du SIA (colonne TYPE) ramenées aux familles écrites sur la carte.
 KINDS = [
-    ("eolienne", ("eolien", "aerogenerateur", "wind")),
-    ("pylone", ("pylone", "pylon")),
-    ("chateau_eau", ("chateau d eau", "chateau d'eau", "water tower")),
-    ("cheminee", ("cheminee", "chimney", "smokestack")),
-    ("antenne", ("antenne", "mat", "aerien", "antenna", "mast")),
-    ("eglise", ("eglise", "clocher", "cathedrale", "basilique", "church", "spire")),
-    ("grue", ("grue", "crane")),
-    ("tour", ("tour", "tower")),
-    ("batiment", ("batiment", "immeuble", "building", "hangar", "silo")),
+    ("eolienne", ("eolien", "aerogenerateur")),
+    ("pylone", ("pylone",)),
+    ("mat", ("mat",)),
+    ("antenne", ("antenne",)),
+    ("chateau_eau", ("chateau d'eau", "chateau d eau")),
+    ("cheminee", ("cheminee",)),
+    ("torchere", ("torchere",)),
+    ("phare", ("phare",)),
+    ("eglise", ("eglise", "clocher")),
+    ("grue", ("grue",)),
+    ("silo", ("silo",)),
+    ("centrale", ("centrale",)),
+    ("pile_pont", ("pile de pont",)),
+    ("cable", ("cable",)),
+    ("terril", ("terril",)),
+    ("tour", ("tour",)),
+    ("batiment", ("batiment", "immeuble")),
 ]
 
 
@@ -112,10 +128,40 @@ def kind_of(nature: str, ident: str) -> str:
     return "autre"
 
 
+# Un cycle AIRAC dure 28 jours ; le 26 novembre 2026 en commence un.
+AIRAC_REFERENCE = datetime.date(2026, 11, 26)
+MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
+def airac_cycles(today: datetime.date):
+    """Cycle en vigueur puis cycle précédent."""
+    current = AIRAC_REFERENCE + datetime.timedelta(days=28 * ((today - AIRAC_REFERENCE).days // 28))
+    return [current, current - datetime.timedelta(days=28)]
+
+
+def fetch(directory: Path) -> Path:
+    for cycle in airac_cycles(datetime.date.today()):
+        folder = f"eAIP_{cycle.day:02d}_{MONTHS[cycle.month - 1]}_{cycle.year}"
+        name = f"ObstaclesDataZone1MFRANCE_{cycle:%Y%m%d}.xlsx"
+        url = f"https://www.sia.aviation-civile.gouv.fr/media/dvd/{folder}/FRANCE/{name}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Graticule"}), timeout=60) as res:
+                target = directory / name
+                target.write_bytes(res.read())
+                print(f"Téléchargé : {url}", file=sys.stderr)
+                return target
+        except Exception as err:  # noqa: BLE001
+            print(f"Indisponible : {url} ({err})", file=sys.stderr)
+    raise SystemExit("Aucun fichier d'obstacles du SIA téléchargeable.")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    src = Path(sys.argv[1])
+    if sys.argv[1] == "--fetch":
+        src = fetch(Path(tempfile.mkdtemp()))
+    else:
+        src = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parent.parent / "public/dtm50/obstacles-sia.json"
     date = re.search(r"(20\d{2})(\d{2})(\d{2})", src.name)
     cycle = f"{date.group(1)}-{date.group(2)}-{date.group(3)}" if date else ""
@@ -128,7 +174,7 @@ def main():
             h = find_header(rows)
         except SystemExit:
             continue
-        if best is None or len(rows) > len(best[1]):
+        if best is None or ws.title.lower().startswith("data") or (not best[0].lower().startswith("data") and len(rows) > len(best[1])):
             best = (ws.title, rows, h)
     if best is None:
         raise SystemExit("Aucun onglet avec des colonnes latitude / longitude.")
@@ -136,8 +182,10 @@ def main():
     header = [norm(c) for c in rows[h]]
     col = {
         "id": pick(header, "ident", "numero", "n°", "reference", "ref"),
-        "lat": pick(header, "lat"),
-        "lon": pick(header, "long"),
+        # Coordonnées décimales de préférence aux sexagésimales.
+        "lat": pick(header, "latitude decimale") if pick(header, "latitude decimale") is not None else pick(header, "lat"),
+        "lon": pick(header, "longitude decimale") if pick(header, "longitude decimale") is not None else pick(header, "long"),
+        "unit": pick(header, "unite", "unit"),
         "hgt": pick(header, "hauteur", "height", "hgt", exclude=("altitude",)),
         "zvh": pick(header, "altitude", "alt", "sommet", "elevation", "amsl"),
         "nature": pick(header, "nature", "type", "designation"),
@@ -157,20 +205,21 @@ def main():
         get = lambda k: row[col[k]] if col[k] is not None and col[k] < len(row) else None  # noqa: E731
         lat = parse_coord(get("lat"), "N", "S")
         lon = parse_coord(get("lon"), "E", "W")
-        hgt = parse_length(get("hgt"), hgt_ft)
-        zvh = parse_length(get("zvh"), zvh_ft)
+        row_ft = norm(get("unit")) in ("ft", "feet", "pieds") if col["unit"] is not None else None
+        hgt = parse_length(get("hgt"), hgt_ft if row_ft is None else row_ft)
+        zvh = parse_length(get("zvh"), zvh_ft if row_ft is None else row_ft)
         if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180) or (hgt is None and zvh is None):
             skipped += 1
             continue
         ident = str(get("id") or f"L{i + 1}").strip()
         lit_text = norm(get("lit"))
-        lit = 1 if lit_text and lit_text not in ("non", "no", "sans", "nil", "0", "-") else 0
+        lit = 1 if lit_text and not lit_text.startswith(("non", "no ", "sans")) and lit_text not in ("nil", "0", "-") else 0
         data.append([
             ident,
-            round(lon, 6),
-            round(lat, 6),
-            round(hgt or 0, 1),
-            round(zvh or 0, 1),
+            round(lon, 5),
+            round(lat, 5),
+            round(hgt or 0),
+            round(zvh or 0),
             kind_of(str(get("nature") or ""), ident),
             lit,
         ])
