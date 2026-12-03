@@ -2107,7 +2107,7 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   let blocks = candidates.filter((b): b is MarginBlock => b !== null);
   const minGap = 3 * fs;
   const avail = W;
-  const totalWidth = (bs: MarginBlock[]) => bs.reduce((s, b) => s + b.width, 0) + minGap * (bs.length - 1);
+  const totalWidth = (bs: MarginBlock[]) => bs.reduce((s2, b) => s2 + b.width, 0) + minGap * (bs.length - 1);
   while (blocks.length > 1 && totalWidth(blocks) > avail) {
     const worst = blocks.reduce((a, b) => (b.dropRank > a.dropRank ? b : a));
     blocks = blocks.filter((b) => b !== worst);
@@ -2115,7 +2115,46 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
 
   notesDropped = cfg.milBlocks.notes && !blocks.some((b) => b.id === 'notes');
 
-  const used = blocks.reduce((s, b) => s + b.width, 0);
+  const scaleBlock = blocks.find((b) => b.id === 'scale');
+  if (scaleBlock) {
+    // Échelles centrées sous la carte (DTM50 § 3.3.2.1), ou au plus près du centre quand la
+    // place manque d'un côté. Légende et notes à gauche, diagrammes à droite ; si la droite
+    // est trop chargée, ses premiers blocs passent à gauche de l'échelle.
+    const sideWidth = (bs: MarginBlock[]) => bs.reduce((s2, b) => s2 + b.width, 0) + minGap * bs.length;
+    const half = avail / 2 - scaleBlock.width / 2;
+    const left = blocks.filter((b) => b.id === 'legend' || b.id === 'notes');
+    const right = blocks.filter((b) => b !== scaleBlock && !left.includes(b));
+    const imbalance = () => Math.abs(Math.max(sideWidth(left), Math.min(half, avail - sideWidth(right) - scaleBlock.width)) - half);
+    while (right.length > 1 && sideWidth(right) > half) {
+      const before = imbalance();
+      left.push(right.shift() as MarginBlock);
+      if (imbalance() > before) {
+        right.unshift(left.pop() as MarginBlock);
+        break;
+      }
+    }
+    const scaleX = Math.min(Math.max(half, sideWidth(left)), avail - sideWidth(right) - scaleBlock.width);
+    scaleBlock.draw(L + scaleX, bandTop, scaleBlock.width, bandH);
+    const spanL = scaleX;
+    const spanR = avail - scaleX - scaleBlock.width;
+    const gapL = left.length ? Math.max(minGap, (spanL - left.reduce((a, b) => a + b.width, 0)) / left.length) : 0;
+    let xl = L;
+    for (const b of left) {
+      b.draw(xl, bandTop, b.width, bandH);
+      xl += b.width + gapL;
+    }
+    const gapR = right.length ? Math.max(minGap, (spanR - right.reduce((a, b) => a + b.width, 0)) / right.length) : 0;
+    let xr = L + W;
+    for (const b of [...right].reverse()) {
+      xr -= b.width;
+      b.draw(xr, bandTop, b.width, bandH);
+      xr -= gapR;
+    }
+    return p.prims;
+  }
+
+  // Sans bloc d'échelle : blocs répartis sur toute la largeur
+  const used = blocks.reduce((s2, b) => s2 + b.width, 0);
   const gap = blocks.length > 1 ? Math.max(minGap, (avail - used) / (blocks.length - 1)) : 0;
   let x = L;
   blocks.forEach((b, i) => {
