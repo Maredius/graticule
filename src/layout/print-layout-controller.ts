@@ -27,10 +27,12 @@ import type {
 import { type MtmScale, type MtmSheet, mtmAdjoining, mtmIndexLines, mtmSheetAt } from './mtm-index.ts';
 import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
 import { loadMarginFonts } from './margin-fonts.ts';
+import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from '../map/dtm50/palette.ts';
 import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
   createPlanIgnVectorLayer,
+  createDtm50Layer,
 } from '../map/basemaps.ts';
 import { getContrastSafeSwatchBg, getFeatureStyle } from '../map/styles.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
@@ -254,6 +256,12 @@ export class PrintLayoutController {
 
     this.loupeBasemaps = {
       'ign-plan-vecteur': createPlanIgnVectorLayer({ visible: false }).layer,
+      // Loupe : seuils d'affichage de la symbologie DTM50 calés sur l'échelle de la mise en page.
+      dtm50: createDtm50Layer({
+        visible: false,
+        pixelRatio: () => 1,
+        scaleDenominator: () => this.config.scaleDenominator,
+      }),
       osm: createExportBasemapLayer('osm'),
       'ign-plan': createExportBasemapLayer('ign-plan'),
       'ign-ortho': createExportBasemapLayer('ign-ortho'),
@@ -307,6 +315,7 @@ export class PrintLayoutController {
 
   public setBasemap(basemapId: BasemapId): void {
     this.currentBasemap = basemapId;
+    this.updateDtm50Hint();
     (Object.keys(this.loupeBasemaps) as BasemapId[]).forEach((id) => {
       this.loupeBasemaps[id].setVisible(id === basemapId);
     });
@@ -888,6 +897,7 @@ export class PrintLayoutController {
         this.loupeBasemaps.osm,
         this.loupeBasemaps['ign-plan'],
         this.loupeBasemaps['ign-plan-vecteur'],
+        this.loupeBasemaps.dtm50,
         this.loupeBasemaps['ign-ortho'],
         this.loupeVectorLayer,
       ],
@@ -1700,7 +1710,22 @@ export class PrintLayoutController {
     if (el) el.textContent = this.config.milSheetNumber.trim() || '—';
   }
 
+  /** Rappel d'échelle quand le fond simili DTM50 est imprimé à une autre échelle que le 1:50 000. */
+  private updateDtm50Hint(): void {
+    const hint = document.getElementById('layout-dtm50-hint');
+    if (!hint) return;
+    const scale = this.config.scaleDenominator;
+    const show = this.currentBasemap === 'dtm50' && scale !== DTM50_REFERENCE_SCALE;
+    hint.hidden = !show;
+    if (!show) return;
+    hint.textContent =
+      scale <= DTM50_PAPER_SIZE_LIMIT
+        ? `Fond simili DTM50 : symbologie calibrée pour le 1:50 000. Au ${formatScaleDenominator(scale)}, le PDF garde symboles et écritures à leur taille papier (pas d'effet loupe à l'impression) ; seule la densité change.`
+        : `Fond simili DTM50 : symbologie calibrée pour le 1:50 000. Au ${formatScaleDenominator(scale)}, symboles réduits et détails masqués (vue d'ensemble).`;
+  }
+
   private updateSummaryLabels(): void {
+    this.updateDtm50Hint();
     const c = this.config;
     const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
       c.format,

@@ -10,7 +10,7 @@ export type ToolId =
   | 'label'
   | 'eraser';
 
-export type BasemapId = 'ign-plan-vecteur' | 'osm' | 'ign-plan' | 'ign-ortho';
+export type BasemapId = 'ign-plan-vecteur' | 'dtm50' | 'osm' | 'ign-plan' | 'ign-ortho';
 
 export type DashStyle = 'solid' | 'dash' | 'dot';
 

@@ -1,0 +1,1243 @@
+/**
+ * Symbologie « simili DTM50 » appliquée aux tuiles vectorielles du Plan IGN (Géoplateforme).
+ *
+ * Chaque objet des tuiles (couche + code `symbo`, `txt_typo` ou `nature`) est rattaché à un
+ * objet du catalogue de représentation DTM50 (DGIWG 252-2) selon la table de correspondance
+ * établie avec le catalogue : couleurs (annexe C), épaisseurs, tirets et motifs (annexes E à I),
+ * corps et couleurs des textes (annexe D), halos des écritures (annexe J).
+ *
+ * Les dimensions sont des millimètres papier, rendus avec le pixel normalisé de 0,28 mm : à
+ * l'écran comme dans le PDF, un trait de 0,5 mm mesure 0,5 mm à l'échelle de la carte. Jusqu'au
+ * 1:75 000 les symboles gardent leur taille papier ; au-delà (vue d'ensemble), ils sont réduits
+ * et les détails masqués, pour que la carte reste lisible.
+ */
+
+import Fill from 'ol/style/Fill.js';
+import Icon from 'ol/style/Icon.js';
+import Stroke from 'ol/style/Stroke.js';
+import Style, { type RenderFunction, type StyleFunction } from 'ol/style/Style.js';
+import Text from 'ol/style/Text.js';
+import Point from 'ol/geom/Point.js';
+import type { FeatureLike } from 'ol/Feature.js';
+import type RenderFeature from 'ol/render/Feature.js';
+import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
+import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
+
+export interface Dtm50StyleOptions {
+  /** Rapport de pixels du rendu (écran : `devicePixelRatio`, export : facteur de détail). */
+  pixelRatio: () => number;
+  /** Dénominateur d'échelle de la carte pour une résolution de vue donnée. */
+  scaleDenominator: (resolution: number) => number;
+  /**
+   * Effet loupe (affichage écran) : plus grand que le 1:50 000, la carte au 1:50 000 est
+   * agrandie (symboles et écritures grossissent, contenu figé). Sans loupe (export), les
+   * symboles gardent leur taille papier à toutes les grandes échelles.
+   */
+  loupe?: boolean;
+}
+
+/** Agrandissement maximal de l'effet loupe (1:6 250 pour une carte au 1:50 000). */
+export const DTM50_LOUPE_MAX = 8;
+
+/** Ordre de superposition (du fond vers le dessus). */
+const Z = {
+  builtUp: 10,
+  vegetation: 11,
+  vegetationPattern: 12,
+  soil: 13,
+  sea: 14,
+  water: 15,
+  areaFeature: 16,
+  runway: 17,
+  band: 18,
+  contour: 20,
+  talus: 22,
+  hydro: 25,
+  coast: 27,
+  building: 30,
+  outline: 31,
+  network: 35,
+  tunnel: 38,
+  roadCasing: 45,
+  roadFill: 52,
+  rail: 56,
+  bridge: 60,
+  boundary: 70,
+  point: 80,
+} as const;
+
+const FONT_FAMILY = '"Graticule Condensed", "Roboto Condensed", "Arial Narrow", sans-serif';
+
+interface Ctx {
+  k: number;
+  pr: number;
+  s: number;
+}
+
+function quantize(k: number): number {
+  return Math.round(k * 20) / 20;
+}
+
+function width(ctx: Ctx, wMm: number): number {
+  return Math.max(0.5, mm(wMm) * ctx.k);
+}
+
+function dash(ctx: Ctx, pattern?: number[]): number[] | undefined {
+  return pattern?.map((d) => Math.max(0.5, mm(d) * ctx.k));
+}
+
+function line(
+  ctx: Ctx,
+  color: string,
+  wMm: number,
+  zIndex: number,
+  pattern?: number[],
+  cap: CanvasLineCap = 'butt',
+): Style {
+  return new Style({
+    zIndex,
+    stroke: new Stroke({
+      color,
+      width: width(ctx, wMm),
+      lineDash: dash(ctx, pattern),
+      lineCap: cap,
+      lineJoin: 'round',
+    }),
+  });
+}
+
+function area(color: string | CanvasPattern, zIndex: number, outline?: Stroke): Style {
+  return new Style({ zIndex, fill: new Fill({ color }), stroke: outline });
+}
+
+function patternArea(ctx: Ctx, name: PatternName, zIndex: number): Style {
+  return new Style({ zIndex, fill: new Fill({ color: getPattern(name, ctx.pr, ctx.k) }) });
+}
+
+function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stroke {
+  return new Stroke({ color, width: width(ctx, wMm), lineDash: dash(ctx, pattern), lineJoin: 'round' });
+}
+
+function picto(ctx: Ctx, name: PictoName, zIndex = Z.point, atInterior = false): Style {
+  const { canvas, anchor } = getPicto(name, ctx.pr, ctx.k);
+  return new Style({
+    zIndex,
+    geometry: atInterior ? interiorPoint : undefined,
+    image: new Icon({
+      img: canvas,
+      scale: 1 / ctx.pr,
+      anchor,
+      declutterMode: 'obstacle',
+    }),
+  });
+}
+
+/** Point intérieur d'une surface des tuiles (pour y poser un pictogramme). */
+function interiorPoint(feature: FeatureLike): Point | undefined {
+  const rf = feature as RenderFeature;
+  const p = typeof rf.getFlatInteriorPoint === 'function' ? rf.getFlatInteriorPoint() : null;
+  return p ? new Point([p[0], p[1]]) : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Marques répétées le long des lignes (traverses, haies, murs, clôtures, conduites…)
+// ---------------------------------------------------------------------------------------------
+
+type MarkKind =
+  | 'tick'
+  | 'doubleTick'
+  | 'oneSide'
+  | 'altSide'
+  | 'outward'
+  | 'elec'
+  | 'cross'
+  | 'dot'
+  | 'block'
+  | 'image'
+  | 'bridgeEnds';
+
+interface MarkSpec {
+  kind: MarkKind;
+  color: string;
+  /** Pas entre deux marques (mm). */
+  spacing: number;
+  /** Décalage de la première marque (mm), par défaut la moitié du pas. */
+  offset?: number;
+  /** Longueur perpendiculaire à la ligne (mm). */
+  length: number;
+  /** Épaisseur du trait (mm). */
+  lw: number;
+  /** `image` : pictogramme posé le long de la ligne, non tourné. */
+  picto?: PictoName;
+  /** `bridgeEnds` : demi-largeur du tablier, jusqu'à l'axe des traits extérieurs (mm). */
+  halfWidth?: number;
+}
+
+type Coords = number[][];
+
+/** Toutes les polylignes (lignes ou contours de surfaces) d'une géométrie en pixels. */
+function polylines(coords: unknown): Coords[] {
+  const out: Coords[] = [];
+  const walk = (c: unknown): void => {
+    if (!Array.isArray(c) || c.length === 0) return;
+    if (typeof c[0] === 'number') return;
+    if (Array.isArray(c[0]) && typeof c[0][0] === 'number') {
+      out.push(c as Coords);
+      return;
+    }
+    c.forEach(walk);
+  };
+  walk(coords);
+  return out;
+}
+
+function signedArea(pts: Coords): number {
+  let a = 0;
+  for (let i = 1; i < pts.length; i++) a += pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1];
+  return a;
+}
+
+function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
+  return (coords, state) => {
+    const g = state.context;
+    const f = mm(1) * ctx.k * state.pixelRatio;
+    const lw = Math.max(0.5, spec.lw * f);
+    g.save();
+    g.strokeStyle = spec.color;
+    g.fillStyle = spec.color;
+    g.lineWidth = lw;
+    g.lineCap = 'butt';
+    const lines = polylines(coords);
+    if (spec.kind === 'bridgeEnds') {
+      // Quatre traits de 0,75 mm à 45° vers l'extérieur, aux extrémités du tablier (PO_2376).
+      const hw = (spec.halfWidth ?? 0.5) * f;
+      const len = spec.length * f;
+      for (const pts of lines) {
+        if (pts.length < 2) continue;
+        const ends: [number[], number[], number][] = [
+          [pts[0], pts[1], -1],
+          [pts[pts.length - 1], pts[pts.length - 2], -1],
+        ];
+        for (const [p, q] of ends) {
+          const d = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
+          const ux = (p[0] - q[0]) / d;
+          const uy = (p[1] - q[1]) / d;
+          for (const side of [-1, 1]) {
+            const nx = -uy * side;
+            const ny = ux * side;
+            const x = p[0] + nx * hw;
+            const y = p[1] + ny * hw;
+            g.beginPath();
+            g.moveTo(x, y);
+            g.lineTo(x + (ux + nx) * len * Math.SQRT1_2, y + (uy + ny) * len * Math.SQRT1_2);
+            g.stroke();
+          }
+        }
+      }
+      g.restore();
+      return;
+    }
+    const step = spec.spacing * f;
+    const half = (spec.length * f) / 2;
+    if (step < 2) {
+      g.restore();
+      return;
+    }
+    const img = spec.kind === 'image' && spec.picto ? getPicto(spec.picto, state.pixelRatio, ctx.k) : null;
+    for (const pts of lines) {
+      const outwardSign = spec.kind === 'outward' ? (signedArea(pts) > 0 ? -1 : 1) : 1;
+      let next = (spec.offset ?? spec.spacing / 2) * f;
+      let run = 0;
+      let index = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const [x1, y1] = pts[i - 1];
+        const [x2, y2] = pts[i];
+        const len = Math.hypot(x2 - x1, y2 - y1);
+        if (len === 0) continue;
+        const ux = (x2 - x1) / len;
+        const uy = (y2 - y1) / len;
+        while (next <= run + len) {
+          const t = next - run;
+          const x = x1 + ux * t;
+          const y = y1 + uy * t;
+          const nx = -uy;
+          const ny = ux;
+          g.beginPath();
+          switch (spec.kind) {
+            case 'tick':
+              g.moveTo(x - nx * half, y - ny * half);
+              g.lineTo(x + nx * half, y + ny * half);
+              break;
+            case 'doubleTick': {
+              const d = 0.65 * f;
+              for (const o of [-d / 2, d / 2]) {
+                g.moveTo(x + ux * o - nx * half, y + uy * o - ny * half);
+                g.lineTo(x + ux * o + nx * half, y + uy * o + ny * half);
+              }
+              break;
+            }
+            case 'oneSide':
+              g.moveTo(x, y);
+              g.lineTo(x + nx * half * 2, y + ny * half * 2);
+              break;
+            case 'outward':
+              g.moveTo(x, y);
+              g.lineTo(x + nx * half * 2 * outwardSign, y + ny * half * 2 * outwardSign);
+              break;
+            case 'altSide': {
+              const sgn = index % 2 === 0 ? 1 : -1;
+              g.moveTo(x, y);
+              g.lineTo(x + nx * half * 2 * sgn, y + ny * half * 2 * sgn);
+              break;
+            }
+            case 'elec': {
+              // P00280 : trait de 1,5 mm surmonté d'un retour de 0,7 mm côté nord.
+              const north = ny > 0 ? -1 : 1;
+              const tx = x + nx * half * north;
+              const ty = y + ny * half * north;
+              g.moveTo(x - nx * half * north, y - ny * half * north);
+              g.lineTo(tx, ty);
+              g.lineTo(tx + ux * 0.7 * f, ty + uy * 0.7 * f);
+              break;
+            }
+            case 'cross': {
+              const a = half * 0.7;
+              g.moveTo(x - a, y - a);
+              g.lineTo(x + a, y + a);
+              g.moveTo(x + a, y - a);
+              g.lineTo(x - a, y + a);
+              break;
+            }
+            case 'dot':
+              g.arc(x, y, half, 0, Math.PI * 2);
+              g.fill();
+              break;
+            case 'block':
+              g.moveTo(x - ux * (lw / 2) - nx * half, y - uy * (lw / 2) - ny * half);
+              g.lineTo(x - ux * (lw / 2) + nx * half, y - uy * (lw / 2) + ny * half);
+              break;
+            case 'image':
+              if (img) {
+                const w = img.canvas.width;
+                const h = img.canvas.height;
+                g.drawImage(img.canvas, x - img.anchor[0] * w, y - img.anchor[1] * h);
+              }
+              break;
+          }
+          if (spec.kind !== 'dot' && spec.kind !== 'image') g.stroke();
+          next += step;
+          index += 1;
+        }
+        run += len;
+      }
+    }
+    g.restore();
+  };
+}
+
+function marks(ctx: Ctx, spec: MarkSpec, zIndex: number): Style {
+  return new Style({ zIndex, renderer: marksRenderer(ctx, spec) });
+}
+
+/** Points posés dans les intervalles d'un tireté (pas = tiret + intervalle). */
+function gapDots(ctx: Ctx, color: string, dashMm: number, gapMm: number, diameter: number, zIndex: number): Style {
+  return new Style({
+    zIndex,
+    stroke: new Stroke({
+      color,
+      width: Math.max(0.5, mm(diameter) * ctx.k),
+      lineCap: 'round',
+      lineDash: [0.01, mm(dashMm + gapMm) * ctx.k],
+      lineDashOffset: -mm(dashMm + gapMm / 2) * ctx.k,
+    }),
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Routes et chemins (catalogue : PO_2359, PO_2301, PO_2297, PO_2276, PO_2283, PO_2261…)
+// ---------------------------------------------------------------------------------------------
+
+interface RoadDef {
+  casing: number;
+  fill: number;
+  fillColor: string;
+  rank: number;
+  maxScale: number;
+  center?: boolean;
+  loose?: boolean;
+}
+
+const ROADS: Record<string, RoadDef> = {
+  motorway: { casing: 1.1, fill: 0.8, fillColor: DTM50.brown, rank: 5, maxScale: Infinity, center: true },
+  lanes4: { casing: 0.9, fill: 0.6, fillColor: DTM50.brown, rank: 4, maxScale: Infinity },
+  lanes2: { casing: 0.7, fill: 0.5, fillColor: DTM50.brown, rank: 3, maxScale: 1_500_000 },
+  lane1: { casing: 0.5, fill: 0.3, fillColor: DTM50.brown, rank: 2, maxScale: 400_000 },
+  loose: { casing: 0.5, fill: 0.3, fillColor: DTM50.paper, rank: 1, maxScale: 150_000, loose: true },
+  fair: { casing: 0.5, fill: 0.3, fillColor: DTM50.paper, rank: 1, maxScale: 150_000 },
+};
+
+function roadClass(base: string): { def: RoadDef; constr: boolean } | null {
+  const constr = base.endsWith('_CONSTR');
+  if (base.startsWith('AUTOROU_')) return { def: ROADS.motorway, constr };
+  if (base.startsWith('BRET_AUTO_')) return { def: ROADS.lanes2, constr };
+  if (/_4$/.test(base)) return { def: ROADS.lanes4, constr };
+  if (/^(PRINCIPALE|REGIONALE|LOCALE)_[23]$/.test(base)) return { def: ROADS.lanes2, constr };
+  if (base === 'PRINCIPALE_CONSTR') return { def: ROADS.lanes2, constr: true };
+  if (
+    /^(PRINCIPALE|REGIONALE|LOCALE)_1$/.test(base) ||
+    /^BRET_(PRINCIPALE|REGIONALE|LOCALE)$/.test(base) ||
+    base === 'NON_CLASSEE' ||
+    base === 'NON_CLASSEE_RESTREINT' ||
+    constr
+  ) {
+    return { def: ROADS.lane1, constr };
+  }
+  if (base.startsWith('NON_REVETUE_CARRO')) return { def: ROADS.loose, constr };
+  if (base === 'RUE_PIETONNE') return { def: ROADS.fair, constr };
+  return null;
+}
+
+type Level = 'surface' | 'tunnel' | 'bridge';
+
+function splitLevel(symbo: string): { base: string; level: Level } {
+  if (symbo.endsWith('_SOU')) return { base: symbo.slice(0, -4), level: 'tunnel' };
+  if (symbo.endsWith('_SUP')) return { base: symbo.slice(0, -4), level: 'bridge' };
+  return { base: symbo, level: 'surface' };
+}
+
+/** Ouvrage d'art : deux traits noirs de 0,3 mm de part et d'autre du symbole (L00019). */
+function bridgeStyles(ctx: Ctx, innerWidth: number): Style[] {
+  return [
+    line(ctx, DTM50.black, innerWidth + 1.0, Z.bridge),
+    line(ctx, DTM50.paper, innerWidth + 0.4, Z.bridge + 0.1),
+    marks(
+      ctx,
+      { kind: 'bridgeEnds', color: DTM50.black, spacing: 1, length: 0.75, lw: 0.15, halfWidth: (innerWidth + 0.7) / 2 },
+      Z.bridge + 0.1,
+    ),
+  ];
+}
+
+function roadStyles(ctx: Ctx, def: RoadDef, constr: boolean, level: Level): Style[] {
+  const r = def.rank / 10;
+  if (level === 'tunnel') {
+    return [
+      line(ctx, DTM50.black, def.casing, Z.tunnel + r, [1.0, 0.5]),
+      line(ctx, DTM50.paper, def.casing - 0.2, Z.tunnel + 0.5 + r),
+    ];
+  }
+  const zc = level === 'bridge' ? Z.bridge + 0.2 + r : Z.roadCasing + r;
+  const zf = level === 'bridge' ? Z.bridge + 0.6 + r : Z.roadFill + r;
+  const styles: Style[] = level === 'bridge' ? bridgeStyles(ctx, def.casing) : [];
+  if (constr) {
+    styles.push(line(ctx, DTM50.black, def.casing, zc, [2.0, 1.0]), line(ctx, DTM50.paper, def.fill, zf));
+    return styles;
+  }
+  styles.push(line(ctx, DTM50.black, def.casing, zc), line(ctx, def.fillColor, def.fill, zf));
+  if (def.loose) styles.push(line(ctx, DTM50.brown, def.fill, zf + 0.01, [3.5, 1.5]));
+  if (def.center) styles.push(line(ctx, DTM50.black, 0.1, zf + 0.02));
+  return styles;
+}
+
+function pathStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
+  let wMm: number;
+  let pattern: number[];
+  if (base === 'CHEMIN') {
+    wMm = 0.25;
+    pattern = [3.5, 0.5];
+  } else if (base === 'SENTIER' || base === 'PISTE_CYCLABLE' || base === 'VOIE_VERTE') {
+    wMm = 0.2;
+    pattern = [1.5, 0.5];
+  } else if (base === 'RUE_PIETONNE') {
+    const def = ROADS.fair;
+    return roadStyles(ctx, def, false, level);
+  } else {
+    return null;
+  }
+  if (level === 'tunnel') return [line(ctx, DTM50.black, 0.2, Z.tunnel, [1.0, 0.5])];
+  if (level === 'bridge') return [...bridgeStyles(ctx, wMm), line(ctx, DTM50.black, wMm, Z.bridge + 0.3, pattern)];
+  return [line(ctx, DTM50.black, wMm, Z.roadCasing - 1, pattern)];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Voies ferrées (PO_2053, PO_2050, PO_2054, PO_2011, PO_7172, PO_2003, PO_1994…)
+// ---------------------------------------------------------------------------------------------
+
+function railStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
+  if (level === 'tunnel') return [line(ctx, DTM50.black, 0.2, Z.tunnel, [1.0, 0.5])];
+  const z = level === 'bridge' ? Z.bridge + 1 : Z.rail;
+  const pre = level === 'bridge' ? bridgeStyles(ctx, 1.5) : [];
+  const ticks = (length: number, kind: MarkKind = 'tick', spacing = 6.4, offset = 3.2) =>
+    marks(ctx, { kind, color: DTM50.black, spacing, offset, length, lw: 0.15 }, z + 0.1);
+  if (/^VF_ELEC_1$/.test(base)) {
+    // PO_2054 : P00280 tous les 12,8 mm (à 3,2 mm), P00044 tous les 12,8 mm (à 9,6 mm).
+    return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'elec', 12.8, 3.2), ticks(1.5, 'tick', 12.8, 9.6)];
+  }
+  if (/^VF_ELEC_[234]$/.test(base)) {
+    return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'elec', 12.8, 3.2), ticks(1.5, 'doubleTick', 12.8, 9.6)];
+  }
+  if (base === 'VF_1' || base === 'VF_FERRO_ROUTIER') return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5)];
+  if (/^VF_[234]$/.test(base)) return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'doubleTick')];
+  if (base.startsWith('VF_ETROITE')) return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(0.75, 'altSide')];
+  if (base === 'VF_SERVICE') return [...pre, line(ctx, DTM50.black, 0.15, z), ticks(1.5)];
+  if (base === 'VF_NON_EXPLOITEE') return [...pre, line(ctx, DTM50.black, 0.3, z, [2.0, 0.5])];
+  if (base === 'VF_EN_CONSTR') return [...pre, line(ctx, DTM50.black, 0.3, z, [2.0, 1.0])];
+  if (base === 'TRANSPORT_URBAIN') {
+    return [line(ctx, DTM50.black, 0.75, z), line(ctx, DTM50.paper, 0.45, z + 0.05), ticks(0.75)];
+  }
+  if (base === 'FUNI_CREMAILLERE') return [line(ctx, DTM50.blue072, 0.5, z)];
+  return null;
+}
+
+function railMaxScale(base: string): number {
+  if (base === 'TRANSPORT_URBAIN' || base === 'VF_SERVICE' || base === 'FUNI_CREMAILLERE') return 110_000;
+  return 3_000_000;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tables de correspondance par couche
+// ---------------------------------------------------------------------------------------------
+
+const BLACK_BUILDINGS = new Set([
+  'BATI_QQUE',
+  'BATI_INDUSTRIEL',
+  'BATI_COMMERCIAL',
+  'HANGAR',
+  'HANGAR_COMMERCIAL',
+  'HANGAR_INDUSTRIEL',
+  'HANGAR_PUBLIC',
+  'MAIRIE',
+  'MAIRIE_ANNEXE',
+  'BATI_PUBLIC',
+  'EGLISE_SURF',
+  'CHAPELLE_SURF',
+  'CHRETIEN_SURF',
+  'MOSQUEE_SURF',
+  'SYNAGOGUE_SURF',
+  'AUTRE_CULTE_SURF',
+  'RELIGIEUX_QQUE',
+  'CHATEAU_SURF',
+  'FORTIF_SURF',
+  'MONUMENT_SURF',
+  'ARC_TRIOMPHE_SURF',
+  'ARENE_THEATRE',
+  'TOUR_MOULIN_SURF',
+  'SILO_SURF',
+  'RESERVOIR_INDUS_SURF',
+  'CHATEAU_EAU_SURF',
+  'BATI_GARE',
+  'BATI_PEAGE',
+  'BATI_SPORTIF',
+  'BARRAGE_SURF',
+]);
+
+const SPORTS = new Set([
+  'TENNIS_SURF',
+  'FOOT_SURF',
+  'MULTI_SPORT_SURF',
+  'PISTE_SPORT_SURF',
+  'NATATION_SURF',
+  'SPORT_INDIF_SURF',
+]);
+
+const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
+  ABRI: { picto: 'hut', maxScale: 110_000 },
+  REFUGE: { picto: 'hut', maxScale: 110_000 },
+  REFUGE_GARDE: { picto: 'hut', maxScale: 110_000 },
+  AERODROME_PONC: { picto: 'aeroBeacon', maxScale: 1_000_000 },
+  AERODROME_IMPORT_PONC: { picto: 'aeroBeacon', maxScale: 1_000_000 },
+  AEROPORT_PONC: { picto: 'aeroBeacon', maxScale: 2_000_000 },
+  AMER: { picto: 'beacon', maxScale: 110_000 },
+  BALISE: { picto: 'beacon', maxScale: 110_000 },
+  FEU: { picto: 'beacon', maxScale: 110_000 },
+  FEU_PONC: { picto: 'beacon', maxScale: 110_000 },
+  TOURELLE: { picto: 'beacon', maxScale: 110_000 },
+  TOURELLE_LUMINEUSE: { picto: 'beacon', maxScale: 110_000 },
+  ANTENNE: { picto: 'commTower', maxScale: 150_000 },
+  TOUR_HERTZIENNE: { picto: 'commTower', maxScale: 150_000 },
+  CHATEAU_EAU_PONC: { picto: 'waterTower', maxScale: 110_000 },
+  CHEMINEE: { picto: 'obstruction', maxScale: 150_000 },
+  TORCHERE: { picto: 'obstruction', maxScale: 150_000 },
+  CHEVALEMENT: { picto: 'mine', maxScale: 110_000 },
+  CITERNE: { picto: 'cistern', maxScale: 60_000 },
+  RESERVOIR_EAU_PONC: { picto: 'cistern', maxScale: 60_000 },
+  ECLUSE_PONC: { picto: 'lock', maxScale: 110_000 },
+  EOLIENNE: { picto: 'windTurbine', maxScale: 250_000 },
+  GARE_VOYAGEURS: { picto: 'station', maxScale: 400_000 },
+  HOPITAL_PONC: { picto: 'hospital', maxScale: 110_000 },
+  PHARE: { picto: 'lighthouse', maxScale: 400_000 },
+  PUITS: { picto: 'well', maxScale: 60_000 },
+  PUITS_GAZ: { picto: 'nonWaterWell', maxScale: 110_000 },
+  PUITS_PETROLE: { picto: 'nonWaterWell', maxScale: 110_000 },
+  PYLONE_METEO: { picto: 'tower', maxScale: 110_000 },
+  TOUR_GUET: { picto: 'tower', maxScale: 110_000 },
+  RESERVOIR_PONC: { picto: 'tank', maxScale: 110_000 },
+  SILO_PONC: { picto: 'tank', maxScale: 110_000 },
+  TRANSFORMATEUR: { picto: 'substation', maxScale: 60_000 },
+  // hydro_ponc
+  SOURCE: { picto: 'spring', maxScale: 60_000 },
+  SOURCE_CAPTEE: { picto: 'spring', maxScale: 60_000 },
+  RESURGENCE: { picto: 'spring', maxScale: 60_000 },
+  POINT_D_EAU: { picto: 'pool', maxScale: 60_000 },
+  CASCADE: { picto: 'waterfall', maxScale: 110_000 },
+  FONTAINE: { picto: 'fountain', maxScale: 40_000 },
+  PERTE: { picto: 'sink', maxScale: 60_000 },
+  // routier_ponc
+  BARRIERE: { picto: 'gate', maxScale: 40_000 },
+  PEAGE_PONC: { picto: 'checkpoint', maxScale: 150_000 },
+};
+
+/** Styles géométriques (hors textes) d'un objet, ou `null` s'il n'est pas représenté. */
+function geometryStyles(
+  ctx: Ctx,
+  layer: string,
+  symbo: string,
+  nature: string,
+  geomType: string,
+): Style[] | null {
+  const s = ctx.s;
+  const isLine = geomType === 'LineString' || geomType === 'MultiLineString';
+  const isArea = geomType === 'Polygon' || geomType === 'MultiPolygon';
+  switch (layer) {
+    case 'bati_zone_surf':
+      return isArea ? [area(DTM50.brown21, Z.builtUp, s <= 400_000 ? outline(ctx, DTM50.black, 0.1) : undefined)] : null;
+
+    case 'ocs_vegetation_surf': {
+      if (!isArea) return null;
+      const detail = s <= 150_000;
+      const forest = (pattern: PatternName | null): Style[] => {
+        const out = [area(DTM50.green31, Z.vegetation)];
+        if (pattern && detail) out.push(patternArea(ctx, pattern, Z.vegetationPattern));
+        return out;
+      };
+      switch (symbo) {
+        case 'ZONE_FORET_FERMEE_FEUIL':
+        case 'ZONE_PEUPLERAIE':
+          return forest('deciduous');
+        case 'ZONE_FORET_FERMEE_CONI':
+          return forest('evergreen');
+        case 'ZONE_FORET_FERMEE_MIXTE':
+          return forest('mixed');
+        case 'ZONE_BOISEE':
+          return forest(null);
+        case 'ZONE_FORET_OUVERTE':
+          return detail ? [patternArea(ctx, 'scattered', Z.vegetationPattern)] : null;
+        case 'ZONE_LANDE_LIGNEUSE':
+          return detail ? [patternArea(ctx, 'scrub', Z.vegetationPattern)] : null;
+        case 'ZONE_VIGNE':
+          return detail ? [patternArea(ctx, 'vineyard', Z.vegetationPattern)] : null;
+        case 'ZONE_VERGER':
+          return detail ? [patternArea(ctx, 'orchard', Z.vegetationPattern)] : null;
+        case 'ZONE_CANNE_BANANE':
+          return detail ? [patternArea(ctx, 'cane', Z.vegetationPattern)] : null;
+        case 'ZONE_MARAIS':
+        case 'ZONE_MANGROVE':
+          return detail ? [patternArea(ctx, 'marsh', Z.vegetationPattern)] : null;
+        case 'ZONE_MARAIS_SALANT':
+          return detail ? [area(getPattern('salt', ctx.pr, ctx.k), Z.vegetationPattern, outline(ctx, DTM50.cyan, 0.2))] : null;
+        default:
+          return null;
+      }
+    }
+
+    case 'ocs_nature_sol_surf':
+    case 'oro_relief': {
+      if (!isArea || s > 400_000) return null;
+      switch (symbo) {
+        case 'ZONE_ROCHEUSE':
+        case 'ZONE_ROCHER_HYDRO':
+          return [
+            new Style({ zIndex: Z.soil, stroke: outline(ctx, DTM50.brown, 0.2) }),
+            marks(ctx, { kind: 'outward', color: DTM50.brown, spacing: 1.5, length: 1.0, lw: 0.2 }, Z.soil),
+          ];
+        case 'ZONE_SABLE_SEC':
+          return [patternArea(ctx, 'sand', Z.soil)];
+        case 'ZONE_SABLE_HUMIDE':
+        case 'FOND_CUVETTE_HUMIDE':
+          return [patternArea(ctx, 'inundation', Z.soil)];
+        case 'GRAVIERS_GALETS_SEC':
+        case 'GRAVIERS_GALETS_HUM':
+          return [patternArea(ctx, 'gravel', Z.soil)];
+        case 'ZONE_GLACIER':
+        case 'GLACIER':
+          return [area(getPattern('glacier', ctx.pr, ctx.k), Z.soil, outline(ctx, DTM50.cyan, 0.2, [2.0, 0.5]))];
+        default:
+          return null;
+      }
+    }
+
+    case 'hydro_surf': {
+      if (!isArea) return null;
+      switch (symbo) {
+        case 'SURFACE_D_EAU':
+        case 'BASSIN':
+          return [area(DTM50.cyan31, Z.water, outline(ctx, DTM50.cyan, 0.2))];
+        case 'SURFACE_D_EAU_TEMP':
+          return [area(getPattern('dryWater', ctx.pr, ctx.k), Z.water, outline(ctx, DTM50.cyan, 0.2, [2.0, 0.5]))];
+        case 'ZONE_MARINE':
+          return [area(DTM50.cyan31, Z.sea)];
+        case 'ZONE_D_ESTRAN':
+          // PO_1764 : trame noire à 12 %, points de 0,25 mm tous les 0,8 mm sur le pourtour.
+          return [
+            area(DTM50.black12, Z.sea + 0.5),
+            marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 0.8, length: 0.25, lw: 0.1 }, Z.sea + 0.6),
+          ];
+        case 'ZONE_MARAIS':
+          return s <= 150_000 ? [patternArea(ctx, 'marsh', Z.water)] : null;
+        default:
+          return null;
+      }
+    }
+
+    case 'oro_courbe': {
+      if (!isLine) return null;
+      const glacier = symbo.includes('GLACIER');
+      const color = glacier ? DTM50.cyan : DTM50.brown;
+      if (symbo.includes('BATHYMETRIQUE')) return s <= 150_000 ? [line(ctx, DTM50.cyan, 0.1, Z.contour)] : null;
+      if (symbo.includes('MAITRESSE')) return s <= 250_000 ? [line(ctx, color, 0.2, Z.contour + 0.1)] : null;
+      if (symbo.includes('NORMALE')) return s <= 80_000 ? [line(ctx, color, 0.1, Z.contour)] : null;
+      if (symbo.includes('INTERCAL')) return s <= 30_000 ? [line(ctx, color, 0.1, Z.contour, [3.0, 0.5])] : null;
+      return null;
+    }
+
+    case 'oro_lin':
+      if (symbo !== 'TALUS' || s > 60_000) return null;
+      return [
+        line(ctx, DTM50.brown, 0.15, Z.talus),
+        marks(ctx, { kind: 'oneSide', color: DTM50.brown, spacing: 1.0, length: 0.5, lw: 0.15 }, Z.talus),
+      ];
+
+    case 'hydro_reseau':
+    case 'hydro_reseau_sup': {
+      if (!isLine) return null;
+      switch (symbo.replace(/_SUP$/, '')) {
+        case 'COURS_D_EAU':
+          return s <= 400_000 ? [line(ctx, DTM50.cyan, 0.2, Z.hydro, undefined, 'round')] : null;
+        case 'COURS_D_EAU_MOY':
+          return s <= 1_500_000 ? [line(ctx, DTM50.cyan, 0.3, Z.hydro + 0.1, undefined, 'round')] : null;
+        case 'COURS_D_EAU_LAR':
+          return [line(ctx, DTM50.cyan, 0.4, Z.hydro + 0.2, undefined, 'round')];
+        case 'COURS_D_EAU_TEMP':
+        case 'COURS_D_EAU_TEMP_MOY':
+          return s <= 150_000 ? [line(ctx, DTM50.cyan, 0.2, Z.hydro, [2.0, 0.5])] : null;
+        case 'CANAL':
+          return s <= 1_500_000 ? [line(ctx, DTM50.cyan, 0.4, Z.hydro + 0.2)] : null;
+        case 'AQUEDUC_AU_SOL':
+        case 'AQUEDUC':
+          return s <= 150_000 ? [line(ctx, DTM50.cyan, 0.3, Z.hydro)] : null;
+        default:
+          return null;
+      }
+    }
+
+    case 'hydro_reseau_sou':
+      if (!isLine || s > 150_000) return null;
+      return [line(ctx, DTM50.cyan, symbo === 'AQUEDUC_SOU' ? 0.3 : 0.2, Z.hydro, [1.0, 0.5])];
+
+    case 'routier_route':
+    case 'routier_route_sou':
+    case 'routier_route_sup': {
+      if (!isLine) return null;
+      const { base, level } = splitLevel(symbo);
+      const rc = roadClass(base);
+      if (!rc || s > rc.def.maxScale) return null;
+      return roadStyles(ctx, rc.def, rc.constr, level);
+    }
+
+    case 'routier_chemin':
+    case 'routier_chemin_sou':
+    case 'routier_chemin_sup': {
+      if (!isLine || s > 110_000) return null;
+      const { base, level } = splitLevel(symbo);
+      return pathStyles(ctx, base, level);
+    }
+
+    case 'routier_liaison':
+      if (!isLine) return null;
+      if (symbo === 'PONT_LIN' || symbo === 'PONT_MOBILE_LIN') return s <= 150_000 ? bridgeStyles(ctx, 0.3) : null;
+      if (symbo === 'PONT_PASSERELLE') return s <= 60_000 ? [line(ctx, DTM50.black, 0.3, Z.bridge)] : null;
+      if (symbo.startsWith('BAC') || symbo === 'LIAISON_MARITIME') {
+        return s <= 400_000 ? [line(ctx, DTM50.black, 0.2, Z.network, [1.0, 0.5])] : null;
+      }
+      return null;
+
+    case 'ferre':
+    case 'ferre_sou':
+    case 'ferre_sup': {
+      if (!isLine) return null;
+      const { base, level } = splitLevel(symbo);
+      if (s > railMaxScale(base)) return null;
+      return railStyles(ctx, base, level);
+    }
+
+    case 'bati_surf': {
+      if (!isArea) return null;
+      if (BLACK_BUILDINGS.has(symbo)) {
+        if (s > 110_000) return null;
+        const out = [area(DTM50.black, Z.building)];
+        // PO_7174 : bâtiment chrétien, croix P00075 ; PO_0985 : monument P00136.
+        if (['EGLISE_SURF', 'CHAPELLE_SURF', 'CHRETIEN_SURF'].includes(symbo) && s <= 75_000) {
+          out.push(picto(ctx, 'church', Z.point, true));
+        }
+        if (symbo === 'MONUMENT_SURF' && s <= 60_000) out.push(picto(ctx, 'monument', Z.point, true));
+        return out;
+      }
+      if (s > 150_000) return null;
+      if (symbo === 'SERRE_SURF') return [area(getPattern('greenhouse', ctx.pr, ctx.k), Z.areaFeature, outline(ctx, DTM50.black, 0.1))];
+      if (symbo.startsWith('CIMETIERE') || symbo === 'NECROPOLE_NATIONALE') {
+        // PO_0209 : contour tireté L00210, croix P00253 au centre.
+        return [
+          new Style({ zIndex: Z.areaFeature, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) }),
+          picto(ctx, 'cemeteryCross', Z.point, true),
+        ];
+      }
+      if (symbo === 'RESERVOIR_EAU_SURF') return [area(DTM50.cyan31, Z.water, outline(ctx, DTM50.cyan, 0.2))];
+      if (symbo === 'POSTE_ELEC_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) })];
+      if (SPORTS.has(symbo)) {
+        // PO_1175 : trame Vert 362 à 12 %, contour vert, « S » centré (texte 115).
+        const out = [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
+        if (s <= 60_000) {
+          out.push(
+            new Style({
+              zIndex: Z.point,
+              text: new Text({ text: 'S', font: `400 ${(pt(8) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`, fill: new Fill({ color: DTM50.green355 }) }),
+            }),
+          );
+        }
+        return out;
+      }
+      if (symbo === 'PISTE_DUR') return [area(DTM50.blue072, Z.runway)];
+      if (symbo === 'PISTE_HERBE') return [area(DTM50.blue072_42, Z.runway)];
+      if (symbo === 'ECLUSE_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.25) })];
+      return null;
+    }
+
+    case 'bati_zai': {
+      if (!isArea || s > 60_000) return null;
+      const dashed = (pattern: number[], w = 0.1) =>
+        [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, w, pattern) })];
+      if (nature === 'Caserne') {
+        return [
+          line(ctx, DTM50.black42, 1.0, Z.band),
+          ...dashed([3.0, 2.0], 0.15),
+          gapDots(ctx, DTM50.black, 3.0, 2.0, 0.25, Z.outline),
+        ];
+      }
+      if (nature === 'Parking') {
+        // PO_9120 : contour tireté et « P » centré.
+        return [
+          ...dashed([1.0, 0.5]),
+          new Style({
+            zIndex: Z.point,
+            text: new Text({ text: 'P', font: `700 ${(pt(8) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`, fill: new Fill({ color: DTM50.black }) }),
+          }),
+        ];
+      }
+      if (nature === 'Carrière') return [...dashed([1.0, 0.5]), picto(ctx, 'mine', Z.point, true)];
+      if (['Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
+      if (['Stade', 'Golf', 'Hippodrome'].includes(nature)) {
+        return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
+      }
+      return null;
+    }
+
+    case 'bati_lin': {
+      if (!isLine) return null;
+      switch (symbo) {
+        case 'MUR':
+          return s <= 60_000
+            ? [
+                line(ctx, DTM50.black, 0.15, Z.network),
+                marks(ctx, { kind: 'block', color: DTM50.black, spacing: 2.0, offset: 1.0, length: 0.45, lw: 0.35 }, Z.network),
+              ]
+            : null;
+        case 'LIGNE_ELECTRIQUE':
+          return s <= 150_000
+            ? [
+                line(ctx, DTM50.blue072, 0.4, Z.network + 0.5),
+                marks(ctx, { kind: 'image', picto: 'pylon', color: DTM50.blue072, spacing: 20, offset: 10, length: 0, lw: 0 }, Z.network + 0.6),
+              ]
+            : null;
+        case 'CABLE':
+        case 'REMONTEE_MEC':
+          return s <= 150_000 ? [line(ctx, DTM50.blue072, 0.73, Z.network + 0.5)] : null;
+        case 'HYDROCARBURES':
+        case 'CONDUITE_MATIERES_P':
+          return s <= 150_000
+            ? [
+                line(ctx, DTM50.black, 0.2, Z.network),
+                marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 10, offset: 0.5, length: 0.7, lw: 0.1 }, Z.network),
+              ]
+            : null;
+        case 'DIGUE':
+          return s <= 75_000
+            ? [
+                line(ctx, DTM50.brown, 0.15, Z.talus),
+                marks(ctx, { kind: 'tick', color: DTM50.brown, spacing: 1.5, offset: 0.75, length: 0.8, lw: 0.15 }, Z.talus),
+              ]
+            : null;
+        case 'QUAI':
+          return s <= 150_000 ? [line(ctx, DTM50.black, 0.2, Z.network)] : null;
+        case 'BARRAGE_LIN':
+          return s <= 400_000 ? [line(ctx, DTM50.black, 0.4, Z.network)] : null;
+        case 'RUINE_LIN':
+          return s <= 60_000 ? [line(ctx, DTM50.black, 0.1, Z.network, [1.0, 0.5])] : null;
+        case 'FORTIF_LIN':
+          return s <= 110_000 ? [line(ctx, DTM50.black, 0.4, Z.network)] : null;
+        case 'PISTE_AERO_LIN':
+          return s <= 400_000 ? [line(ctx, DTM50.blue072, 0.4, Z.runway)] : null;
+        default:
+          return null;
+      }
+    }
+
+    case 'limite_lin': {
+      if (!isLine) return null;
+      switch (symbo) {
+        case 'LIM_ETAT':
+        case 'LIM_ETAT_ETRANGER':
+          return [
+            line(ctx, DTM50.brown54, 2.0, Z.band),
+            line(ctx, DTM50.black, 0.5, Z.boundary + 1, [7.0, 1.0, 2.0, 1.0, 2.0, 1.0]),
+          ];
+        case 'LIM_REGION':
+          // PO_0181 : tirets de 7 mm, point de 0,4 mm au milieu de chaque intervalle (1,5 mm de
+          // part et d'autre), bande Brun 1815 à 42 % de 1 mm.
+          if (s > 2_000_000) return null;
+          return [
+            line(ctx, DTM50.brown42, 1.0, Z.band),
+            line(ctx, DTM50.black, 0.3, Z.boundary + 0.5, [7.0, 3.4]),
+            gapDots(ctx, DTM50.black, 7.0, 3.4, 0.4, Z.boundary + 0.5),
+          ];
+        case 'LIM_PARC_NATUREL':
+        case 'LIM_PARC_NATUREL_ILE':
+        case 'LIM_PARC_NATUREL_MARIN':
+        case 'LIM_RESERVE_NATURELLE':
+        case 'LIM_ZONE_NATURELLE':
+        case 'LIM_ZONE_NATURELLE_ILE':
+          // PO_0185 : même tireté pointé que la limite administrative, bande verte.
+          return s <= 400_000
+            ? [
+                line(ctx, DTM50.green42, 2.0, Z.band),
+                line(ctx, DTM50.black, 0.3, Z.boundary, [7.0, 3.4]),
+                gapDots(ctx, DTM50.black, 7.0, 3.4, 0.4, Z.boundary),
+              ]
+            : null;
+        case 'LIM_ENCEINTE_MILITAIRE':
+        case 'LIM_ENCEINTE_MILI':
+        case 'LIM_CHAMP_TIR':
+        case 'LIM_ZONE_REGLEMENTEE':
+          // PO_1611 : tirets de 3 mm, point de 0,25 mm dans chaque intervalle, bande noire à 42 %.
+          return s <= 400_000
+            ? [
+                line(ctx, DTM50.black42, 1.0, Z.band),
+                line(ctx, DTM50.black, 0.15, Z.boundary, [3.0, 2.0]),
+                gapDots(ctx, DTM50.black, 3.0, 2.0, 0.25, Z.boundary),
+              ]
+            : null;
+        case 'LIM_COTE':
+          return [line(ctx, DTM50.cyan, 0.2, Z.coast)];
+        case 'CLOTURE':
+          return s <= 40_000
+            ? [
+                line(ctx, DTM50.black, 0.15, Z.network, [3.0, 1.0]),
+                marks(ctx, { kind: 'cross', color: DTM50.black, spacing: 4.0, offset: 3.5, length: 1.0, lw: 0.15 }, Z.network),
+              ]
+            : null;
+        case 'LAYON':
+          return s <= 60_000 ? [line(ctx, DTM50.brown, 0.15, Z.network)] : null;
+        default:
+          return null;
+      }
+    }
+
+    case 'bati_ponc':
+    case 'hydro_ponc':
+    case 'routier_ponc': {
+      const def = POINT_PICTOS[symbo];
+      if (!def || s > def.maxScale) return null;
+      return [picto(ctx, def.picto)];
+    }
+
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Écritures (annexe D) : corps en points, couleurs « lecture en lumière rouge »
+// ---------------------------------------------------------------------------------------------
+
+interface LabelDef {
+  size: number;
+  color: string;
+  upper?: boolean;
+  weight?: number;
+  maxScale: number;
+  minScale?: number;
+  placement?: 'point' | 'line';
+  /** Halo plus large (cotes de courbes : masque de 0,5 mm). */
+  wideHalo?: boolean;
+  /** Cartouche de numéro de route. */
+  marker?: 'motorway' | 'national' | 'local';
+}
+
+const LOCALITY: Record<string, LabelDef> = {};
+const defLoc = (keys: string[], def: LabelDef) => keys.forEach((k) => (LOCALITY[k] = def));
+defLoc(['TYPO_A_1', 'BAT_COMMUNE_1', 'BAT_COMMUNE_1_T', 'commune 1'], { size: 14, color: DTM50.black, upper: true, maxScale: 6_000_000 });
+defLoc(['TYPO_A_2', 'BAT_COMMUNE_2', 'BAT_COMMUNE_2_T', 'BAT_COMMUNE-2', 'commune 2'], { size: 10, color: DTM50.black, upper: true, maxScale: 2_500_000 });
+defLoc(['TYPO_A_3', 'BAT_COMMUNE_3', 'BAT_COMMUNE_3_T', 'commune 3'], { size: 10, color: DTM50.black, maxScale: 1_000_000 });
+defLoc(['TYPO_A_4', 'BAT_COMMUNE_4', 'BAT_COMMUNE_4_T'], { size: 10, color: DTM50.black, maxScale: 400_000 });
+defLoc(
+  [
+    'TYPO_A_5',
+    'TYPO_A_6',
+    'BAT_COMMUNE_5',
+    'BAT_COMMUNE_5_T',
+    'BAT_CHEF_LIEU_COM',
+    'BAT_CHEF_LIEU_COM_T',
+    'BAT_CHEF_LIEU_COM-T',
+    'BAT_ANCIENNE_COM',
+    'BAT_ANCIENNE_COM_T',
+    'BAT_COMMUNE_ASSOCIEE',
+    'BAT_COMMUNE_ASSOCIEE_T',
+    'Commune très petite',
+  ],
+  { size: 8, color: DTM50.black, maxScale: 150_000 },
+);
+defLoc(['TYPO_A_7', 'TYPO_A_8', 'TYPO_A_9', 'TYPO_A_10', 'BAT_HAMEAU', 'BAT_HAMEAU_T', 'TYPO_E_GE'], {
+  size: 6.5,
+  color: DTM50.black,
+  maxScale: 75_000,
+});
+
+const WATER = DTM50.dkBlue662;
+const HYDRO_LINE: Record<string, LabelDef> = {};
+const defHl = (keys: string[], def: LabelDef) => keys.forEach((k) => (HYDRO_LINE[k] = def));
+defHl(['OCEAN_MER'], { size: 14, color: WATER, upper: true, maxScale: 6_000_000, placement: 'line' });
+defHl(['HYD-LIN-1', 'HYD_LIN_1', 'TYPO_D_1', 'TYPO_D_2', 'TYPO_D_LIN_1', 'TYPO_D_3_T', 'TYPO_D_4_T'], { size: 9, color: WATER, maxScale: 2_000_000, placement: 'line' });
+defHl(['HYD_SURF_1', 'HYD_SURF_1_T'], { size: 10, color: WATER, upper: true, maxScale: 2_000_000, placement: 'line' });
+defHl(['HYD_LIN_2', 'TYPO_D_4', 'TYPO_D_LIN_2'], { size: 8, color: WATER, maxScale: 600_000, placement: 'line' });
+defHl(['HYD_SURF_2', 'HYD_SURF_2_T'], { size: 9, color: WATER, upper: true, maxScale: 600_000, placement: 'line' });
+defHl(['HYD_LIN_3', 'HYD_LIN_4', 'HYD_LIN_5', 'TYPO_D_LIN_3', 'TYPO_D_LIN_4', 'TYPO_D_5', 'TYPO_D_7'], { size: 7, color: WATER, maxScale: 150_000, placement: 'line' });
+defHl(['HYD_SURF_3', 'HYD_SURF_3_T', 'HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T'], { size: 7, color: WATER, upper: true, maxScale: 150_000, placement: 'line' });
+defHl(['TYPO_D_6', 'TYPO_D_8', 'TYPO_D_9', 'TYPO_D_10'], { size: 6.5, color: WATER, maxScale: 75_000, placement: 'line' });
+defHl(['ORO_GLACIER_1', 'ORO_GLACIER_2'], { size: 8, color: WATER, maxScale: 400_000, placement: 'line' });
+
+const HYDRO_POINT: Record<string, LabelDef> = {};
+const defHp = (keys: string[], def: LabelDef) => keys.forEach((k) => (HYDRO_POINT[k] = def));
+defHp(['ocean', 'mer', 'grand', 'HYD_SURF_1', 'TYPO_D_1'], { size: 12, color: WATER, upper: true, maxScale: 6_000_000 });
+defHp(['moyen', 'HYD_SURF_2', 'TYPO_D_2'], { size: 10, color: WATER, upper: true, maxScale: 2_000_000 });
+defHp(['TYPO_D_3', 'TYPO_D_4'], { size: 9, color: WATER, upper: true, maxScale: 600_000 });
+defHp(['HYD_SURF_3', 'TYPO_D_5', 'TYPO_D_6', 'TYPO_D_7'], { size: 8, color: WATER, upper: true, maxScale: 250_000 });
+defHp(['HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T', 'SOURCE', 'TYPO_D_8'], { size: 7, color: WATER, maxScale: 110_000 });
+defHp(['TYPO_D_9', 'TYPO_D_10', 'TYPO_E_1_cyan'], { size: 6, color: WATER, maxScale: 60_000 });
+defHp(['ORO_GLACIER_2'], { size: 8, color: WATER, maxScale: 400_000 });
+
+const ORO: Record<string, LabelDef> = {};
+const defOro = (keys: string[], def: LabelDef) => keys.forEach((k) => (ORO[k] = def));
+defOro(['ORO_RELIEF_1', 'ORO_RELIEF_1_T', 'TYPO_G_1', 'ORO_ILE_1'], { size: 16, color: DTM50.black, upper: true, maxScale: 3_000_000 });
+defOro(['ORO_RELIEF_2', 'ORO_RELIEF_2_T', 'TYPO_G_2', 'TYPO_G_3'], { size: 12, color: DTM50.black, upper: true, maxScale: 1_000_000 });
+defOro(['ORO_SOMMET_1', 'ORO_CAP_1', 'ORO_COL_1', 'ORO_ILE_2', 'TYPO_G_4', 'TYPO_G_5'], { size: 9, color: DTM50.black, maxScale: 300_000 });
+defOro(
+  [
+    'ORO_RELIEF_3',
+    'ORO_RELIEF_3_T',
+    'ORO_RELIEF_4',
+    'ORO_RELIEF_4_T',
+    'ORO_SOMMET_2',
+    'ORO_SOMMET_3',
+    'ORO_CAP_2',
+    'ORO_CAP_3',
+    'ORO_COL_2',
+    'ORO_GORGE_1',
+    'ORO_GORGE-1',
+    'ORO_GORGE_2',
+    'GORGE',
+    'GROTTE',
+    'ORO_ILE_3',
+    'TYPO_G_6',
+    'TYPO_G_7',
+    'TYPO_G_8',
+    'TYPO_G_9',
+  ],
+  { size: 7, color: DTM50.black, maxScale: 110_000 },
+);
+defOro(['ORO_COURBE', 'ORO_COURBE_ROCHER'], { size: 7, color: DTM50.brown, maxScale: 80_000, wideHalo: true });
+defOro(['ORO_COURBE_GLACIER'], { size: 7, color: WATER, maxScale: 80_000, wideHalo: true });
+for (const k of ['Basin', 'Depression', 'Desert', 'Geoarea', 'Gorge', 'Island', 'Island group', 'Isthmus', 'Lake', 'Lowland', 'Pen/cape', 'Plain', 'Plateau', 'Range/mtn', 'Tundra', 'Valley']) {
+  ORO[k] = { size: 10, color: DTM50.black, upper: true, maxScale: 12_000_000, minScale: 1_000_000 };
+}
+
+const OCS: Record<string, LabelDef> = {};
+const defOcs = (keys: string[], def: LabelDef) => keys.forEach((k) => (OCS[k] = def));
+defOcs(['OCS_FORET_1'], { size: 12, color: DTM50.black, maxScale: 1_000_000 });
+defOcs(['OCS_FORET_2', 'TYPO_F_2', 'TYPO_F_3'], { size: 10, color: DTM50.black, maxScale: 400_000 });
+defOcs(['TYPO_F_4', 'TYPO_F_5'], { size: 9, color: DTM50.black, maxScale: 250_000 });
+defOcs(['OCS_FORET_3', 'TYPO_F_6', 'TYPO_F_7', 'TYPO_F_8'], { size: 8, color: DTM50.black, maxScale: 110_000 });
+defOcs(['TYPO_F_9', 'TYPO_F_10'], { size: 7, color: DTM50.black, maxScale: 60_000 });
+defOcs(['TYPO_B_4', 'TYPO_B_5'], { size: 8, color: DTM50.black, upper: true, maxScale: 150_000 });
+defOcs(['TYPO_B_7', 'TYPO_B_8', 'TYPO_B_9'], { size: 7, color: DTM50.black, upper: true, maxScale: 75_000 });
+defOcs(['TYPO_B_10', 'TYPO_B_11'], { size: 6, color: DTM50.black, upper: true, maxScale: 40_000 });
+
+const ROUTE_NUMBER: Record<string, LabelDef> = {
+  Autoroute: { size: 6.5, color: DTM50.black, weight: 700, maxScale: 2_000_000, marker: 'motorway' },
+  Nationale: { size: 6.5, color: DTM50.black, weight: 700, maxScale: 1_000_000, marker: 'national' },
+  Départementale: { size: 6, color: DTM50.black, maxScale: 150_000, marker: 'local' },
+};
+
+function labelDef(layer: string, typo: string, symbo: string): LabelDef | null {
+  switch (layer) {
+    case 'toponyme_localite_ponc':
+      if (typo === 'TYPO_E_GE' && symbo !== 'LIEU-DIT-HABITE') return null;
+      return LOCALITY[typo] ?? null;
+    case 'toponyme_hydro_lin':
+      return HYDRO_LINE[typo] ?? null;
+    case 'toponyme_hydro_ponc':
+      return HYDRO_POINT[typo] ?? null;
+    case 'toponyme_oro_ponc':
+      return ORO[typo] ?? null;
+    case 'toponyme_oro_lin': {
+      const d = ORO[typo];
+      return d ? { ...d, placement: 'line' } : null;
+    }
+    case 'toponyme_ocs_ponc':
+      return OCS[typo] ?? null;
+    case 'toponyme_ocs_lin': {
+      const d = OCS[typo];
+      return d ? { ...d, placement: 'line' } : null;
+    }
+    case 'toponyme_routier_numero_lin':
+      return ROUTE_NUMBER[typo] ?? null;
+    case 'toponyme_limite_ponc':
+      if (typo.startsWith('LIM_MILI_')) {
+        const n = Number(typo.slice(-1));
+        return { size: n <= 1 ? 10 : n === 2 ? 8 : 7, color: DTM50.black, upper: true, maxScale: 400_000 };
+      }
+      return { size: 7, color: DTM50.green355, maxScale: 400_000 };
+    case 'toponyme_bati_ponc':
+      if (/^AER(OPORT|ODROME)/.test(typo) || symbo === 'AEROPORT' || symbo === 'AERODROME') {
+        return { size: 7, color: DTM50.blue072, maxScale: 400_000 };
+      }
+      if (['religieux', 'divers_bati', 'station', 'zai', 'BAT_ACTIVITE', 'BAT_FORTIF', 'BAT_VILLAGE_DETRUIT', 'PHARE', 'BARRAGE_PONC'].includes(typo)) {
+        return { size: 6, color: DTM50.black, maxScale: 60_000 };
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
+function fontFor(def: LabelDef, ctx: Ctx): string {
+  return `${def.weight ?? 400} ${(pt(def.size) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`;
+}
+
+function textOf(feature: FeatureLike): string {
+  const raw = feature.get('texte') ?? feature.get('designation') ?? '';
+  return String(raw).trim();
+}
+
+/** Style d'écriture d'un objet toponymique (ou `null`). */
+function labelStyle(ctx: Ctx, layer: string, feature: FeatureLike): Style | null {
+  const typo = String(feature.get('txt_typo') ?? '');
+  const symbo = String(feature.get('symbo') ?? '');
+  const def = labelDef(layer, typo, symbo);
+  if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
+  let text = textOf(feature);
+  if (!text) return null;
+  if (def.upper) text = text.toLocaleUpperCase('fr-FR');
+  const halo = new Stroke({ color: DTM50.paper, width: mm(def.wideHalo ? 1.0 : 0.4) * ctx.k });
+  const rotation = Number(feature.get('rotation'));
+  if (def.marker) {
+    return new Style({
+      zIndex: Z.point + 2,
+      text: new Text({
+        text,
+        font: fontFor(def, ctx),
+        fill: new Fill({ color: DTM50.black }),
+        backgroundFill: new Fill({ color: def.marker === 'local' ? DTM50.paper : DTM50.paper }),
+        backgroundStroke: new Stroke({ color: DTM50.black, width: mm(def.marker === 'local' ? 0.12 : 0.2) * ctx.k }),
+        padding: [0, 2, 0, 2].map((v) => v * ctx.k),
+        placement: 'point',
+        overflow: true,
+      }),
+    });
+  }
+  return new Style({
+    zIndex: Z.point + 1,
+    text: new Text({
+      text,
+      font: fontFor(def, ctx),
+      fill: new Fill({ color: def.color }),
+      stroke: halo,
+      placement: def.placement ?? 'point',
+      overflow: def.placement !== 'line',
+      maxAngle: Math.PI / 5,
+      rotation: Number.isFinite(rotation) && def.wideHalo ? (rotation * Math.PI) / 180 : 0,
+      padding: [1, 1, 1, 1],
+    }),
+  });
+}
+
+/** Points cotés et points géodésiques : symbole et cote à droite (texte 25, 8 pt). */
+function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string): Style[] | null {
+  if (ctx.s > 110_000) return null;
+  const geodetic = symbo === 'POINT_RBF';
+  const out = [picto(ctx, geodetic ? 'geodetic' : 'spot')];
+  const text = textOf(feature);
+  if (text) {
+    out.push(
+      new Style({
+        zIndex: Z.point + 1,
+        text: new Text({
+          text,
+          font: fontFor({ size: 7, color: DTM50.black, maxScale: 0 }, ctx),
+          fill: new Fill({ color: DTM50.black }),
+          stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
+          textAlign: 'left',
+          offsetX: mm(geodetic ? 1.2 : 0.6) * ctx.k,
+          offsetY: -mm(0.6) * ctx.k,
+        }),
+      }),
+    );
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fonction de style
+// ---------------------------------------------------------------------------------------------
+
+/** Fonction de style OpenLayers des tuiles Plan IGN, symbologie « simili DTM50 ». */
+export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunction {
+  const cache = new Map<string, Style[] | null>();
+  let cacheKey = '';
+  return (feature, resolution) => {
+    const real = options.scaleDenominator(resolution);
+    // Effet loupe : plus grand que le 1:50 000, on agrandit la carte au 1:50 000 (contenu et
+    // seuils figés au 1:50 000, symboles et écritures grossis d'autant).
+    const loupe = options.loupe === true && real < DTM50_REFERENCE_SCALE;
+    const s = loupe ? DTM50_REFERENCE_SCALE : real;
+    const k = loupe ? Math.min(DTM50_LOUPE_MAX, DTM50_REFERENCE_SCALE / real) : dtm50SymbolFactor(real);
+    const ctx: Ctx = { s, k: quantize(k), pr: options.pixelRatio() };
+    // Le cache vaut pour une échelle donnée (les seuils d'affichage en dépendent).
+    const scaleKey = `${Math.round(real / 500)}|${ctx.pr}`;
+    if (scaleKey !== cacheKey) {
+      cache.clear();
+      cacheKey = scaleKey;
+    }
+    const layer = String(feature.get('layer') ?? '');
+    if (layer.startsWith('toponyme_')) return labelStyle(ctx, layer, feature) ?? undefined;
+    const symbo = String(feature.get('symbo') ?? '');
+    if (layer === 'oro_ponc') return spotStyle(ctx, feature, symbo) ?? undefined;
+    const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
+    const geomType = feature.getGeometry()?.getType() ?? '';
+    const key = `${layer}|${symbo}|${nature}|${geomType}`;
+    let styles = cache.get(key);
+    if (styles === undefined) {
+      styles = geometryStyles(ctx, layer, symbo, nature, geomType);
+      cache.set(key, styles);
+    }
+    return styles ?? undefined;
+  };
+}

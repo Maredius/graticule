@@ -28,7 +28,10 @@ import type {
   LabelFont,
   ToolId,
 } from './types.ts';
-import { createBasemaps, mainPlanIgnVectorReady } from './map/basemaps.ts';
+import { createBasemaps, mainPlanIgnVectorReady, scaleFromGroundResolution } from './map/basemaps.ts';
+import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from './map/dtm50/palette.ts';
+import { DTM50_LOUPE_MAX } from './map/dtm50/style.ts';
+import { loadMarginFonts } from './layout/margin-fonts.ts';
 import {
   DEFAULT_STYLE_PROPS,
   extractStyleProps,
@@ -133,7 +136,16 @@ modalShortcuts?.addEventListener('click', (e) => {
 // ============================================================================
 // 2. INITIALISATION CARTE OPENLAYERS (100% PLEIN CADRE PERMANENT), COUCHES & Z-INDEX
 // ============================================================================
-const basemaps = createBasemaps();
+// Échelle de la carte principale (pixel normalisé de 0,28 mm), pour le fond simili DTM50 dont
+// les symboles sont dimensionnés en millimètres papier.
+let mainMapForScale: Map | null = null;
+function mainScaleDenominator(resolution: number): number {
+  const view = mainMapForScale?.getView();
+  const center = view?.getCenter();
+  if (!view || !center) return scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180));
+  return scaleFromGroundResolution(getPointResolution(view.getProjection(), resolution, center, 'm'));
+}
+const basemaps = createBasemaps({ dtm50Scale: mainScaleDenominator });
 const vectorSource = new VectorSource<Feature<Geometry>>({ wrapX: false });
 
 // Projection dans laquelle sont exprimées les géométries de `vectorSource`. Elle est maintenue
@@ -198,6 +210,7 @@ const map = new Map({
     basemaps.osm,
     basemaps['ign-plan'],
     basemaps['ign-plan-vecteur'],
+    basemaps.dtm50,
     basemaps['ign-ortho'],
     vectorLayer,
   ],
@@ -223,6 +236,7 @@ const map = new Map({
   }),
 });
 map.addControl(scaleLineControl);
+mainMapForScale = map;
 
 // Au survol de la carte, le conteneur reprend le focus (sauf si un champ de saisie est en
 // cours d'édition) afin que la molette et le pincement trackpad ciblent bien la carte, même
@@ -279,7 +293,71 @@ selectBasemap?.addEventListener('change', () => {
     basemaps[id].setVisible(id === chosen);
   });
   printLayout?.setBasemap(chosen);
+  updateDtm50ScalePanel();
+  if (chosen === 'dtm50') {
+    // Écritures en Roboto Condensed (police de l'habillage) : redessin une fois chargée.
+    void loadMarginFonts().then(() => basemaps.dtm50.changed());
+  }
 });
+
+// ----------------------------------------------------------------------------
+// Fond simili DTM50 : échelle courante et calage au 1:50 000
+// ----------------------------------------------------------------------------
+const dtm50Panel = document.getElementById('dtm50-scale-panel');
+const dtm50ScaleValue = document.getElementById('dtm50-scale-value');
+const dtm50ScaleBadge = document.getElementById('dtm50-scale-badge');
+const dtm50ScaleState = document.getElementById('dtm50-scale-state');
+const btnDtm50Snap = document.getElementById('btn-dtm50-snap') as HTMLButtonElement | null;
+
+function formatScale(denominator: number): string {
+  const rounded = denominator >= 10000 ? Math.round(denominator / 100) * 100 : Math.round(denominator / 10) * 10;
+  return `1:${rounded.toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ')}`;
+}
+
+function updateDtm50ScalePanel(): void {
+  if (!dtm50Panel) return;
+  const active = selectBasemap?.value === 'dtm50';
+  dtm50Panel.hidden = !active;
+  if (!active) return;
+  const resolution = map.getView().getResolution();
+  if (!resolution) return;
+  const scale = mainScaleDenominator(resolution);
+  if (dtm50ScaleValue) dtm50ScaleValue.textContent = formatScale(scale);
+  const ratio = scale / DTM50_REFERENCE_SCALE;
+  let state: 'exact' | 'loupe' | 'paper' | 'overview';
+  let text: string;
+  if (Math.abs(ratio - 1) <= 0.05) {
+    state = 'exact';
+    text = "Au 1:50 000, l'échelle de la symbologie : la carte s'affiche comme elle sera imprimée.";
+  } else if (ratio < 1) {
+    state = 'loupe';
+    const zoom = Math.min(DTM50_LOUPE_MAX, 1 / ratio);
+    text = `Loupe : la carte au 1:50 000 est agrandie ${zoom.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} fois. Imprimée à cette échelle, elle garderait ses symboles à la taille papier.`;
+  } else if (scale <= DTM50_PAPER_SIZE_LIMIT) {
+    state = 'paper';
+    text = 'Proche du 1:50 000 : symboles à la taille papier, carte un peu plus chargée qu\u2019au 1:50 000.';
+  } else {
+    state = 'overview';
+    text = "Vue d'ensemble : symboles réduits et détails masqués. Rapprochez-vous pour retrouver la carte au 1:50 000.";
+  }
+  if (dtm50ScaleBadge) {
+    dtm50ScaleBadge.dataset.state = state;
+    dtm50ScaleBadge.textContent =
+      state === 'exact' ? 'Conforme' : state === 'loupe' ? 'Loupe' : state === 'paper' ? 'Taille papier' : "Vue d'ensemble";
+  }
+  if (dtm50ScaleState) dtm50ScaleState.textContent = text;
+  if (btnDtm50Snap) btnDtm50Snap.disabled = state === 'exact';
+}
+
+btnDtm50Snap?.addEventListener('click', () => {
+  const view = map.getView();
+  const resolution = view.getResolution();
+  if (!resolution) return;
+  const current = mainScaleDenominator(resolution);
+  view.animate({ resolution: resolution * (DTM50_REFERENCE_SCALE / current), duration: 250 });
+});
+
+map.on('moveend', updateDtm50ScalePanel);
 
 // Style du Plan IGN vectoriel injoignable : bascule sur le Plan IGN en tuiles images.
 mainPlanIgnVectorReady.catch(() => {

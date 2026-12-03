@@ -2269,3 +2269,57 @@ dialog.sig-modal.ui-modal::backdrop {
 .sig-layout-floating-bar.is-compact .sig-layout-floating__summary {
   font-size: 0.7rem;
 }
+
+/* Fond simili DTM50 : échelle courante et calage au 1:50 000 */
+.sig-dtm50-panel {
+  margin-top: 0.5rem;
+  padding: 0.45rem 0.55rem 0.5rem;
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+}
+
+.sig-dtm50-panel__scale {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.sig-dtm50-panel__label {
+  color: var(--text-secondary);
+}
+
+.sig-dtm50-panel__value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.sig-dtm50-panel__badge {
+  margin-left: auto;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  background: #e3efe0;
+  color: #24561a;
+}
+
+.sig-dtm50-panel__badge[data-state='loupe'] {
+  background: #ece6f6;
+  color: #43306e;
+}
+
+.sig-dtm50-panel__badge[data-state='paper'] {
+  background: #e6eef8;
+  color: #1d3f6e;
+}
+
+.sig-dtm50-panel__badge[data-state='overview'] {
+  background: #f6ead9;
+  color: #6b4310;
+}
+
+.sig-dtm50-panel .sig-btn-xs {
+  margin-top: 0.35rem;
+}

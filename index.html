@@ -95,10 +95,24 @@
             <label class="ui-sr-only" for="select-basemap">Choisir un fond de carte</label>
             <select class="ui-select sig-select-sm" id="select-basemap" name="select-basemap">
               <option value="ign-plan-vecteur" selected>Plan IGN vectoriel (Géoplateforme)</option>
+              <option value="dtm50">Simili DTM50 militaire (Plan IGN vectoriel)</option>
               <option value="ign-plan">Plan IGN v2 images (Géoplateforme)</option>
               <option value="osm">OpenStreetMap</option>
               <option value="ign-ortho">IGN Orthophotos (Géoplateforme)</option>
             </select>
+          </div>
+          <div id="dtm50-scale-panel" class="sig-dtm50-panel" hidden>
+            <p class="sig-dtm50-panel__scale">
+              <span class="sig-dtm50-panel__label">Échelle</span>
+              <span id="dtm50-scale-value" class="sig-dtm50-panel__value">1:50 000</span>
+              <span id="dtm50-scale-badge" class="sig-dtm50-panel__badge" data-state="exact">Conforme</span>
+            </p>
+            <p id="dtm50-scale-state" class="sig-lock-hint">
+              Symbologie calibrée pour le 1:50 000 : la carte s'affiche comme elle sera imprimée.
+            </p>
+            <button type="button" id="btn-dtm50-snap" class="ui-btn ui-btn--ghost ui-btn--sm sig-btn-xs">
+              Caler l'affichage au 1:50 000
+            </button>
           </div>
         </div>
 
@@ -523,6 +537,7 @@
                       >
                     </div>
                   </div>
+                  <p id="layout-dtm50-hint" class="sig-lock-hint" hidden></p>
 
                   <div class="sig-metrics-grid sig-metrics-grid--2x2 ui-mt-2">
                     <div class="sig-metric-card">
