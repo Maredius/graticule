@@ -807,7 +807,6 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
     const fit = Math.max(0, Math.floor((bottom - top - 1.5 * fs) / lh));
     if (fit < 1) return;
     let cy = bottom - Math.min(fit, lines.length) * lh;
-    p.line([[x, cy - 0.9 * fs], [x + w, cy - 0.9 * fs]], 0.12, '#9a9a9a');
     for (const l of lines.slice(0, fit)) {
       p.text(x, cy, l, 4.8, { base: 'top', color: INK_SOFT });
       cy += lh;
@@ -844,7 +843,6 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
         if (inlineNotes()) drawInlineNotes(x, cy, w, y + h);
         return;
       }
-      p.line([[x, cy], [x + w, cy]], 0.15);
       cy += 1.2 * fs;
       p.text(x, cy, 'LÉGENDE', 6.2, { bold: true, base: 'top' });
       cy += 6.2 * PT_TO_MM * fs + 1.2 * fs;
@@ -2123,11 +2121,7 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   blocks.forEach((b, i) => {
     b.draw(x, bandTop, b.width, bandH);
     x += b.width;
-    if (i < blocks.length - 1) {
-      const sepX = x + gap / 2;
-      p.line([[sepX, bandTop], [sepX, bandBottom]], 0.12, '#9a9a9a');
-      x += gap;
-    }
+    if (i < blocks.length - 1) x += gap;
   });
 
   return p.prims;
