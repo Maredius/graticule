@@ -53,6 +53,8 @@ export interface MgText {
   color?: string;
   /** Halo clair sous le texte (lisibilité sur le fond cartographique) */
   halo?: string;
+  /** Graisse medium (500) de la police étroite, prescrite pour certaines notes DTM50. */
+  medium?: boolean;
   /** Rotation en degrés, sens trigonométrique (texte le long d'un bord vertical). */
   rot?: number;
 }
@@ -90,18 +92,18 @@ function getMeasureCtx(): CanvasRenderingContext2D | OffscreenCanvasRenderingCon
   return measureCtx;
 }
 
-export function cssFontFor(t: Pick<MgText, 'font' | 'bold' | 'italic'>, px: number): string {
+export function cssFontFor(t: Pick<MgText, 'font' | 'bold' | 'italic' | 'medium'>, px: number): string {
   const family =
     t.font === 'serif'
       ? '"Times New Roman", Times, "Liberation Serif", serif'
       : `"${MARGIN_FONT_FAMILY}", "Roboto Condensed", "Arial Narrow", sans-serif`;
-  return `${t.italic ? 'italic ' : ''}${t.bold ? '700' : '400'} ${px}px ${family}`;
+  return `${t.italic ? 'italic ' : ''}${t.bold ? '700' : t.medium ? '500' : '400'} ${px}px ${family}`;
 }
 
 export function measureTextMm(
   s: string,
   pt: number,
-  opts: Pick<MgText, 'font' | 'bold' | 'italic'> = {},
+  opts: Pick<MgText, 'font' | 'bold' | 'italic' | 'medium'> = {},
 ): number {
   const ctx = getMeasureCtx();
   const sizeMm = pt * PT_TO_MM;
@@ -114,7 +116,7 @@ function truncateToWidth(
   s: string,
   pt: number,
   maxMm: number,
-  opts: Pick<MgText, 'font' | 'bold' | 'italic'> = {},
+  opts: Pick<MgText, 'font' | 'bold' | 'italic' | 'medium'> = {},
 ): string {
   if (measureTextMm(s, pt, opts) <= maxMm) return s;
   let out = s;
@@ -323,7 +325,7 @@ class Painter {
   }
 
   /** Largeur (mm) d'un texte au corps `pt` (déjà multiplié par formatScale en interne). */
-  w(s: string, pt: number, o: Pick<MgText, 'font' | 'bold' | 'italic'> = {}): number {
+  w(s: string, pt: number, o: Pick<MgText, 'font' | 'bold' | 'italic' | 'medium'> = {}): number {
     return measureTextMm(s, pt * this.fs, o);
   }
 
@@ -1045,28 +1047,45 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       }
 
       if (!showGeo) return;
+      // Note géodésique groupée (DTM50 § 3.3.1.1, annexe A « Composite Note Box ») : encadré,
+      // Zurich Condensed 6 pt medium en capitales, noir, points de conduite.
       const proj = ctx.projection;
+      const vd = cfg.milVerticalDatum.trim().toUpperCase();
       const rows: Array<[string, string]> = [
-        ['ELLIPSOÏDE', 'WGS 84'],
-        ['SYSTÈME GÉODÉSIQUE', 'WORLD GEODETIC SYSTEM 1984 (WGS 84)'],
-        ['PROJECTION', proj.isUtm ? 'MERCATOR TRANSVERSE (UTM)' : 'MERCATOR SPHÉRIQUE (EPSG:3857)'],
+        ['ELLIPSOÏDE', 'WORLD GEODETIC SYSTEM 1984'],
         [
           'CARROYAGE',
-          proj.isUtm
-            ? `${cfg.gridType === 'mgrs' ? 'MGRS / ' : ''}UTM FUSEAU ${proj.zone}${proj.hemisphere === 'S' ? ' SUD' : ''}`
-            : 'GÉOGRAPHIQUE WGS 84',
+          proj.isUtm ? `1 000 M UTM FUSEAU ${proj.zone}${proj.hemisphere === 'S' ? ' SUD' : ''}` : 'GÉOGRAPHIQUE WGS 84',
         ],
-        ['RÉFÉRENCE ALTIMÉTRIQUE', (cfg.milVerticalDatum.trim() || 'NIVEAU MOYEN DES MERS').toUpperCase()],
+        ['PROJECTION', proj.isUtm ? 'MERCATOR TRANSVERSE' : 'MERCATOR SPHÉRIQUE'],
+        [
+          'RÉFÉRENCE ALTIMÉTRIQUE',
+          !vd || /NIVEAU MOYEN/.test(vd) ? vd || 'NIVEAU MOYEN DES MERS' : `NIVEAU MOYEN DES MERS (${vd})`,
+        ],
+        ['SYSTÈME GÉODÉSIQUE', 'WORLD GEODETIC SYSTEM 1984'],
       ];
-      const labW = Math.max(...rows.map(([l]) => p.w(l, 5, { bold: true })));
-      const rowH = 5 * PT_TO_MM * fs + 0.9 * fs;
-      const tx = x + 2 * fs;
+      const PT = 6;
+      const tOpt = { medium: true } as const;
+      const pad = 1.4 * fs;
+      const minDots = 4 * fs;
+      const natural = Math.max(...rows.map(([l, v]) => p.w(l, PT, tOpt) + p.w(v, PT, tOpt))) + minDots + 2 * pad;
+      const bw = Math.min(w - 2 * fs, natural);
+      const bx = x + (w - bw) / 2;
+      const rowH = PT * PT_TO_MM * fs + 1 * fs;
+      const bh = rows.length * rowH + 2 * pad - 1 * fs;
+      p.rect(bx, cy, bw, bh, { stroke: INK, lw: 0.2 });
+      const dotW = p.w('.', PT, tOpt);
+      let ry = cy + pad;
       for (const [lab, val] of rows) {
-        p.text(tx, cy, lab, 5, { bold: true, base: 'top' });
-        const dotsX0 = tx + labW + 1 * fs;
-        p.line([[dotsX0, cy + 1.5 * fs], [dotsX0 + 4 * fs, cy + 1.5 * fs]], 0.12, INK_SOFT, [0.3 * fs, 0.6 * fs]);
-        p.text(dotsX0 + 5 * fs, cy, truncateToWidth(val, 5 * fs, x + w - dotsX0 - 6 * fs), 5, { base: 'top' });
-        cy += rowH;
+        const labW = p.w(lab, PT, tOpt);
+        const valTxt = truncateToWidth(val, PT * fs, bw - 2 * pad - labW - minDots, tOpt);
+        const valW = p.w(valTxt, PT, tOpt);
+        p.text(bx + pad, ry, lab, PT, { ...tOpt, base: 'top' });
+        p.text(bx + bw - pad, ry, valTxt, PT, { ...tOpt, base: 'top', align: 'right' });
+        const gap = bw - 2 * pad - labW - valW - 1.2 * fs;
+        const n = Math.max(0, Math.floor(gap / dotW));
+        if (n > 0) p.text(bx + pad + labW + 0.6 * fs, ry, '.'.repeat(n), PT, { ...tOpt, base: 'top' });
+        ry += rowH;
       }
     },
   };

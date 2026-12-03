@@ -14,6 +14,7 @@ function toWinAnsi(s: string): string {
  * filets, aplats, cercles et textes vectoriels sélectionnables (Helvetica / Times standard).
  */
 const CONDENSED = 'GratCondensed';
+const CONDENSED_MEDIUM = 'GratCondensedMedium';
 
 /** Incorpore la police étroite de l'habillage ; renvoie vrai si elle est utilisable. */
 function registerCondensed(doc: jsPDF, fonts: Record<string, string> | null): boolean {
@@ -24,6 +25,10 @@ function registerCondensed(doc: jsPDF, fonts: Record<string, string> | null): bo
       doc.addFileToVFS(file, fonts[style]);
       doc.addFont(file, CONDENSED, style);
     }
+    if (fonts.medium) {
+      doc.addFileToVFS('GratCondensed-medium.ttf', fonts.medium);
+      doc.addFont('GratCondensed-medium.ttf', CONDENSED_MEDIUM, 'normal');
+    }
     return true;
   } catch {
     return false;
@@ -33,7 +38,7 @@ function registerCondensed(doc: jsPDF, fonts: Record<string, string> | null): bo
 export function paintMarginaliaOnPdf(
   doc: jsPDF,
   prims: MgPrim[],
-  fonts: Record<'normal' | 'bold' | 'italic' | 'bolditalic', string> | null = null,
+  fonts: Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic', string> | null = null,
 ): void {
   const condensed = registerCondensed(doc, fonts);
   const setAlpha = (fill: number, stroke: number) =>
@@ -71,9 +76,11 @@ export function paintMarginaliaOnPdf(
       setAlpha(pr.fa ?? 1, pr.sa ?? 1);
       doc.circle(pr.cx, pr.cy, pr.r, style);
     } else {
-      const family = pr.font === 'serif' ? 'times' : condensed ? CONDENSED : 'helvetica';
-      const style =
-        pr.bold && pr.italic ? 'bolditalic' : pr.bold ? 'bold' : pr.italic ? 'italic' : 'normal';
+      const medium = condensed && pr.medium && !pr.bold && !pr.italic && Boolean(fonts?.medium);
+      const family = pr.font === 'serif' ? 'times' : medium ? CONDENSED_MEDIUM : condensed ? CONDENSED : 'helvetica';
+      const style = medium
+        ? 'normal'
+        : pr.bold && pr.italic ? 'bolditalic' : pr.bold ? 'bold' : pr.italic ? 'italic' : 'normal';
       doc.setFont(family, style);
       doc.setFontSize(pr.pt);
       setAlpha(1, 1);
