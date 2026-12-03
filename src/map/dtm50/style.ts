@@ -1248,6 +1248,15 @@ const USEFUL_SITE_TYPO = new Set(['BAT_FORTIF', 'BAT_VILLAGE_DETRUIT', 'PHARE', 
 const USEFUL_SITE_NAME =
   /^(ch[âa]teau|fort|citadelle|ruines?|abbaye|prieur[ée]|commanderie|[ée]cluse|barrage|gare(?! routi)|camp|caserne(?! (des |de )?pompiers)|quartier militaire|base a[ée]rienne|a[ée]ro(drome|port)|terrain militaire|champ de tir|d[ée]p[ôo]t de munitions|centrale|poste de transformation|phare)\b/i;
 
+/**
+ * Gendarmeries (bâtiment de police, PO_0613) : force militaire, retenues au titre du § 2.2.1.
+ * Le symbole du catalogue est un carré de bâtiment ordinaire ; seule l'écriture les signale.
+ * Elle est descriptive (annexe D, caractéristique 22 : noir, 6 pt, minuscules) et en toutes
+ * lettres, le catalogue déconseillant les abréviations (§ 3.4.6) et la marge n'ayant pas de
+ * glossaire pour les définir.
+ */
+const GENDARMERIE = /gendarmerie/i;
+
 function isUsefulSiteName(typo: string, symbo: string, text: string): boolean {
   if (USEFUL_SITE_SYMBO.has(symbo) || USEFUL_SITE_TYPO.has(typo)) return true;
   return USEFUL_SITE_NAME.test(text);
@@ -1266,7 +1275,10 @@ function labelStyle(
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
   let text = textOf(feature);
   if (!text) return null;
-  if (layer === 'toponyme_bati_ponc' && !isUsefulSiteName(typo, symbo, text)) return null;
+  if (layer === 'toponyme_bati_ponc') {
+    if (GENDARMERIE.test(text)) text = 'gendarmerie';
+    else if (!isUsefulSiteName(typo, symbo, text)) return null;
+  }
   if (def.marker && !acceptMarker(text, feature)) return null;
   if (def.upper) text = text.toLocaleUpperCase('fr-FR');
   const halo = new Stroke({ color: DTM50.paper, width: mm(def.wideHalo ? 1.0 : 0.4) * ctx.k });
