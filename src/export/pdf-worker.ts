@@ -1350,7 +1350,7 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
 
   // 6 bis. Habillage hors-cadre de la feuille militaire (bandeau, graduations, bloc inférieur)
   if (isMilitary && payload.marginalia) {
-    paintMarginaliaOnPdf(doc, payload.marginalia);
+    paintMarginaliaOnPdf(doc, payload.marginalia, payload.marginFonts ?? null);
   }
 
   // 7. Filet de cadre vectoriel (accent Graticule ou noir militaire) et hirondelles de coupe ISO

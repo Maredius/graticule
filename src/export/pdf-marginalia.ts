@@ -13,7 +13,29 @@ function toWinAnsi(s: string): string {
  * Peint l'habillage hors-cadre pré-calculé (primitives en millimètres) dans le PDF :
  * filets, aplats, cercles et textes vectoriels sélectionnables (Helvetica / Times standard).
  */
-export function paintMarginaliaOnPdf(doc: jsPDF, prims: MgPrim[]): void {
+const CONDENSED = 'GratCondensed';
+
+/** Incorpore la police étroite de l'habillage ; renvoie vrai si elle est utilisable. */
+function registerCondensed(doc: jsPDF, fonts: Record<string, string> | null): boolean {
+  if (!fonts) return false;
+  try {
+    for (const style of ['normal', 'bold', 'italic', 'bolditalic'] as const) {
+      const file = `GratCondensed-${style}.ttf`;
+      doc.addFileToVFS(file, fonts[style]);
+      doc.addFont(file, CONDENSED, style);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function paintMarginaliaOnPdf(
+  doc: jsPDF,
+  prims: MgPrim[],
+  fonts: Record<'normal' | 'bold' | 'italic' | 'bolditalic', string> | null = null,
+): void {
+  const condensed = registerCondensed(doc, fonts);
   const setAlpha = (fill: number, stroke: number) =>
     doc.setGState(new GState({ opacity: fill, 'stroke-opacity': stroke }));
 
@@ -49,7 +71,7 @@ export function paintMarginaliaOnPdf(doc: jsPDF, prims: MgPrim[]): void {
       setAlpha(pr.fa ?? 1, pr.sa ?? 1);
       doc.circle(pr.cx, pr.cy, pr.r, style);
     } else {
-      const family = pr.font === 'serif' ? 'times' : 'helvetica';
+      const family = pr.font === 'serif' ? 'times' : condensed ? CONDENSED : 'helvetica';
       const style =
         pr.bold && pr.italic ? 'bolditalic' : pr.bold ? 'bold' : pr.italic ? 'italic' : 'normal';
       doc.setFont(family, style);
@@ -64,11 +86,11 @@ export function paintMarginaliaOnPdf(doc: jsPDF, prims: MgPrim[]): void {
         doc.setDrawColor(pr.halo);
         doc.setLineJoin('round');
         doc.setLineWidth(pr.pt * 0.0794); // ≈ 22 % du corps, en mm
-        doc.text(toWinAnsi(pr.s), pr.x, pr.y, { ...opts, renderingMode: 'stroke' });
+        doc.text(condensed ? pr.s : toWinAnsi(pr.s), pr.x, pr.y, { ...opts, angle: pr.rot ?? 0, renderingMode: 'stroke' });
         doc.setLineJoin('miter');
       }
       doc.setTextColor(pr.color ?? '#1a1a1a');
-      doc.text(toWinAnsi(pr.s), pr.x, pr.y, { ...opts, renderingMode: 'fill' });
+      doc.text(condensed ? pr.s : toWinAnsi(pr.s), pr.x, pr.y, { ...opts, angle: pr.rot ?? 0, renderingMode: 'fill' });
     }
   }
 
