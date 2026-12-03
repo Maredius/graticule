@@ -17,16 +17,27 @@ import Icon from 'ol/style/Icon.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style, { type RenderFunction, type StyleFunction } from 'ol/style/Style.js';
 import Text from 'ol/style/Text.js';
+import Point from 'ol/geom/Point.js';
 import type { FeatureLike } from 'ol/Feature.js';
-import { DTM50, dtm50SymbolFactor, mm, pt } from './palette.ts';
-import { getPattern, getPictoCanvas, type PatternName, type PictoName } from './pictos.ts';
+import type RenderFeature from 'ol/render/Feature.js';
+import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
+import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 
 export interface Dtm50StyleOptions {
   /** Rapport de pixels du rendu (écran : `devicePixelRatio`, export : facteur de détail). */
   pixelRatio: () => number;
   /** Dénominateur d'échelle de la carte pour une résolution de vue donnée. */
   scaleDenominator: (resolution: number) => number;
+  /**
+   * Effet loupe (affichage écran) : plus grand que le 1:50 000, la carte au 1:50 000 est
+   * agrandie (symboles et écritures grossissent, contenu figé). Sans loupe (export), les
+   * symboles gardent leur taille papier à toutes les grandes échelles.
+   */
+  loupe?: boolean;
 }
+
+/** Agrandissement maximal de l'effet loupe (1:6 250 pour une carte au 1:50 000). */
+export const DTM50_LOUPE_MAX = 8;
 
 /** Ordre de superposition (du fond vers le dessus). */
 const Z = {
@@ -107,58 +118,137 @@ function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stro
   return new Stroke({ color, width: width(ctx, wMm), lineDash: dash(ctx, pattern), lineJoin: 'round' });
 }
 
-function picto(ctx: Ctx, name: PictoName, zIndex = Z.point): Style {
+function picto(ctx: Ctx, name: PictoName, zIndex = Z.point, atInterior = false): Style {
+  const { canvas, anchor } = getPicto(name, ctx.pr, ctx.k);
   return new Style({
     zIndex,
+    geometry: atInterior ? interiorPoint : undefined,
     image: new Icon({
-      img: getPictoCanvas(name, ctx.pr, ctx.k),
+      img: canvas,
       scale: 1 / ctx.pr,
+      anchor,
       declutterMode: 'obstacle',
     }),
   });
+}
+
+/** Point intérieur d'une surface des tuiles (pour y poser un pictogramme). */
+function interiorPoint(feature: FeatureLike): Point | undefined {
+  const rf = feature as RenderFeature;
+  const p = typeof rf.getFlatInteriorPoint === 'function' ? rf.getFlatInteriorPoint() : null;
+  return p ? new Point([p[0], p[1]]) : undefined;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Marques répétées le long des lignes (traverses, haies, murs, clôtures, conduites…)
 // ---------------------------------------------------------------------------------------------
 
-type MarkKind = 'tick' | 'doubleTick' | 'oneSide' | 'cross' | 'dot' | 'block';
+type MarkKind =
+  | 'tick'
+  | 'doubleTick'
+  | 'oneSide'
+  | 'altSide'
+  | 'outward'
+  | 'elec'
+  | 'cross'
+  | 'dot'
+  | 'block'
+  | 'image'
+  | 'bridgeEnds';
 
 interface MarkSpec {
   kind: MarkKind;
   color: string;
   /** Pas entre deux marques (mm). */
   spacing: number;
+  /** Décalage de la première marque (mm), par défaut la moitié du pas. */
+  offset?: number;
   /** Longueur perpendiculaire à la ligne (mm). */
   length: number;
   /** Épaisseur du trait (mm). */
   lw: number;
+  /** `image` : pictogramme posé le long de la ligne, non tourné. */
+  picto?: PictoName;
+  /** `bridgeEnds` : demi-largeur du tablier, jusqu'à l'axe des traits extérieurs (mm). */
+  halfWidth?: number;
 }
 
 type Coords = number[][];
 
+/** Toutes les polylignes (lignes ou contours de surfaces) d'une géométrie en pixels. */
 function polylines(coords: unknown): Coords[] {
-  const c = coords as number[][] | number[][][];
-  if (!Array.isArray(c) || c.length === 0) return [];
-  return Array.isArray(c[0]?.[0]) ? (c as number[][][]) : [c as number[][]];
+  const out: Coords[] = [];
+  const walk = (c: unknown): void => {
+    if (!Array.isArray(c) || c.length === 0) return;
+    if (typeof c[0] === 'number') return;
+    if (Array.isArray(c[0]) && typeof c[0][0] === 'number') {
+      out.push(c as Coords);
+      return;
+    }
+    c.forEach(walk);
+  };
+  walk(coords);
+  return out;
+}
+
+function signedArea(pts: Coords): number {
+  let a = 0;
+  for (let i = 1; i < pts.length; i++) a += pts[i - 1][0] * pts[i][1] - pts[i][0] * pts[i - 1][1];
+  return a;
 }
 
 function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
   return (coords, state) => {
     const g = state.context;
     const f = mm(1) * ctx.k * state.pixelRatio;
-    const step = spec.spacing * f;
-    const half = (spec.length * f) / 2;
     const lw = Math.max(0.5, spec.lw * f);
-    if (step < 2) return;
     g.save();
     g.strokeStyle = spec.color;
     g.fillStyle = spec.color;
     g.lineWidth = lw;
     g.lineCap = 'butt';
-    for (const pts of polylines(coords)) {
-      let next = step / 2;
+    const lines = polylines(coords);
+    if (spec.kind === 'bridgeEnds') {
+      // Quatre traits de 0,75 mm à 45° vers l'extérieur, aux extrémités du tablier (PO_2376).
+      const hw = (spec.halfWidth ?? 0.5) * f;
+      const len = spec.length * f;
+      for (const pts of lines) {
+        if (pts.length < 2) continue;
+        const ends: [number[], number[], number][] = [
+          [pts[0], pts[1], -1],
+          [pts[pts.length - 1], pts[pts.length - 2], -1],
+        ];
+        for (const [p, q] of ends) {
+          const d = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
+          const ux = (p[0] - q[0]) / d;
+          const uy = (p[1] - q[1]) / d;
+          for (const side of [-1, 1]) {
+            const nx = -uy * side;
+            const ny = ux * side;
+            const x = p[0] + nx * hw;
+            const y = p[1] + ny * hw;
+            g.beginPath();
+            g.moveTo(x, y);
+            g.lineTo(x + (ux + nx) * len * Math.SQRT1_2, y + (uy + ny) * len * Math.SQRT1_2);
+            g.stroke();
+          }
+        }
+      }
+      g.restore();
+      return;
+    }
+    const step = spec.spacing * f;
+    const half = (spec.length * f) / 2;
+    if (step < 2) {
+      g.restore();
+      return;
+    }
+    const img = spec.kind === 'image' && spec.picto ? getPicto(spec.picto, state.pixelRatio, ctx.k) : null;
+    for (const pts of lines) {
+      const outwardSign = spec.kind === 'outward' ? (signedArea(pts) > 0 ? -1 : 1) : 1;
+      let next = (spec.offset ?? spec.spacing / 2) * f;
       let run = 0;
+      let index = 0;
       for (let i = 1; i < pts.length; i++) {
         const [x1, y1] = pts[i - 1];
         const [x2, y2] = pts[i];
@@ -179,7 +269,7 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
               g.lineTo(x + nx * half, y + ny * half);
               break;
             case 'doubleTick': {
-              const d = 0.6 * f;
+              const d = 0.65 * f;
               for (const o of [-d / 2, d / 2]) {
                 g.moveTo(x + ux * o - nx * half, y + uy * o - ny * half);
                 g.lineTo(x + ux * o + nx * half, y + uy * o + ny * half);
@@ -190,6 +280,26 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
               g.moveTo(x, y);
               g.lineTo(x + nx * half * 2, y + ny * half * 2);
               break;
+            case 'outward':
+              g.moveTo(x, y);
+              g.lineTo(x + nx * half * 2 * outwardSign, y + ny * half * 2 * outwardSign);
+              break;
+            case 'altSide': {
+              const sgn = index % 2 === 0 ? 1 : -1;
+              g.moveTo(x, y);
+              g.lineTo(x + nx * half * 2 * sgn, y + ny * half * 2 * sgn);
+              break;
+            }
+            case 'elec': {
+              // P00280 : trait de 1,5 mm surmonté d'un retour de 0,7 mm côté nord.
+              const north = ny > 0 ? -1 : 1;
+              const tx = x + nx * half * north;
+              const ty = y + ny * half * north;
+              g.moveTo(x - nx * half * north, y - ny * half * north);
+              g.lineTo(tx, ty);
+              g.lineTo(tx + ux * 0.7 * f, ty + uy * 0.7 * f);
+              break;
+            }
             case 'cross': {
               const a = half * 0.7;
               g.moveTo(x - a, y - a);
@@ -206,9 +316,17 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
               g.moveTo(x - ux * (lw / 2) - nx * half, y - uy * (lw / 2) - ny * half);
               g.lineTo(x - ux * (lw / 2) + nx * half, y - uy * (lw / 2) + ny * half);
               break;
+            case 'image':
+              if (img) {
+                const w = img.canvas.width;
+                const h = img.canvas.height;
+                g.drawImage(img.canvas, x - img.anchor[0] * w, y - img.anchor[1] * h);
+              }
+              break;
           }
-          if (spec.kind !== 'dot') g.stroke();
+          if (spec.kind !== 'dot' && spec.kind !== 'image') g.stroke();
           next += step;
+          index += 1;
         }
         run += len;
       }
@@ -219,6 +337,20 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
 
 function marks(ctx: Ctx, spec: MarkSpec, zIndex: number): Style {
   return new Style({ zIndex, renderer: marksRenderer(ctx, spec) });
+}
+
+/** Points posés dans les intervalles d'un tireté (pas = tiret + intervalle). */
+function gapDots(ctx: Ctx, color: string, dashMm: number, gapMm: number, diameter: number, zIndex: number): Style {
+  return new Style({
+    zIndex,
+    stroke: new Stroke({
+      color,
+      width: Math.max(0.5, mm(diameter) * ctx.k),
+      lineCap: 'round',
+      lineDash: [0.01, mm(dashMm + gapMm) * ctx.k],
+      lineDashOffset: -mm(dashMm + gapMm / 2) * ctx.k,
+    }),
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -278,6 +410,11 @@ function bridgeStyles(ctx: Ctx, innerWidth: number): Style[] {
   return [
     line(ctx, DTM50.black, innerWidth + 1.0, Z.bridge),
     line(ctx, DTM50.paper, innerWidth + 0.4, Z.bridge + 0.1),
+    marks(
+      ctx,
+      { kind: 'bridgeEnds', color: DTM50.black, spacing: 1, length: 0.75, lw: 0.15, halfWidth: (innerWidth + 0.7) / 2 },
+      Z.bridge + 0.1,
+    ),
   ];
 }
 
@@ -330,18 +467,23 @@ function railStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
   if (level === 'tunnel') return [line(ctx, DTM50.black, 0.2, Z.tunnel, [1.0, 0.5])];
   const z = level === 'bridge' ? Z.bridge + 1 : Z.rail;
   const pre = level === 'bridge' ? bridgeStyles(ctx, 1.5) : [];
-  const ticks = (length: number, kind: MarkKind = 'tick') =>
-    marks(ctx, { kind, color: DTM50.black, spacing: 6.4, length, lw: 0.15 }, z + 0.1);
-  if (/^VF_(ELEC_)?1$/.test(base) || base === 'VF_FERRO_ROUTIER') {
-    return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5)];
+  const ticks = (length: number, kind: MarkKind = 'tick', spacing = 6.4, offset = 3.2) =>
+    marks(ctx, { kind, color: DTM50.black, spacing, offset, length, lw: 0.15 }, z + 0.1);
+  if (/^VF_ELEC_1$/.test(base)) {
+    // PO_2054 : P00280 tous les 12,8 mm (à 3,2 mm), P00044 tous les 12,8 mm (à 9,6 mm).
+    return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'elec', 12.8, 3.2), ticks(1.5, 'tick', 12.8, 9.6)];
   }
-  if (/^VF_(ELEC_)?[234]$/.test(base)) return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'doubleTick')];
-  if (base.startsWith('VF_ETROITE')) return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(0.75)];
+  if (/^VF_ELEC_[234]$/.test(base)) {
+    return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'elec', 12.8, 3.2), ticks(1.5, 'doubleTick', 12.8, 9.6)];
+  }
+  if (base === 'VF_1' || base === 'VF_FERRO_ROUTIER') return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5)];
+  if (/^VF_[234]$/.test(base)) return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(1.5, 'doubleTick')];
+  if (base.startsWith('VF_ETROITE')) return [...pre, line(ctx, DTM50.black, 0.3, z), ticks(0.75, 'altSide')];
   if (base === 'VF_SERVICE') return [...pre, line(ctx, DTM50.black, 0.15, z), ticks(1.5)];
   if (base === 'VF_NON_EXPLOITEE') return [...pre, line(ctx, DTM50.black, 0.3, z, [2.0, 0.5])];
   if (base === 'VF_EN_CONSTR') return [...pre, line(ctx, DTM50.black, 0.3, z, [2.0, 1.0])];
   if (base === 'TRANSPORT_URBAIN') {
-    return [line(ctx, DTM50.black, 0.75, z), line(ctx, DTM50.paper, 0.45, z + 0.05)];
+    return [line(ctx, DTM50.black, 0.75, z), line(ctx, DTM50.paper, 0.45, z + 0.05), ticks(0.75)];
   }
   if (base === 'FUNI_CREMAILLERE') return [line(ctx, DTM50.blue072, 0.5, z)];
   return null;
@@ -402,9 +544,9 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   ABRI: { picto: 'hut', maxScale: 110_000 },
   REFUGE: { picto: 'hut', maxScale: 110_000 },
   REFUGE_GARDE: { picto: 'hut', maxScale: 110_000 },
-  AERODROME_PONC: { picto: 'aerodrome', maxScale: 1_000_000 },
-  AERODROME_IMPORT_PONC: { picto: 'aerodrome', maxScale: 1_000_000 },
-  AEROPORT_PONC: { picto: 'aerodrome', maxScale: 2_000_000 },
+  AERODROME_PONC: { picto: 'aeroBeacon', maxScale: 1_000_000 },
+  AERODROME_IMPORT_PONC: { picto: 'aeroBeacon', maxScale: 1_000_000 },
+  AEROPORT_PONC: { picto: 'aeroBeacon', maxScale: 2_000_000 },
   AMER: { picto: 'beacon', maxScale: 110_000 },
   BALISE: { picto: 'beacon', maxScale: 110_000 },
   FEU: { picto: 'beacon', maxScale: 110_000 },
@@ -427,7 +569,6 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   PUITS: { picto: 'well', maxScale: 60_000 },
   PUITS_GAZ: { picto: 'nonWaterWell', maxScale: 110_000 },
   PUITS_PETROLE: { picto: 'nonWaterWell', maxScale: 110_000 },
-  PYLONE_ELEC: { picto: 'pylon', maxScale: 60_000 },
   PYLONE_METEO: { picto: 'tower', maxScale: 110_000 },
   TOUR_GUET: { picto: 'tower', maxScale: 110_000 },
   RESERVOIR_PONC: { picto: 'tank', maxScale: 110_000 },
@@ -505,7 +646,10 @@ function geometryStyles(
       switch (symbo) {
         case 'ZONE_ROCHEUSE':
         case 'ZONE_ROCHER_HYDRO':
-          return [patternArea(ctx, 'rock', Z.soil)];
+          return [
+            new Style({ zIndex: Z.soil, stroke: outline(ctx, DTM50.brown, 0.2) }),
+            marks(ctx, { kind: 'outward', color: DTM50.brown, spacing: 1.5, length: 1.0, lw: 0.2 }, Z.soil),
+          ];
         case 'ZONE_SABLE_SEC':
           return [patternArea(ctx, 'sand', Z.soil)];
         case 'ZONE_SABLE_HUMIDE':
@@ -533,7 +677,11 @@ function geometryStyles(
         case 'ZONE_MARINE':
           return [area(DTM50.cyan31, Z.sea)];
         case 'ZONE_D_ESTRAN':
-          return [patternArea(ctx, 'foreshore', Z.sea + 0.5)];
+          // PO_1764 : trame noire à 12 %, points de 0,25 mm tous les 0,8 mm sur le pourtour.
+          return [
+            area(DTM50.black12, Z.sea + 0.5),
+            marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 0.8, length: 0.25, lw: 0.1 }, Z.sea + 0.6),
+          ];
         case 'ZONE_MARAIS':
           return s <= 150_000 ? [patternArea(ctx, 'marsh', Z.water)] : null;
         default:
@@ -624,15 +772,40 @@ function geometryStyles(
 
     case 'bati_surf': {
       if (!isArea) return null;
-      if (BLACK_BUILDINGS.has(symbo)) return s <= 110_000 ? [area(DTM50.black, Z.building)] : null;
+      if (BLACK_BUILDINGS.has(symbo)) {
+        if (s > 110_000) return null;
+        const out = [area(DTM50.black, Z.building)];
+        // PO_7174 : bâtiment chrétien, croix P00075 ; PO_0985 : monument P00136.
+        if (['EGLISE_SURF', 'CHAPELLE_SURF', 'CHRETIEN_SURF'].includes(symbo) && s <= 75_000) {
+          out.push(picto(ctx, 'church', Z.point, true));
+        }
+        if (symbo === 'MONUMENT_SURF' && s <= 60_000) out.push(picto(ctx, 'monument', Z.point, true));
+        return out;
+      }
       if (s > 150_000) return null;
       if (symbo === 'SERRE_SURF') return [area(getPattern('greenhouse', ctx.pr, ctx.k), Z.areaFeature, outline(ctx, DTM50.black, 0.1))];
       if (symbo.startsWith('CIMETIERE') || symbo === 'NECROPOLE_NATIONALE') {
-        return [area(getPattern('cemetery', ctx.pr, ctx.k), Z.areaFeature, outline(ctx, DTM50.black, 0.1, [1.0, 0.5]))];
+        // PO_0209 : contour tireté L00210, croix P00253 au centre.
+        return [
+          new Style({ zIndex: Z.areaFeature, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) }),
+          picto(ctx, 'cemeteryCross', Z.point, true),
+        ];
       }
       if (symbo === 'RESERVOIR_EAU_SURF') return [area(DTM50.cyan31, Z.water, outline(ctx, DTM50.cyan, 0.2))];
       if (symbo === 'POSTE_ELEC_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) })];
-      if (SPORTS.has(symbo)) return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
+      if (SPORTS.has(symbo)) {
+        // PO_1175 : trame Vert 362 à 12 %, contour vert, « S » centré (texte 115).
+        const out = [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
+        if (s <= 60_000) {
+          out.push(
+            new Style({
+              zIndex: Z.point,
+              text: new Text({ text: 'S', font: `400 ${(pt(8) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`, fill: new Fill({ color: DTM50.green355 }) }),
+            }),
+          );
+        }
+        return out;
+      }
       if (symbo === 'PISTE_DUR') return [area(DTM50.blue072, Z.runway)];
       if (symbo === 'PISTE_HERBE') return [area(DTM50.blue072_42, Z.runway)];
       if (symbo === 'ECLUSE_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.25) })];
@@ -643,8 +816,25 @@ function geometryStyles(
       if (!isArea || s > 60_000) return null;
       const dashed = (pattern: number[], w = 0.1) =>
         [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, w, pattern) })];
-      if (nature === 'Caserne') return dashed([3.0, 2.0], 0.15);
-      if (['Parking', 'Carrière', 'Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
+      if (nature === 'Caserne') {
+        return [
+          line(ctx, DTM50.black42, 1.0, Z.band),
+          ...dashed([3.0, 2.0], 0.15),
+          gapDots(ctx, DTM50.black, 3.0, 2.0, 0.25, Z.outline),
+        ];
+      }
+      if (nature === 'Parking') {
+        // PO_9120 : contour tireté et « P » centré.
+        return [
+          ...dashed([1.0, 0.5]),
+          new Style({
+            zIndex: Z.point,
+            text: new Text({ text: 'P', font: `700 ${(pt(8) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`, fill: new Fill({ color: DTM50.black }) }),
+          }),
+        ];
+      }
+      if (nature === 'Carrière') return [...dashed([1.0, 0.5]), picto(ctx, 'mine', Z.point, true)];
+      if (['Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
       if (['Stade', 'Golf', 'Hippodrome'].includes(nature)) {
         return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
       }
@@ -658,27 +848,32 @@ function geometryStyles(
           return s <= 60_000
             ? [
                 line(ctx, DTM50.black, 0.15, Z.network),
-                marks(ctx, { kind: 'block', color: DTM50.black, spacing: 1.6, length: 0.45, lw: 0.35 }, Z.network),
+                marks(ctx, { kind: 'block', color: DTM50.black, spacing: 2.0, offset: 1.0, length: 0.45, lw: 0.35 }, Z.network),
               ]
             : null;
         case 'LIGNE_ELECTRIQUE':
-          return s <= 150_000 ? [line(ctx, DTM50.blue072, 0.3, Z.network + 0.5)] : null;
+          return s <= 150_000
+            ? [
+                line(ctx, DTM50.blue072, 0.4, Z.network + 0.5),
+                marks(ctx, { kind: 'image', picto: 'pylon', color: DTM50.blue072, spacing: 20, offset: 10, length: 0, lw: 0 }, Z.network + 0.6),
+              ]
+            : null;
         case 'CABLE':
         case 'REMONTEE_MEC':
-          return s <= 150_000 ? [line(ctx, DTM50.blue072, 0.5, Z.network + 0.5)] : null;
+          return s <= 150_000 ? [line(ctx, DTM50.blue072, 0.73, Z.network + 0.5)] : null;
         case 'HYDROCARBURES':
         case 'CONDUITE_MATIERES_P':
           return s <= 150_000
             ? [
                 line(ctx, DTM50.black, 0.2, Z.network),
-                marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 10, length: 0.7, lw: 0.1 }, Z.network),
+                marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 10, offset: 0.5, length: 0.7, lw: 0.1 }, Z.network),
               ]
             : null;
         case 'DIGUE':
           return s <= 75_000
             ? [
                 line(ctx, DTM50.brown, 0.15, Z.talus),
-                marks(ctx, { kind: 'tick', color: DTM50.brown, spacing: 1.2, length: 0.8, lw: 0.15 }, Z.talus),
+                marks(ctx, { kind: 'tick', color: DTM50.brown, spacing: 1.5, offset: 0.75, length: 0.8, lw: 0.15 }, Z.talus),
               ]
             : null;
         case 'QUAI':
@@ -705,33 +900,40 @@ function geometryStyles(
             line(ctx, DTM50.brown54, 2.0, Z.band),
             line(ctx, DTM50.black, 0.5, Z.boundary + 1, [7.0, 1.0, 2.0, 1.0, 2.0, 1.0]),
           ];
-        case 'LIM_REGION': {
+        case 'LIM_REGION':
+          // PO_0181 : tirets de 7 mm, point de 0,4 mm au milieu de chaque intervalle (1,5 mm de
+          // part et d'autre), bande Brun 1815 à 42 % de 1 mm.
           if (s > 2_000_000) return null;
-          const dots = new Style({
-            zIndex: Z.boundary + 0.5,
-            stroke: new Stroke({
-              color: DTM50.black,
-              width: width(ctx, 0.4),
-              lineCap: 'round',
-              lineDash: [0.01, mm(10.4) * ctx.k],
-              lineDashOffset: -mm(8.7) * ctx.k,
-            }),
-          });
-          return [line(ctx, DTM50.brown42, 1.0, Z.band), line(ctx, DTM50.black, 0.3, Z.boundary + 0.5, [7.0, 3.4]), dots];
-        }
+          return [
+            line(ctx, DTM50.brown42, 1.0, Z.band),
+            line(ctx, DTM50.black, 0.3, Z.boundary + 0.5, [7.0, 3.4]),
+            gapDots(ctx, DTM50.black, 7.0, 3.4, 0.4, Z.boundary + 0.5),
+          ];
         case 'LIM_PARC_NATUREL':
         case 'LIM_PARC_NATUREL_ILE':
         case 'LIM_PARC_NATUREL_MARIN':
         case 'LIM_RESERVE_NATURELLE':
         case 'LIM_ZONE_NATURELLE':
         case 'LIM_ZONE_NATURELLE_ILE':
-          return s <= 400_000 ? [line(ctx, DTM50.green362, 0.3, Z.boundary, [3.0, 1.0])] : null;
+          // PO_0185 : même tireté pointé que la limite administrative, bande verte.
+          return s <= 400_000
+            ? [
+                line(ctx, DTM50.green42, 2.0, Z.band),
+                line(ctx, DTM50.black, 0.3, Z.boundary, [7.0, 3.4]),
+                gapDots(ctx, DTM50.black, 7.0, 3.4, 0.4, Z.boundary),
+              ]
+            : null;
         case 'LIM_ENCEINTE_MILITAIRE':
         case 'LIM_ENCEINTE_MILI':
         case 'LIM_CHAMP_TIR':
         case 'LIM_ZONE_REGLEMENTEE':
+          // PO_1611 : tirets de 3 mm, point de 0,25 mm dans chaque intervalle, bande noire à 42 %.
           return s <= 400_000
-            ? [line(ctx, 'rgba(148,148,148,0.45)', 1.0, Z.band), line(ctx, DTM50.black, 0.15, Z.boundary, [3.0, 2.0])]
+            ? [
+                line(ctx, DTM50.black42, 1.0, Z.band),
+                line(ctx, DTM50.black, 0.15, Z.boundary, [3.0, 2.0]),
+                gapDots(ctx, DTM50.black, 3.0, 2.0, 0.25, Z.boundary),
+              ]
             : null;
         case 'LIM_COTE':
           return [line(ctx, DTM50.cyan, 0.2, Z.coast)];
@@ -739,7 +941,7 @@ function geometryStyles(
           return s <= 40_000
             ? [
                 line(ctx, DTM50.black, 0.15, Z.network, [3.0, 1.0]),
-                marks(ctx, { kind: 'cross', color: DTM50.black, spacing: 8, length: 0.9, lw: 0.12 }, Z.network),
+                marks(ctx, { kind: 'cross', color: DTM50.black, spacing: 4.0, offset: 3.5, length: 1.0, lw: 0.15 }, Z.network),
               ]
             : null;
         case 'LAYON':
@@ -1011,10 +1213,15 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
   const cache = new Map<string, Style[] | null>();
   let cacheKey = '';
   return (feature, resolution) => {
-    const s = options.scaleDenominator(resolution);
-    const ctx: Ctx = { s, k: quantize(dtm50SymbolFactor(s)), pr: options.pixelRatio() };
+    const real = options.scaleDenominator(resolution);
+    // Effet loupe : plus grand que le 1:50 000, on agrandit la carte au 1:50 000 (contenu et
+    // seuils figés au 1:50 000, symboles et écritures grossis d'autant).
+    const loupe = options.loupe === true && real < DTM50_REFERENCE_SCALE;
+    const s = loupe ? DTM50_REFERENCE_SCALE : real;
+    const k = loupe ? Math.min(DTM50_LOUPE_MAX, DTM50_REFERENCE_SCALE / real) : dtm50SymbolFactor(real);
+    const ctx: Ctx = { s, k: quantize(k), pr: options.pixelRatio() };
     // Le cache vaut pour une échelle donnée (les seuils d'affichage en dépendent).
-    const scaleKey = `${Math.round(s / 500)}|${ctx.pr}`;
+    const scaleKey = `${Math.round(real / 500)}|${ctx.pr}`;
     if (scaleKey !== cacheKey) {
       cache.clear();
       cacheKey = scaleKey;

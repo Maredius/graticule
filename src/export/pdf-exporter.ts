@@ -20,6 +20,7 @@ import {
   createDtm50Layer,
   type ExportTileStats,
 } from '../map/basemaps.ts';
+import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { extractStyleProps } from '../map/styles.ts';
 import { getFeatureCentroid } from '../map/geometry-utils.ts';
 import {
@@ -660,7 +661,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     // Simili DTM50 : symboles en millimètres papier, rendus au facteur de détail de l'export.
     // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
     onProgress?.(3, 'Préparation de la symbologie simili DTM50…');
-    await loadMarginFonts();
+    await Promise.all([loadMarginFonts(), loadDtm50Assets()]);
     const dtm50Layer = createDtm50Layer({
       pixelRatio: () => detailFactor,
       scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,

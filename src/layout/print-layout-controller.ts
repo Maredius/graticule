@@ -1720,7 +1720,7 @@ export class PrintLayoutController {
     if (!show) return;
     hint.textContent =
       scale <= DTM50_PAPER_SIZE_LIMIT
-        ? `Fond simili DTM50 : symbologie calibrée pour le 1:50 000. Au ${formatScaleDenominator(scale)}, symboles et écritures gardent leur taille papier ; seule la densité change.`
+        ? `Fond simili DTM50 : symbologie calibrée pour le 1:50 000. Au ${formatScaleDenominator(scale)}, le PDF garde symboles et écritures à leur taille papier (pas d'effet loupe à l'impression) ; seule la densité change.`
         : `Fond simili DTM50 : symbologie calibrée pour le 1:50 000. Au ${formatScaleDenominator(scale)}, symboles réduits et détails masqués (vue d'ensemble).`;
   }
 

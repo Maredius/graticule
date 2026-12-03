@@ -2,8 +2,8 @@
  * Palette et unités de la symbologie « simili DTM50 ».
  *
  * Couleurs : jetons du catalogue de représentation DTM50 (DGIWG 252-2, annexe C). Les encres
- * Pantone y sont normatives ; les valeurs ci-dessous en sont des équivalents écran approchés,
- * les trames (Brun 1815 à 21 %, Cyan à 31 %…) étant obtenues par mélange avec le blanc papier.
+ * Pantone y sont normatives ; les valeurs écran ci-dessous sont relevées sur les échantillons de
+ * symboles du catalogue (annexe A), qui rendent les encres non couchées (« U ») et leurs trames.
  *
  * Unités : le catalogue donne les épaisseurs et les tailles en millimètres sur le papier, les
  * corps de texte en points. Le rendu suppose le pixel normalisé OGC de 0,28 mm, celui que
@@ -13,25 +13,25 @@
 
 export const DTM50 = {
   black: '#000000',
-  black12: '#e0e0e0',
-  black42: '#949494',
-  blue072: '#1e22aa',
-  blue072_42: '#a0a2db',
-  cyan: '#00a3e0',
-  cyan07: '#edf9fd',
-  cyan31: '#b0e2f5',
-  dkBlue662: '#0c2f87',
-  brown: '#7c2529',
-  brown07: '#f6f0f0',
-  brown12: '#efe5e5',
-  brown21: '#e3d1d2',
-  brown42: '#c8a3a5',
-  brown54: '#b8898b',
-  green355: '#009639',
-  green362: '#509e2f',
-  green12: '#eaf3e6',
-  green31: '#c9e1bf',
-  green42: '#b6d6a8',
+  black12: '#e2e2e2',
+  black42: '#a0a0a0',
+  blue072: '#5d5aa0',
+  blue072_42: '#aba7d1',
+  cyan: '#009ee0',
+  cyan07: '#eef7fe',
+  cyan31: '#bde0fd',
+  dkBlue662: '#1f3f8f',
+  brown: '#9d342b',
+  brown07: '#f4ece8',
+  brown12: '#f0ded6',
+  brown21: '#eac6b5',
+  brown42: '#d19883',
+  brown54: '#c58a74',
+  green355: '#009b4e',
+  green362: '#4ea668',
+  green12: '#ecf4eb',
+  green31: '#cbe3d3',
+  green42: '#a0ca9e',
   paper: '#ffffff',
 } as const;
 

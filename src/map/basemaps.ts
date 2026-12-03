@@ -10,6 +10,7 @@ import MVT from 'ol/format/MVT.js';
 import { createXYZ } from 'ol/tilegrid.js';
 import type { BasemapId } from '../types.ts';
 import { createDtm50StyleFunction } from './dtm50/style.ts';
+import { loadDtm50Assets } from './dtm50/pictos.ts';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
@@ -118,6 +119,8 @@ export interface Dtm50LayerOptions {
    * Web Mercator à 46,5° N ; la carte principale et l'export fournissent le leur.
    */
   scaleDenominator?: (resolution: number) => number;
+  /** Effet loupe au-delà du 1:50 000 (carte principale) ; sans loupe, taille papier (export). */
+  loupe?: boolean;
   onTileProgress?: (stats: ExportTileStats) => void;
 }
 
@@ -164,7 +167,7 @@ export function createDtm50Layer(options: Dtm50LayerOptions = {}): VectorTileLay
       cb({ ...stats });
     });
   }
-  return new VectorTileLayer({
+  const layer = new VectorTileLayer({
     source,
     declutter: true,
     background: '#ffffff',
@@ -174,8 +177,12 @@ export function createDtm50Layer(options: Dtm50LayerOptions = {}): VectorTileLay
     style: createDtm50StyleFunction({
       pixelRatio,
       scaleDenominator,
+      loupe: options.loupe,
     }),
   });
+  // Tuiles de motifs du catalogue : redessin une fois chargées.
+  void loadDtm50Assets().then(() => layer.changed());
+  return layer;
 }
 
 /** Résolue quand le Plan IGN vectoriel de la carte principale est prêt (rejetée sinon). */
@@ -188,7 +195,7 @@ export function createBasemaps(
   mainPlanIgnVectorReady = planVector.ready;
   return {
     'ign-plan-vecteur': planVector.layer,
-    dtm50: createDtm50Layer({ visible: false, scaleDenominator: options.dtm50Scale }),
+    dtm50: createDtm50Layer({ visible: false, scaleDenominator: options.dtm50Scale, loupe: true }),
     osm: new TileLayer({
       preload: 1,
       source: new XYZ({

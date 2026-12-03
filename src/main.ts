@@ -30,6 +30,7 @@ import type {
 } from './types.ts';
 import { createBasemaps, mainPlanIgnVectorReady, scaleFromGroundResolution } from './map/basemaps.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from './map/dtm50/palette.ts';
+import { DTM50_LOUPE_MAX } from './map/dtm50/style.ts';
 import { loadMarginFonts } from './layout/margin-fonts.ts';
 import {
   DEFAULT_STYLE_PROPS,
@@ -323,24 +324,26 @@ function updateDtm50ScalePanel(): void {
   const scale = mainScaleDenominator(resolution);
   if (dtm50ScaleValue) dtm50ScaleValue.textContent = formatScale(scale);
   const ratio = scale / DTM50_REFERENCE_SCALE;
-  let state: 'exact' | 'paper' | 'overview';
+  let state: 'exact' | 'loupe' | 'paper' | 'overview';
   let text: string;
   if (Math.abs(ratio - 1) <= 0.05) {
     state = 'exact';
     text = "Au 1:50 000, l'échelle de la symbologie : la carte s'affiche comme elle sera imprimée.";
+  } else if (ratio < 1) {
+    state = 'loupe';
+    const zoom = Math.min(DTM50_LOUPE_MAX, 1 / ratio);
+    text = `Loupe : la carte au 1:50 000 est agrandie ${zoom.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} fois. Imprimée à cette échelle, elle garderait ses symboles à la taille papier.`;
   } else if (scale <= DTM50_PAPER_SIZE_LIMIT) {
     state = 'paper';
-    text =
-      ratio < 1
-        ? "Plus grand que le 1:50 000 : symboles et écritures gardent leur taille papier, la carte s'aère."
-        : 'Proche du 1:50 000 : symboles à la taille papier, carte un peu plus chargée qu\u2019à l\u2019impression au 1:50 000.';
+    text = 'Proche du 1:50 000 : symboles à la taille papier, carte un peu plus chargée qu\u2019au 1:50 000.';
   } else {
     state = 'overview';
     text = "Vue d'ensemble : symboles réduits et détails masqués. Rapprochez-vous pour retrouver la carte au 1:50 000.";
   }
   if (dtm50ScaleBadge) {
     dtm50ScaleBadge.dataset.state = state;
-    dtm50ScaleBadge.textContent = state === 'exact' ? 'Conforme' : state === 'paper' ? 'Taille papier' : "Vue d'ensemble";
+    dtm50ScaleBadge.textContent =
+      state === 'exact' ? 'Conforme' : state === 'loupe' ? 'Loupe' : state === 'paper' ? 'Taille papier' : "Vue d'ensemble";
   }
   if (dtm50ScaleState) dtm50ScaleState.textContent = text;
   if (btnDtm50Snap) btnDtm50Snap.disabled = state === 'exact';

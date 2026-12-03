@@ -60,13 +60,16 @@ Les tuiles vectorielles du Plan IGN sont dessinées avec une symbologie reprise 
 
 La symbologie est calibrée pour le **1:50 000** : épaisseurs et corps sont des millimètres et des points papier, rendus avec le pixel normalisé de 0,28 mm. À l'écran, l'encart du fond indique l'échelle courante et propose de caler l'affichage au 1:50 000 :
 
-| Échelle | Rendu |
+| Échelle à l'écran | Rendu |
 | --- | --- |
 | 1:50 000 (± 5 %) | Conforme : la carte s'affiche comme elle sera imprimée. |
-| Plus grande, ou jusqu'au 1:75 000 | Symboles et écritures à leur taille papier ; seule la densité de la carte change. |
+| Plus grande | Loupe : la carte au 1:50 000 est agrandie (symboles et écritures grossissent, contenu figé), jusqu'à 8 fois. |
+| Jusqu'au 1:75 000 | Symboles et écritures à leur taille papier, carte un peu plus chargée. |
 | Au-delà du 1:75 000 | Vue d'ensemble : symboles réduits, détails (bâtiments, chemins, courbes normales…) masqués. |
 
-À l'export, la même règle s'applique à l'échelle de la mise en page, qui rappelle quand elle diffère du 1:50 000. Pictogrammes et motifs sont des reprises simplifiées (le catalogue n'en fournit pas de fichiers) ; sources, feux et balises, absents du catalogue, ont un symbole maison. Haies, cultures (RPG) et obstacles (SIA) ne sont pas encore intégrés.
+À l'export, pas d'effet loupe : imprimée à une autre échelle que le 1:50 000, la carte garde ses symboles à la taille papier (au-delà du 1:75 000, vue d'ensemble), ce que la mise en page rappelle.
+
+Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison. Haies, cultures (RPG) et obstacles (SIA) ne sont pas encore intégrés.
 
 Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, des panneaux latéraux flottants et un thème clair ou sombre.
 

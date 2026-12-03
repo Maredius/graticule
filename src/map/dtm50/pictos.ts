@@ -1,25 +1,149 @@
 /**
- * Motifs de remplissage et pictogrammes de la symbologie « simili DTM50 », dessinés en Canvas.
+ * Motifs de remplissage et pictogrammes de la symbologie « simili DTM50 ».
  *
- * Le catalogue DTM50 (DGIWG 252-2, annexes E à I) décrit chaque composant par sa couleur et ses
- * dimensions mais n'en fournit pas de fichier réutilisable : les dessins ci-dessous sont des
- * reprises simplifiées, aux dimensions du catalogue quand il les donne. Ils sont tracés en
- * millimètres papier, puis rastérisés à la résolution réelle du rendu (écran ou export PDF)
- * pour rester nets.
+ * Motifs : tuiles de l'annexe I du catalogue DTM50 (DGIWG 252-2), extraites des agrandissements
+ * « Tile 5x » à leur taille réelle (20 × 20 mm pour les forêts, 1 × 1 mm pour les vergers…),
+ * stockées en masques alpha dans `public/dtm50/patterns/` et recolorées avec le jeton du
+ * catalogue. Pictogrammes : redessinés en vecteur d'après les cotes de l'annexe H (ou de
+ * l'annexe G pour les formes simples). Tout est tracé en millimètres papier puis rastérisé à
+ * la résolution réelle du rendu (écran ou export PDF).
  */
 
 import { DTM50, PX_PER_MM } from './palette.ts';
 
 type Ctx = CanvasRenderingContext2D;
 
-/** Dessin d'un motif : `w` × `h` mm, contexte déjà mis à l'échelle en millimètres. */
+// ---------------------------------------------------------------------------------------------
+// Motifs (annexe I)
+// ---------------------------------------------------------------------------------------------
+
 interface PatternDef {
+  /** Fichier de la tuile (masque alpha) dans `public/dtm50/patterns/`. */
+  file: string;
   w: number;
   h: number;
+  color: string;
+}
+
+export const PATTERNS = {
+  /** A00011 forêt de feuillus (AP-54). */
+  deciduous: { file: 'A00011', w: 20, h: 20, color: DTM50.green362 },
+  /** A00012 forêt de résineux (AP-60). */
+  evergreen: { file: 'A00012', w: 20, h: 20, color: DTM50.green362 },
+  /** A00013 forêt mixte (AP-63). */
+  mixed: { file: 'A00013', w: 20, h: 20, color: DTM50.green362 },
+  /** A00047 arbres épars (AP-44). */
+  scattered: { file: 'A00047', w: 10, h: 10, color: DTM50.green362 },
+  /** A00027 broussailles, fourrés (AP-68). */
+  scrub: { file: 'A00027', w: 10, h: 10, color: DTM50.green362 },
+  /** A00029 vignes (AP-77). */
+  vineyard: { file: 'A00029', w: 1.35, h: 0.75, color: DTM50.green362 },
+  /** A00028 vergers, plantations (AP-74). */
+  orchard: { file: 'A00028', w: 1, h: 1, color: DTM50.green362 },
+  /** A00050 canne à sucre. */
+  cane: { file: 'A00050', w: 10, h: 10, color: DTM50.green362 },
+  /** A00118 cultures (pointillé, sur trame A00060). */
+  cropland: { file: 'A00118', w: 1, h: 1, color: DTM50.green362 },
+  /** A00124 serres (LP-6, sur trame A00059). */
+  greenhouse: { file: 'A00124', w: 1, h: 1, color: DTM50.green362 },
+  /** A00018 marais (AP-12). */
+  marsh: { file: 'A00018', w: 10, h: 10, color: DTM50.cyan },
+  /** A00015 terrains inondables (AP-10). */
+  inundation: { file: 'A00015', w: 2, h: 2, color: DTM50.cyan },
+  /** A00017 glaciers, névés (AP-104). */
+  glacier: { file: 'A00017', w: 10, h: 10, color: DTM50.cyan },
+  /** A00020 drainage à sec, plans d'eau intermittents. */
+  dryWater: { file: 'A00020', w: 10, h: 10, color: DTM50.cyan },
+  /** A00044 marais salants. */
+  salt: { file: 'A00044', w: 1.5, h: 1.5, color: DTM50.cyan },
+  /** A00035 sable (AP-95). */
+  sand: { file: 'A00035', w: 10, h: 10, color: DTM50.brown },
+  /** A00036 graviers, moraine (AP-99). */
+  gravel: { file: 'A00036', w: 10, h: 10, color: DTM50.brown },
+} satisfies Record<string, PatternDef>;
+
+export type PatternName = keyof typeof PATTERNS;
+
+const tileImages = new Map<string, HTMLImageElement>();
+let assetsLoading: Promise<void> | null = null;
+
+/** Charge les tuiles de motifs (une seule fois). Résolue même si une tuile manque. */
+export function loadDtm50Assets(): Promise<void> {
+  if (assetsLoading) return assetsLoading;
+  if (typeof Image === 'undefined') return (assetsLoading = Promise.resolve());
+  const base = `${import.meta.env.BASE_URL}dtm50/patterns/`;
+  assetsLoading = Promise.all(
+    (Object.values(PATTERNS) as PatternDef[]).map(
+      (def) =>
+        new Promise<void>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            tileImages.set(def.file, img);
+            resolve();
+          };
+          img.onerror = () => {
+            console.warn('[SIG-Graticule] Motif DTM50 introuvable :', def.file);
+            resolve();
+          };
+          img.src = `${base}${def.file}.png`;
+        }),
+    ),
+  ).then(() => {
+    patternCache.clear();
+  });
+  return assetsLoading;
+}
+
+const patternCache = new Map<string, CanvasPattern | string>();
+const TRANSPARENT = 'rgba(0,0,0,0)';
+
+/**
+ * Motif prêt à servir de remplissage OpenLayers, rastérisé pour le rapport de pixels donné.
+ * `k` met le motif à l'échelle des symboles (vue d'ensemble, effet loupe).
+ */
+export function getPattern(name: PatternName, pixelRatio: number, k = 1): CanvasPattern | string {
+  const key = `${name}|${pixelRatio.toFixed(3)}|${k.toFixed(2)}`;
+  const cached = patternCache.get(key);
+  if (cached) return cached;
+  const def: PatternDef = PATTERNS[name];
+  const img = tileImages.get(def.file);
+  if (!img) return TRANSPARENT;
+  const scale = PX_PER_MM * pixelRatio * k;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(def.w * scale));
+  canvas.height = Math.max(1, Math.round(def.h * scale));
+  const ctx = canvas.getContext('2d');
+  let result: CanvasPattern | string = TRANSPARENT;
+  if (ctx) {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = def.color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    result = ctx.createPattern(canvas, 'repeat') ?? result;
+  }
+  patternCache.set(key, result);
+  return result;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pictogrammes (annexes G et H)
+// ---------------------------------------------------------------------------------------------
+
+interface PictoDef {
+  w: number;
+  h: number;
+  /** Point d'ancrage (origine du composant dans le catalogue), en mm depuis le coin haut gauche. */
+  anchor: [number, number];
   draw: (ctx: Ctx) => void;
 }
 
-function circle(ctx: Ctx, x: number, y: number, r: number, fill?: string, stroke?: string, lw = 0.15): void {
+const K = DTM50.black;
+const C = DTM50.cyan;
+const B072 = DTM50.blue072;
+const WHITE = DTM50.paper;
+
+function circle(ctx: Ctx, x: number, y: number, r: number, fill?: string, stroke?: string, lw = 0.1): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   if (fill) {
@@ -33,560 +157,514 @@ function circle(ctx: Ctx, x: number, y: number, r: number, fill?: string, stroke
   }
 }
 
-function seg(ctx: Ctx, x1: number, y1: number, x2: number, y2: number, color: string, lw: number): void {
+function seg(ctx: Ctx, x1: number, y1: number, x2: number, y2: number, color: string, lw: number, cap: CanvasLineCap = 'butt'): void {
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.lineTo(x2, y2);
   ctx.strokeStyle = color;
   ctx.lineWidth = lw;
+  ctx.lineCap = cap;
   ctx.stroke();
 }
 
-function triangle(ctx: Ctx, cx: number, cy: number, size: number, fill?: string, stroke?: string, lw = 0.15): void {
-  const h = size * 0.87;
+function poly(ctx: Ctx, pts: number[][], color: string, lw: number, close = false): void {
   ctx.beginPath();
-  ctx.moveTo(cx, cy - h / 2);
-  ctx.lineTo(cx + size / 2, cy + h / 2);
-  ctx.lineTo(cx - size / 2, cy + h / 2);
-  ctx.closePath();
-  if (fill) {
-    ctx.fillStyle = fill;
-    ctx.fill();
-  }
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lw;
-    ctx.stroke();
-  }
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  if (close) ctx.closePath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw;
+  ctx.lineJoin = 'miter';
+  ctx.stroke();
 }
-
-const G = DTM50.green362;
-const C = DTM50.cyan;
-const B = DTM50.brown;
-const K = DTM50.black;
-
-export const PATTERNS = {
-  /** A00011 arbres feuillus. */
-  deciduous: {
-    w: 3.2,
-    h: 3.2,
-    draw: (c) => {
-      circle(c, 0.8, 0.8, 0.42, undefined, G);
-      circle(c, 2.4, 2.4, 0.42, undefined, G);
-    },
-  },
-  /** A00012 arbres résineux. */
-  evergreen: {
-    w: 3.2,
-    h: 3.2,
-    draw: (c) => {
-      triangle(c, 0.8, 0.8, 0.85, undefined, G);
-      triangle(c, 2.4, 2.4, 0.85, undefined, G);
-    },
-  },
-  /** A00011 + A00013 forêt mixte. */
-  mixed: {
-    w: 3.2,
-    h: 3.2,
-    draw: (c) => {
-      circle(c, 0.8, 0.8, 0.42, undefined, G);
-      triangle(c, 2.4, 2.4, 0.85, undefined, G);
-    },
-  },
-  /** A00047 arbres épars. */
-  scattered: {
-    w: 4.6,
-    h: 4.6,
-    draw: (c) => {
-      circle(c, 1.15, 1.15, 0.42, undefined, G);
-      circle(c, 3.45, 3.45, 0.42, undefined, G);
-    },
-  },
-  /** A00027 broussailles. */
-  scrub: {
-    w: 3,
-    h: 3,
-    draw: (c) => {
-      for (const [x, y] of [
-        [0.75, 0.75],
-        [2.25, 2.25],
-      ]) {
-        circle(c, x, y, 0.18, G);
-        seg(c, x - 0.35, y + 0.35, x + 0.35, y + 0.35, G, 0.12);
-      }
-    },
-  },
-  /** A00029 vignes. */
-  vineyard: {
-    w: 1.8,
-    h: 1.8,
-    draw: (c) => {
-      circle(c, 0.45, 0.45, 0.26, undefined, G, 0.13);
-      circle(c, 1.35, 1.35, 0.26, undefined, G, 0.13);
-    },
-  },
-  /** A00028 vergers, plantations. */
-  orchard: {
-    w: 2.8,
-    h: 2.8,
-    draw: (c) => {
-      circle(c, 1.4, 1.4, 0.5, undefined, G);
-      circle(c, 1.4, 1.4, 0.12, G);
-    },
-  },
-  /** A00050 canne à sucre, bananeraie. */
-  cane: {
-    w: 2.2,
-    h: 2.2,
-    draw: (c) => {
-      seg(c, 0.55, 0.2, 0.55, 0.9, G, 0.13);
-      seg(c, 1.65, 1.3, 1.65, 2.0, G, 0.13);
-    },
-  },
-  /** A00018 marais. */
-  marsh: {
-    w: 3,
-    h: 2,
-    draw: (c) => {
-      seg(c, 0.2, 0.5, 1.3, 0.5, C, 0.15);
-      seg(c, 1.7, 1.5, 2.8, 1.5, C, 0.15);
-    },
-  },
-  /** A00044 marais salants. */
-  salt: {
-    w: 2.4,
-    h: 2.4,
-    draw: (c) => {
-      seg(c, 0, 1.2, 2.4, 1.2, C, 0.1);
-      seg(c, 1.2, 0, 1.2, 2.4, C, 0.1);
-    },
-  },
-  /** A00035 sable. */
-  sand: {
-    w: 1.6,
-    h: 1.6,
-    draw: (c) => {
-      circle(c, 0.4, 0.4, 0.12, B);
-      circle(c, 1.2, 1.2, 0.12, B);
-    },
-  },
-  /** A00036 graviers, moraine. */
-  gravel: {
-    w: 2.2,
-    h: 2.2,
-    draw: (c) => {
-      circle(c, 0.55, 0.55, 0.24, undefined, B, 0.12);
-      circle(c, 1.65, 1.65, 0.24, undefined, B, 0.12);
-    },
-  },
-  /** Rochers : hachures brunes (dessin maison, la formation rocheuse DTM50 étant un tracé). */
-  rock: {
-    w: 1.5,
-    h: 1.5,
-    draw: (c) => {
-      seg(c, -0.2, 1.7, 1.7, -0.2, B, 0.13);
-    },
-  },
-  /** A00015 terrains inondables. */
-  inundation: {
-    w: 3,
-    h: 1.5,
-    draw: (c) => {
-      seg(c, 0.2, 0.4, 1.2, 0.4, C, 0.13);
-      seg(c, 1.7, 1.15, 2.7, 1.15, C, 0.13);
-    },
-  },
-  /** A00017 glaciers, névés. */
-  glacier: {
-    w: 3,
-    h: 1.6,
-    draw: (c) => {
-      c.fillStyle = DTM50.cyan07;
-      c.fillRect(0, 0, 3, 1.6);
-      seg(c, 0.3, 0.4, 1.3, 0.4, C, 0.1);
-      seg(c, 1.8, 1.2, 2.8, 1.2, C, 0.1);
-    },
-  },
-  /** A00020 plans d'eau intermittents. */
-  dryWater: {
-    w: 1.8,
-    h: 1.8,
-    draw: (c) => {
-      circle(c, 0.45, 0.45, 0.14, C);
-      circle(c, 1.35, 1.35, 0.14, C);
-    },
-  },
-  /** A00118 cultures (pointillé), sur trame A00060. */
-  cropland: {
-    w: 2,
-    h: 2,
-    draw: (c) => {
-      c.fillStyle = DTM50.brown07;
-      c.fillRect(0, 0, 2, 2);
-      circle(c, 0.5, 0.5, 0.13, G);
-      circle(c, 1.5, 1.5, 0.13, G);
-    },
-  },
-  /** A00124 serres (hachures), sur trame A00059. */
-  greenhouse: {
-    w: 1.2,
-    h: 1.2,
-    draw: (c) => {
-      c.fillStyle = DTM50.green42;
-      c.fillRect(0, 0, 1.2, 1.2);
-      seg(c, -0.1, 1.3, 1.3, -0.1, G, 0.12);
-    },
-  },
-  /** Cimetières : croix (P00253 réparti en motif). */
-  cemetery: {
-    w: 2.6,
-    h: 2.6,
-    draw: (c) => {
-      seg(c, 1.3, 0.8, 1.3, 1.9, K, 0.12);
-      seg(c, 0.95, 1.12, 1.65, 1.12, K, 0.12);
-    },
-  },
-  /** A00048 + P00047 estran. */
-  foreshore: {
-    w: 1.5,
-    h: 1.5,
-    draw: (c) => {
-      c.fillStyle = DTM50.black12;
-      c.fillRect(0, 0, 1.5, 1.5);
-      circle(c, 0.4, 0.4, 0.12, K);
-    },
-  },
-} satisfies Record<string, PatternDef>;
-
-export type PatternName = keyof typeof PATTERNS;
-
-const patternCache = new Map<string, CanvasPattern | string>();
 
 /**
- * Motif prêt à servir de remplissage OpenLayers, rastérisé pour le rapport de pixels donné.
- * `k` réduit la taille du motif aux petites échelles.
+ * Cercle de base et socle des symboles « tour » (cercle ouvert de 0,6 mm, trait 0,1 mm,
+ * socle horizontal de `base` mm passant par son centre).
  */
-export function getPattern(name: PatternName, pixelRatio: number, k = 1): CanvasPattern | string {
-  const key = `${name}|${pixelRatio.toFixed(3)}|${k.toFixed(2)}`;
-  const cached = patternCache.get(key);
-  if (cached) return cached;
-  const def: PatternDef = PATTERNS[name];
-  const scale = PX_PER_MM * pixelRatio * k;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(def.w * scale));
-  canvas.height = Math.max(1, Math.round(def.h * scale));
-  const ctx = canvas.getContext('2d');
-  let result: CanvasPattern | string = 'rgba(0,0,0,0)';
-  if (ctx) {
-    ctx.scale(canvas.width / def.w, canvas.height / def.h);
-    def.draw(ctx);
-    result = ctx.createPattern(canvas, 'repeat') ?? result;
-  }
-  patternCache.set(key, result);
-  return result;
+function towerBase(ctx: Ctx, cx: number, cy: number, base: number): void {
+  seg(ctx, cx - base / 2, cy, cx - 0.3, cy, K, 0.1);
+  seg(ctx, cx + 0.3, cy, cx + base / 2, cy, K, 0.1);
+  circle(ctx, cx, cy, 0.25, WHITE, K, 0.1);
 }
 
-/** Pictogramme : `size` mm de côté, origine au coin haut gauche, contexte en millimètres. */
-interface PictoDef {
-  size: number;
-  draw: (ctx: Ctx, s: number) => void;
-}
-
-function house(ctx: Ctx, s: number, color: string): void {
-  const m = s / 2;
+/** Flèche d'obstacle vertical (P00008 / P00292) : pointe arrondie, flancs concaves (r 4 mm). */
+function spire(ctx: Ctx, color: string, h: number): void {
+  const w = 2.85;
+  const m = w / 2;
   ctx.beginPath();
-  ctx.moveTo(m, 0.1);
-  ctx.lineTo(s - 0.1, m);
-  ctx.lineTo(s - 0.1, s - 0.1);
-  ctx.lineTo(0.1, s - 0.1);
-  ctx.lineTo(0.1, m);
+  ctx.moveTo(m - 0.25, 0.25);
+  ctx.arc(m, 0.25, 0.25, Math.PI, 0);
+  ctx.lineTo(m + 0.25, 0.68);
+  ctx.quadraticCurveTo(m + 0.3, h - 0.45, w - 0.06, h - 0.12);
+  ctx.arc(w - 0.13, h - 0.12, 0.07, 0, Math.PI / 2);
+  ctx.quadraticCurveTo(m + 0.4, h - 0.75, m, h - 0.7);
+  ctx.quadraticCurveTo(m - 0.4, h - 0.75, 0.13, h - 0.05);
+  ctx.arc(0.13, h - 0.12, 0.07, Math.PI / 2, Math.PI);
+  ctx.quadraticCurveTo(m - 0.3, h - 0.45, m - 0.25, 0.68);
   ctx.closePath();
   ctx.fillStyle = color;
   ctx.fill();
 }
 
 export const PICTOS = {
-  /** P00205 point coté. */
-  spot: { size: 0.6, draw: (c, s) => circle(c, s / 2, s / 2, 0.25, K) },
-  /** P00179 point géodésique. */
+  /** P00205 point coté (rond noir). */
+  spot: { w: 0.5, h: 0.5, anchor: [0.25, 0.25], draw: (c) => circle(c, 0.25, 0.25, 0.25, K) },
+  /** P00179 point géodésique : triangle de 1,5 mm, rond plein de 0,3 mm au centre. */
   geodetic: {
-    size: 1.9,
-    draw: (c, s) => {
-      triangle(c, s / 2, s / 2 + 0.1, 1.6, undefined, K, 0.15);
-      circle(c, s / 2, s / 2 + 0.2, 0.15, K);
+    w: 1.6,
+    h: 1.45,
+    anchor: [0.8, 0.95],
+    draw: (c) => {
+      poly(c, [[0.8, 0.07], [1.55, 1.37], [0.05, 1.37]], K, 0.12, true);
+      circle(c, 0.8, 0.94, 0.15, K);
     },
   },
-  /** P00050 bâtiment (carré de 0,5 mm). */
-  building: { size: 0.5, draw: (c, s) => ((c.fillStyle = K), c.fillRect(0, 0, s, s)) },
-  /** P00006 bâtiment remarquable (carré de 0,8 mm). */
-  building08: { size: 0.8, draw: (c, s) => ((c.fillStyle = K), c.fillRect(0, 0, s, s)) },
-  /** P00053 réservoir, silo (rond de 0,8 mm). */
-  tank: { size: 0.8, draw: (c, s) => circle(c, s / 2, s / 2, 0.4, K) },
-  /** P00079 gare. */
-  station: { size: 1, draw: (c, s) => ((c.fillStyle = K), c.fillRect(0, 0, s, s)) },
-  /** P00141 tour. */
-  tower: {
-    size: 1.6,
-    draw: (c, s) => {
-      circle(c, s / 2, s / 2, 0.6, DTM50.paper, K, 0.15);
-      circle(c, s / 2, s / 2, 0.18, K);
+  /** P00050 bâtiment : carré plein de 0,5 mm. */
+  building: { w: 0.5, h: 0.5, anchor: [0.25, 0.25], draw: (c) => ((c.fillStyle = K), c.fillRect(0, 0, 0.5, 0.5)) },
+  /** P00006 bâtiment : carré plein de 0,8 mm. */
+  building08: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => ((c.fillStyle = K), c.fillRect(0, 0, 0.8, 0.8)) },
+  /** P00075 bâtiment chrétien : croix sur carré plein de 0,5 mm (origine : centre du carré). */
+  church: {
+    w: 0.8,
+    h: 1.6,
+    anchor: [0.4, 1.35],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.fillRect(0.15, 1.1, 0.5, 0.5);
+      c.fillRect(0.3, 0, 0.2, 1.1);
+      c.fillRect(0, 0.25, 0.8, 0.2);
     },
   },
-  /** P00155 tour de télécommunication. */
-  commTower: {
-    size: 2.2,
-    draw: (c, s) => {
-      const m = s / 2;
-      circle(c, m, m + 0.5, 0.45, DTM50.paper, K, 0.15);
-      circle(c, m, m + 0.5, 0.15, K);
-      seg(c, m - 0.55, m - 0.35, m - 0.15, m - 0.75, K, 0.13);
-      seg(c, m + 0.55, m - 0.35, m + 0.15, m - 0.75, K, 0.13);
-    },
-  },
-  /** P00008 obstacle vertical (cheminée, torchère, obstacle SIA). */
-  obstruction: {
-    size: 2,
-    draw: (c, s) => {
-      c.beginPath();
-      c.moveTo(s / 2 - 0.6, s - 0.15);
-      c.lineTo(s / 2, 0.15);
-      c.lineTo(s / 2 + 0.6, s - 0.15);
+  /** P00053 réservoir, silo : rond plein de 0,8 mm. */
+  tank: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => circle(c, 0.4, 0.4, 0.4, K) },
+  /** P00079 gare : carré ouvert de 1 mm, carré plein de 0,5 mm en bas. */
+  station: {
+    w: 1,
+    h: 1,
+    anchor: [0.5, 0.5],
+    draw: (c) => {
       c.strokeStyle = K;
-      c.lineWidth = 0.2;
-      c.stroke();
-      circle(c, s / 2, s - 0.35, 0.2, K);
+      c.lineWidth = 0.1;
+      c.strokeRect(0.05, 0.05, 0.9, 0.9);
+      c.fillStyle = K;
+      c.fillRect(0.25, 0.45, 0.5, 0.5);
     },
   },
-  /** P00143 éolienne. */
-  windTurbine: {
-    size: 2.2,
-    draw: (c, s) => {
-      const m = s / 2;
-      for (let i = 0; i < 3; i++) {
-        const a = -Math.PI / 2 + (i * 2 * Math.PI) / 3;
-        seg(c, m, m, m + Math.cos(a) * 0.95, m + Math.sin(a) * 0.95, K, 0.18);
-      }
-      circle(c, m, m, 0.2, K);
+  /** P00141 tour : fût effilé (0,75 → 0,6 mm), carré ouvert au sommet, cercle de base. */
+  tower: {
+    w: 1,
+    h: 2.75,
+    anchor: [0.5, 2.45],
+    draw: (c) => {
+      c.strokeStyle = K;
+      c.lineWidth = 0.15;
+      c.strokeRect(0.2, 0.075, 0.6, 0.6);
+      seg(c, 0.2, 0.75, 0.125, 2.3, K, 0.15);
+      seg(c, 0.8, 0.75, 0.875, 2.3, K, 0.15);
+      towerBase(c, 0.5, 2.45, 1);
     },
   },
-  /** P00144 moulin. */
-  windmill: {
-    size: 1.8,
-    draw: (c, s) => {
-      seg(c, 0.2, 0.2, s - 0.2, s - 0.2, K, 0.18);
-      seg(c, s - 0.2, 0.2, 0.2, s - 0.2, K, 0.18);
-      circle(c, s / 2, s / 2, 0.22, K);
-    },
-  },
-  /** P00142 château d'eau. */
+  /** P00142 château d'eau : comme la tour, sommet rond plein cyan cerclé de noir. */
   waterTower: {
-    size: 1.6,
-    draw: (c, s) => {
-      circle(c, s / 2, s / 2, 0.6, C, K, 0.15);
+    w: 1,
+    h: 2.75,
+    anchor: [0.5, 2.45],
+    draw: (c) => {
+      seg(c, 0.2, 0.85, 0.125, 2.3, K, 0.15);
+      seg(c, 0.8, 0.85, 0.875, 2.3, K, 0.15);
+      circle(c, 0.5, 0.5, 0.42, C, K, 0.15);
+      towerBase(c, 0.5, 2.45, 1);
     },
   },
-  /** P00135 phare. */
-  lighthouse: {
-    size: 2,
-    draw: (c, s) => {
-      const m = s / 2;
+  /** P00155 pylône de télécommunication : treillis de 3,2 mm, cercle de base. */
+  commTower: {
+    w: 1.7,
+    h: 3.425,
+    anchor: [0.85, 3.125],
+    draw: (c) => {
+      const L = (y: number) => 0.85 - (0.8 * y) / 3.2;
+      const R = (y: number) => 0.85 + (0.8 * y) / 3.2;
+      poly(c, [[L(3.2), 3.2], [0.85, 0.05], [R(3.2), 3.2]], K, 0.15);
+      poly(c, [[L(1.2), 1.2], [R(2.2), 2.2]], K, 0.15);
+      poly(c, [[R(1.2), 1.2], [L(2.2), 2.2]], K, 0.15);
+      poly(c, [[L(2.2), 2.2], [R(3.05), 3.05]], K, 0.15);
+      poly(c, [[R(2.2), 2.2], [L(3.05), 3.05]], K, 0.15);
+      circle(c, 0.85, 3.125, 0.25, WHITE, K, 0.1);
+    },
+  },
+  /** P00008 obstacle vertical (bleu 072) : flèche de 3,7 mm, rond plein de 0,4 mm à la base. */
+  obstruction: {
+    w: 2.85,
+    h: 3.7,
+    anchor: [1.425, 3.5],
+    draw: (c) => {
+      spire(c, B072, 3.7);
+      circle(c, 1.425, 3.5, 0.2, B072);
+    },
+  },
+  /** P00292 obstacle vertical « pylône » (bleu 072) : flèche, cercle ouvert de 0,6 mm à la base. */
+  pylonObstruction: {
+    w: 2.85,
+    h: 4,
+    anchor: [1.425, 3.7],
+    draw: (c) => {
+      spire(c, B072, 3.75);
+      circle(c, 1.425, 3.7, 0.25, WHITE, B072, 0.1);
+    },
+  },
+  /** P00020 pylône de ligne électrique (bleu 072). */
+  pylon: {
+    w: 1.06,
+    h: 3,
+    anchor: [0.53, 1.5],
+    draw: (c) => {
       c.beginPath();
-      for (let i = 0; i < 12; i++) {
-        const r = i % 2 === 0 ? 0.95 : 0.35;
-        const a = -Math.PI / 2 + (i * Math.PI) / 6;
-        const x = m + Math.cos(a) * r;
-        const y = m + Math.sin(a) * r;
+      c.moveTo(0.21, 0);
+      c.lineTo(0.85, 0);
+      c.lineTo(1.06, 0.29);
+      c.lineTo(0.62, 0.29);
+      c.lineTo(0.79, 3);
+      c.lineTo(0.53, 2.62);
+      c.lineTo(0.27, 3);
+      c.lineTo(0.44, 0.29);
+      c.lineTo(0, 0.29);
+      c.closePath();
+      c.fillStyle = B072;
+      c.fill();
+    },
+  },
+  /** P00143 éolienne : mât de 1,4 mm, trois pales de 1,05 mm à 120°, cercle de base. */
+  windTurbine: {
+    w: 1.9,
+    h: 3,
+    anchor: [0.95, 2.7],
+    draw: (c) => {
+      const hub: [number, number] = [0.95, 1.05];
+      seg(c, hub[0], hub[1], hub[0], 2.45, K, 0.2);
+      for (const deg of [-78, 42, 162]) {
+        const a = (deg * Math.PI) / 180;
+        c.save();
+        c.translate(hub[0], hub[1]);
+        c.rotate(a);
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.quadraticCurveTo(0.45, -0.25, 1.05, 0);
+        c.quadraticCurveTo(0.45, 0.06, 0, 0);
+        c.fillStyle = K;
+        c.fill();
+        c.restore();
+      }
+      towerBase(c, hub[0], 2.7, 1);
+    },
+  },
+  /** P00144 moulin : corps joint au sommet (0,75 mm à la base), ailes de 1,3 mm en croix. */
+  windmill: {
+    w: 1.2,
+    h: 2.4,
+    anchor: [0.6, 2.1],
+    draw: (c) => {
+      const top: [number, number] = [0.6, 0.6];
+      seg(c, 0.225, 2.05, top[0], top[1], K, 0.15);
+      seg(c, 0.975, 2.05, top[0], top[1], K, 0.15);
+      const a = (42 * Math.PI) / 180;
+      const dx = 0.65 * Math.sin(a);
+      const dy = 0.65 * Math.cos(a);
+      seg(c, top[0] - dx, top[1] - dy, top[0] + dx, top[1] + dy, K, 0.15);
+      seg(c, top[0] + dx, top[1] - dy, top[0] - dx, top[1] + dy, K, 0.15);
+      towerBase(c, 0.6, 2.1, 1.2);
+    },
+  },
+  /** P00135 phare : fût plein effilé, carré blanc de 0,3 mm, quatre rayons de 0,9 mm. */
+  lighthouse: {
+    w: 2.65,
+    h: 3.1,
+    anchor: [1.325, 2.8],
+    draw: (c) => {
+      const m = 1.325;
+      c.beginPath();
+      c.moveTo(m - 0.275, 0.4);
+      c.lineTo(m + 0.275, 0.4);
+      c.lineTo(m + 0.375, 2.6);
+      c.lineTo(m - 0.375, 2.6);
+      c.closePath();
+      c.fillStyle = K;
+      c.fill();
+      c.fillStyle = WHITE;
+      c.fillRect(m - 0.15, 0.5, 0.3, 0.3);
+      for (const deg of [30, 150, 210, 330]) {
+        const a = (-deg * Math.PI) / 180;
+        const r0 = 0.45;
+        seg(c, m + Math.cos(a) * r0 + (Math.cos(a) > 0 ? 0.1 : -0.1), 0.85 + Math.sin(a) * r0, m + Math.cos(a) * (r0 + 0.9) + (Math.cos(a) > 0 ? 0.1 : -0.1), 0.85 + Math.sin(a) * (r0 + 0.9), K, 0.2);
+      }
+      towerBase(c, m, 2.8, 1);
+    },
+  },
+  /** P00025 balise d'aérodrome (bleu 072) : étoile, point blanc au centre. */
+  aeroBeacon: {
+    w: 1.8,
+    h: 1.75,
+    anchor: [0.9, 0.95],
+    draw: (c) => {
+      c.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 0.9 : 0.36;
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const x = 0.9 + Math.cos(a) * r;
+        const y = 0.95 + Math.sin(a) * r;
         if (i === 0) c.moveTo(x, y);
         else c.lineTo(x, y);
       }
       c.closePath();
-      c.fillStyle = K;
+      c.fillStyle = B072;
       c.fill();
+      circle(c, 0.9, 0.95, 0.12, WHITE);
     },
   },
-  /** Feu, balise, amer (symbole maison : absent du catalogue DTM50). */
-  beacon: { size: 1.2, draw: (c, s) => triangle(c, s / 2, s / 2, 1.1, K) },
-  /** P00284 abri, refuge. */
-  hut: { size: 1.3, draw: (c, s) => house(c, s, K) },
-  /** P00292 pylône (bleu). */
-  pylon: {
-    size: 0.9,
-    draw: (c, s) => {
-      c.strokeStyle = DTM50.blue072;
-      c.lineWidth = 0.15;
-      c.strokeRect(0.1, 0.1, s - 0.2, s - 0.2);
-    },
-  },
-  /** P00041 puits (rond cyan de 0,8 mm). */
-  well: { size: 0.8, draw: (c, s) => circle(c, s / 2, s / 2, 0.4, C) },
-  /** P00007 citerne (carré cyan de 0,8 mm). */
-  cistern: { size: 0.8, draw: (c, s) => ((c.fillStyle = C), c.fillRect(0, 0, s, s)) },
-  /** Source (symbole maison : absente du catalogue DTM50). */
-  spring: {
-    size: 1.6,
-    draw: (c, s) => {
-      circle(c, 0.6, s / 2, 0.42, undefined, C, 0.18);
-      seg(c, 1.02, s / 2, s - 0.05, s / 2, C, 0.18);
-    },
-  },
-  /** P00026 point d'eau. */
-  pool: { size: 1.2, draw: (c, s) => circle(c, s / 2, s / 2, 0.45, DTM50.cyan31, C, 0.18) },
-  /** P00251 fontaine. */
-  fountain: {
-    size: 1.2,
-    draw: (c, s) => {
-      circle(c, s / 2, s / 2, 0.45, undefined, C, 0.15);
-      circle(c, s / 2, s / 2, 0.15, C);
-    },
-  },
-  /** Cascade : deux traits cyan. */
-  waterfall: {
-    size: 1.2,
+  /** Feu, balise, amer (absent du catalogue DTM50 : symbole maison, triangle noir). */
+  beacon: {
+    w: 1.2,
+    h: 1.1,
+    anchor: [0.6, 0.55],
     draw: (c) => {
-      seg(c, 0.2, 0.35, 1.0, 0.35, C, 0.2);
-      seg(c, 0.2, 0.85, 1.0, 0.85, C, 0.2);
-    },
-  },
-  /** P00028 perte. */
-  sink: {
-    size: 1.2,
-    draw: (c, s) => {
-      circle(c, s / 2, s / 2, 0.45, undefined, C, 0.15);
       c.beginPath();
-      c.arc(s / 2, s / 2, 0.45, 0, Math.PI);
-      c.fillStyle = C;
-      c.fill();
-    },
-  },
-  /** P00009 puits de gaz ou de pétrole. */
-  nonWaterWell: {
-    size: 1.2,
-    draw: (c, s) => {
-      circle(c, s / 2, s / 2, 0.45, undefined, K, 0.15);
-      circle(c, s / 2, s / 2, 0.15, K);
-    },
-  },
-  /** Aérodrome (bleu 072). */
-  aerodrome: {
-    size: 2.6,
-    draw: (c, s) => {
-      const m = s / 2;
-      circle(c, m, m, 0.8, undefined, DTM50.blue072, 0.2);
-      seg(c, 0.1, m, s - 0.1, m, DTM50.blue072, 0.2);
-    },
-  },
-  /** P00011 hôpital. */
-  hospital: {
-    size: 1.4,
-    draw: (c, s) => {
-      c.fillStyle = K;
-      c.fillRect(s / 2 - 0.2, 0.1, 0.4, s - 0.2);
-      c.fillRect(0.1, s / 2 - 0.2, s - 0.2, 0.4);
-    },
-  },
-  /** P00132 poste de contrôle, péage. */
-  checkpoint: {
-    size: 1.2,
-    draw: (c, s) => {
-      c.strokeStyle = K;
-      c.lineWidth = 0.15;
-      c.strokeRect(0.1, 0.1, s - 0.2, s - 0.2);
-      c.beginPath();
-      c.moveTo(0.1, s - 0.1);
-      c.lineTo(s - 0.1, 0.1);
-      c.lineTo(s - 0.1, s - 0.1);
+      c.moveTo(0.6, 0.02);
+      c.lineTo(1.18, 1.05);
+      c.lineTo(0.02, 1.05);
       c.closePath();
       c.fillStyle = K;
       c.fill();
     },
   },
-  /** Barrière (trait noir). */
-  gate: { size: 1.3, draw: (c, s) => ((c.fillStyle = K), c.fillRect(0, s / 2 - 0.15, s, 0.3)) },
-  /** P00138 poste électrique. */
-  substation: {
-    size: 1.3,
-    draw: (c, s) => {
+  /** P00284 abri : carré ouvert de 0,6 mm. */
+  hut: {
+    w: 0.7,
+    h: 0.7,
+    anchor: [0.35, 0.35],
+    draw: (c) => {
       c.strokeStyle = K;
-      c.lineWidth = 0.15;
-      c.strokeRect(0.1, 0.1, s - 0.2, s - 0.2);
-      c.beginPath();
-      c.moveTo(0.75, 0.3);
-      c.lineTo(0.45, 0.7);
-      c.lineTo(0.85, 0.7);
-      c.lineTo(0.55, 1.05);
-      c.stroke();
+      c.lineWidth = 0.1;
+      c.strokeRect(0.05, 0.05, 0.6, 0.6);
     },
   },
-  /** P00001 mine, carrière. */
-  mine: {
-    size: 1.8,
-    draw: (c, s) => {
-      seg(c, 0.3, 0.3, s - 0.3, s - 0.3, K, 0.2);
-      seg(c, s - 0.3, 0.3, 0.3, s - 0.3, K, 0.2);
-      seg(c, 0.1, 0.55, 0.55, 0.1, K, 0.2);
-      seg(c, s - 0.1, 0.55, s - 0.55, 0.1, K, 0.2);
+  /** P00041 puits : rond plein cyan de 0,8 mm. */
+  well: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => circle(c, 0.4, 0.4, 0.4, C) },
+  /** P00007 citerne : carré plein cyan de 0,8 mm. */
+  cistern: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => ((c.fillStyle = C), c.fillRect(0, 0, 0.8, 0.8)) },
+  /** Source (absente du catalogue DTM50 : symbole maison dérivé du point d'eau P00026). */
+  spring: {
+    w: 1.6,
+    h: 0.8,
+    anchor: [0.4, 0.4],
+    draw: (c) => {
+      circle(c, 0.4, 0.4, 0.3, undefined, C, 0.15);
+      seg(c, 0.7, 0.4, 1.55, 0.4, C, 0.2);
     },
   },
-  /** P00105 écluse (« V »). */
-  lock: {
-    size: 1.2,
-    draw: (c, s) => {
+  /** P00026 point d'eau permanent : rond plein cyan de 0,8 mm et queue ondulée (2,7 mm). */
+  pool: {
+    w: 0.8,
+    h: 2.7,
+    anchor: [0.4, 0.4],
+    draw: (c) => {
+      circle(c, 0.4, 0.4, 0.4, C);
       c.beginPath();
-      c.moveTo(0.15, 0.2);
-      c.lineTo(s / 2, s - 0.2);
-      c.lineTo(s - 0.15, 0.2);
-      c.strokeStyle = K;
-      c.lineWidth = 0.15;
-      c.stroke();
-    },
-  },
-  /** P00183 grotte. */
-  cave: {
-    size: 1.4,
-    draw: (c, s) => {
-      c.beginPath();
-      c.arc(s / 2, s - 0.2, 0.55, Math.PI, 0);
-      c.strokeStyle = K;
+      c.moveTo(0.4, 0.75);
+      c.bezierCurveTo(0.45, 1.2, 0.05, 1.35, 0.2, 1.75);
+      c.bezierCurveTo(0.3, 2.05, 0.45, 2.2, 0.4, 2.65);
+      c.strokeStyle = C;
       c.lineWidth = 0.2;
+      c.lineCap = 'round';
       c.stroke();
     },
   },
-  /** P00029 col. */
-  pass: {
-    size: 1.6,
-    draw: (c, s) => {
+  /** Fontaine : anneau cyan et point central. */
+  fountain: {
+    w: 1.1,
+    h: 1.1,
+    anchor: [0.55, 0.55],
+    draw: (c) => {
+      circle(c, 0.55, 0.55, 0.45, undefined, C, 0.15);
+      circle(c, 0.55, 0.55, 0.15, C);
+    },
+  },
+  /** Cascade : deux traits cyan (symbole maison, la cascade DTM50 étant linéaire). */
+  waterfall: {
+    w: 1.2,
+    h: 1.2,
+    anchor: [0.6, 0.6],
+    draw: (c) => {
+      seg(c, 0.1, 0.35, 1.1, 0.35, C, 0.2);
+      seg(c, 0.1, 0.85, 1.1, 0.85, C, 0.2);
+    },
+  },
+  /** P00028 perte : rond plein cyan de 1,5 mm, cercle blanc de 0,5 mm décalé de 0,35 mm. */
+  sink: {
+    w: 1.5,
+    h: 1.5,
+    anchor: [0.75, 0.75],
+    draw: (c) => {
+      circle(c, 0.75, 0.75, 0.75, C);
+      circle(c, 1.1, 0.75, 0.25, WHITE);
+    },
+  },
+  /** P00009 puits (autre que d'eau) : cercle ouvert de 1 mm. */
+  nonWaterWell: {
+    w: 1.15,
+    h: 1.15,
+    anchor: [0.575, 0.575],
+    draw: (c) => circle(c, 0.575, 0.575, 0.5, undefined, K, 0.15),
+  },
+  /** P00012 hôpital : rond plein de 1,75 mm, croix blanche de 1,25 mm. */
+  hospital: {
+    w: 1.75,
+    h: 1.75,
+    anchor: [0.875, 0.875],
+    draw: (c) => {
+      circle(c, 0.875, 0.875, 0.875, K);
+      c.fillStyle = WHITE;
+      c.fillRect(0.75, 0.25, 0.25, 1.25);
+      c.fillRect(0.25, 0.75, 1.25, 0.25);
+    },
+  },
+  /** P00132 poste de contrôle, péage : cercle de 1,75 mm, deux traits espacés de 0,2 mm. */
+  checkpoint: {
+    w: 1.75,
+    h: 1.75,
+    anchor: [0.875, 0.875],
+    draw: (c) => {
+      circle(c, 0.875, 0.875, 0.8, undefined, K, 0.15);
+      const half = Math.sqrt(0.8 ** 2 - 0.18 ** 2);
+      seg(c, 0.875 - half, 0.875 - 0.175, 0.875 + half, 0.875 - 0.175, K, 0.15);
+      seg(c, 0.875 - half, 0.875 + 0.175, 0.875 + half, 0.875 + 0.175, K, 0.15);
+    },
+  },
+  /** Barrière (symbole maison). */
+  gate: { w: 1.3, h: 0.3, anchor: [0.65, 0.15], draw: (c) => ((c.fillStyle = K), c.fillRect(0, 0, 1.3, 0.3)) },
+  /** P00138 poste électrique : éclair, carré de 1 mm rempli de bleu 072 à 42 %. */
+  substation: {
+    w: 1,
+    h: 2.55,
+    anchor: [0.5, 1.27],
+    draw: (c) => {
+      poly(c, [[0.62, 0.05], [0.15, 0.78], [0.72, 0.78], [0.3, 1.5]], K, 0.15);
+      c.fillStyle = DTM50.blue072_42;
+      c.fillRect(0.075, 1.625, 0.85, 0.85);
       c.strokeStyle = K;
-      c.lineWidth = 0.18;
+      c.lineWidth = 0.15;
+      c.strokeRect(0.075, 1.625, 0.85, 0.85);
+    },
+  },
+  /** P00001 mine, carrière : marteaux croisés (manches de 0,25 mm). */
+  mine: {
+    w: 1.9,
+    h: 1.9,
+    anchor: [0.95, 0.95],
+    draw: (c) => {
+      seg(c, 0.25, 1.65, 1.45, 0.45, K, 0.25);
+      seg(c, 1.65, 1.65, 0.45, 0.45, K, 0.25);
+      // Tête de marteau (rayon 0,65 mm) et fer de pic (rayons 1,0 et 0,75 mm).
+      c.save();
+      c.translate(0.45, 0.45);
+      c.rotate(-Math.PI / 4);
+      c.fillStyle = K;
+      c.fillRect(-0.4, -0.18, 0.8, 0.36);
+      c.restore();
       c.beginPath();
-      c.arc(-0.1, s / 2, 0.75, -Math.PI / 3, Math.PI / 3);
-      c.stroke();
+      c.arc(1.05, 0.85, 0.75, -Math.PI * 0.95, -Math.PI * 0.05);
+      c.arc(1.05, 0.95, 0.55, -Math.PI * 0.1, -Math.PI * 0.9, true);
+      c.closePath();
+      c.fillStyle = K;
+      c.fill();
+    },
+  },
+  /** P00105 écluse, passerelle : « V » de 0,8 mm à 90°. */
+  lock: {
+    w: 1.2,
+    h: 0.7,
+    anchor: [0.6, 0.6],
+    draw: (c) => poly(c, [[0.04, 0.05], [0.6, 0.6], [1.16, 0.05]], K, 0.15),
+  },
+  /** P00183 grotte : tige de 1,5 mm et embouchure à 90°. */
+  cave: {
+    w: 2.2,
+    h: 1.34,
+    anchor: [1.1, 0.67],
+    draw: (c) => {
+      seg(c, 0, 0.67, 1.6, 0.67, K, 0.2);
+      poly(c, [[2.15, 0.1], [1.6, 0.67], [2.15, 1.24]], K, 0.2);
+    },
+  },
+  /** P00029 col : deux croissants de 4,2 mm (arcs de 3,5 et 5 mm de rayon). */
+  pass: {
+    w: 2.82,
+    h: 4.2,
+    anchor: [1.41, 2.1],
+    draw: (c) => {
+      for (const side of [-1, 1]) {
+        const x0 = side < 0 ? 0 : 2.82;
+        const s1 = 0.71 * -side;
+        const s2 = 0.47 * -side;
+        c.beginPath();
+        c.moveTo(x0, 0);
+        c.quadraticCurveTo(x0 + 2 * s1, 2.1, x0, 4.2);
+        c.quadraticCurveTo(x0 + 2 * s2, 2.1, x0, 0);
+        c.fillStyle = K;
+        c.fill();
+      }
+    },
+  },
+  /** P00136 monument : cercle de 1,5 mm, triangle plein de 1,2 mm. */
+  monument: {
+    w: 1.5,
+    h: 1.5,
+    anchor: [0.75, 0.75],
+    draw: (c) => {
+      circle(c, 0.75, 0.75, 0.7, undefined, K, 0.1);
       c.beginPath();
-      c.arc(s + 0.1, s / 2, 0.75, (2 * Math.PI) / 3, (4 * Math.PI) / 3);
-      c.stroke();
+      c.moveTo(0.75, 0.15);
+      c.lineTo(1.35, 1.19);
+      c.lineTo(0.15, 1.19);
+      c.closePath();
+      c.fillStyle = K;
+      c.fill();
+    },
+  },
+  /** P00253 croix de cimetière : 1,1 × 2 mm, traits de 0,25 mm. */
+  cemeteryCross: {
+    w: 1.1,
+    h: 2,
+    anchor: [0.55, 1],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.fillRect(0.425, 0, 0.25, 2);
+      c.fillRect(0, 0.5, 1.1, 0.25);
     },
   },
 } satisfies Record<string, PictoDef>;
 
 export type PictoName = keyof typeof PICTOS;
 
-const pictoCache = new Map<string, HTMLCanvasElement>();
+const pictoCache = new Map<string, { canvas: HTMLCanvasElement; anchor: [number, number] }>();
 
-/** Pictogramme rastérisé : canevas en pixels physiques (à afficher avec `scale = 1 / pixelRatio`). */
-export function getPictoCanvas(name: PictoName, pixelRatio: number, k = 1): HTMLCanvasElement {
+/**
+ * Pictogramme rastérisé : canevas en pixels physiques (à afficher avec `scale = 1 / pixelRatio`)
+ * et point d'ancrage en fractions de la taille.
+ */
+export function getPicto(name: PictoName, pixelRatio: number, k = 1): { canvas: HTMLCanvasElement; anchor: [number, number] } {
   const key = `${name}|${pixelRatio.toFixed(3)}|${k.toFixed(2)}`;
   const cached = pictoCache.get(key);
   if (cached) return cached;
   const def: PictoDef = PICTOS[name];
   const scale = PX_PER_MM * pixelRatio * k;
   const canvas = document.createElement('canvas');
-  const px = Math.max(2, Math.ceil(def.size * scale));
-  canvas.width = px;
-  canvas.height = px;
+  canvas.width = Math.max(2, Math.ceil(def.w * scale));
+  canvas.height = Math.max(2, Math.ceil(def.h * scale));
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.scale(px / def.size, px / def.size);
-    def.draw(ctx, def.size);
+    ctx.scale(canvas.width / def.w, canvas.height / def.h);
+    def.draw(ctx);
   }
-  pictoCache.set(key, canvas);
-  return canvas;
+  const entry = { canvas, anchor: [def.anchor[0] / def.w, def.anchor[1] / def.h] as [number, number] };
+  pictoCache.set(key, entry);
+  return entry;
 }

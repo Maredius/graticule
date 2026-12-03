@@ -2305,6 +2305,11 @@ dialog.sig-modal.ui-modal::backdrop {
   color: #24561a;
 }
 
+.sig-dtm50-panel__badge[data-state='loupe'] {
+  background: #ece6f6;
+  color: #43306e;
+}
+
 .sig-dtm50-panel__badge[data-state='paper'] {
   background: #e6eef8;
   color: #1d3f6e;
