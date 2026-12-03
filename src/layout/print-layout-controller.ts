@@ -1045,6 +1045,11 @@ export class PrintLayoutController {
         // les cartes militaires (MTM) n'existent qu'au 1:50 000 et au 1:100 000.
         if (tpl === 'military') {
           this.config.northEnabled = false;
+          // Quadrillage UTM noir, plein et sans halo (catalogue d'habillage DTM50, § 3.3.1.5.2 :
+          // « all UTM grid lines and ticks shall print black ») ; réglable ensuite.
+          this.config.gridColor = '#000000';
+          this.config.gridOpacity = 100;
+          this.config.gridHaloEnabled = false;
           if (this.config.scaleDenominator !== 50000 && this.config.scaleDenominator !== 100000) {
             this.config.scaleDenominator = this.config.scaleDenominator > 75000 ? 100000 : 50000;
           }
