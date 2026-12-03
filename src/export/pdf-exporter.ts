@@ -10,14 +10,15 @@ import Circle from 'ol/geom/Circle.js';
 import type { Extent } from 'ol/extent.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
 import type BaseLayer from 'ol/layer/Base.js';
-import { getPointResolution, transform } from 'ol/proj.js';
+import type VectorTileLayer from 'ol/layer/VectorTile.js';
+import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
 import type { BasemapId, PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
   createExportPlanIgnVectorLayer,
-  createDtm50Layer,
+  createDtm50Basemap,
   type ExportTileStats,
 } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
@@ -662,13 +663,17 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
     onProgress?.(3, 'Préparation de la symbologie simili DTM50…');
     await Promise.all([loadMarginFonts(), loadDtm50Assets()]);
-    const dtm50Layer = createDtm50Layer({
+    const centerLat = toLonLat(sheetCenter3857)[1];
+    const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
+    const dtm50Layer = createDtm50Basemap({
+      sourceResolutionFactor: () => sourceFactor,
       pixelRatio: () => detailFactor,
       scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,
       onTileProgress: onExportTileProgress,
     });
     exportBasemapLayer = dtm50Layer;
-    tileGrid = dtm50Layer.getSource()?.getTileGrid() ?? null;
+    const firstDtm50 = dtm50Layer.getLayers().item(1) as VectorTileLayer;
+    tileGrid = firstDtm50.getSource()?.getTileGrid() ?? null;
   } else if (useVector) {
     onProgress?.(3, 'Chargement du style Plan IGN vectoriel…');
     const vector = createExportPlanIgnVectorLayer(onExportTileProgress);

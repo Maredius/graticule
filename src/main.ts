@@ -8,7 +8,7 @@ import ScaleLine from 'ol/control/ScaleLine.js';
 import MouseWheelZoom from 'ol/interaction/MouseWheelZoom.js';
 import { defaults as defaultInteractions } from 'ol/interaction/defaults.js';
 import { Draw, Snap } from 'ol/interaction.js';
-import { fromLonLat, getPointResolution } from 'ol/proj.js';
+import { fromLonLat, getPointResolution, toLonLat } from 'ol/proj.js';
 import { unByKey } from 'ol/Observable.js';
 import type { EventsKey } from 'ol/events.js';
 import Feature from 'ol/Feature.js';
@@ -28,7 +28,12 @@ import type {
   LabelFont,
   ToolId,
 } from './types.ts';
-import { createBasemaps, mainPlanIgnVectorReady, scaleFromGroundResolution } from './map/basemaps.ts';
+import {
+  createBasemaps,
+  mainPlanIgnVectorReady,
+  refreshDtm50Basemap,
+  scaleFromGroundResolution,
+} from './map/basemaps.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from './map/dtm50/palette.ts';
 import { DTM50_LOUPE_MAX } from './map/dtm50/style.ts';
 import { loadMarginFonts } from './layout/margin-fonts.ts';
@@ -145,7 +150,14 @@ function mainScaleDenominator(resolution: number): number {
   if (!view || !center) return scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180));
   return scaleFromGroundResolution(getPointResolution(view.getProjection(), resolution, center, 'm'));
 }
-const basemaps = createBasemaps({ dtm50Scale: mainScaleDenominator });
+function mainSourceResolutionFactor(): number {
+  const view = mainMapForScale?.getView();
+  const center = view?.getCenter();
+  if (!view || !center || view.getProjection().getCode() === 'EPSG:3857') return 1;
+  const lonLat = toLonLat(center, view.getProjection());
+  return Math.cos((lonLat[1] * Math.PI) / 180);
+}
+const basemaps = createBasemaps({ dtm50Scale: mainScaleDenominator, dtm50SourceFactor: mainSourceResolutionFactor });
 const vectorSource = new VectorSource<Feature<Geometry>>({ wrapX: false });
 
 // Projection dans laquelle sont exprimées les géométries de `vectorSource`. Elle est maintenue
@@ -296,7 +308,7 @@ selectBasemap?.addEventListener('change', () => {
   updateDtm50ScalePanel();
   if (chosen === 'dtm50') {
     // Écritures en Roboto Condensed (police de l'habillage) : redessin une fois chargée.
-    void loadMarginFonts().then(() => basemaps.dtm50.changed());
+    void loadMarginFonts().then(() => refreshDtm50Basemap(basemaps.dtm50));
   }
 });
 

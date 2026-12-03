@@ -32,7 +32,7 @@ import {
   BASEMAP_ATTRIBUTIONS_TEXT,
   createExportBasemapLayer,
   createPlanIgnVectorLayer,
-  createDtm50Layer,
+  createDtm50Basemap,
 } from '../map/basemaps.ts';
 import { getContrastSafeSwatchBg, getFeatureStyle } from '../map/styles.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
@@ -257,7 +257,7 @@ export class PrintLayoutController {
     this.loupeBasemaps = {
       'ign-plan-vecteur': createPlanIgnVectorLayer({ visible: false }).layer,
       // Loupe : seuils d'affichage de la symbologie DTM50 calés sur l'échelle de la mise en page.
-      dtm50: createDtm50Layer({
+      dtm50: createDtm50Basemap({
         visible: false,
         pixelRatio: () => 1,
         scaleDenominator: () => this.config.scaleDenominator,
@@ -2505,7 +2505,10 @@ export class PrintLayoutController {
       });
 
       if (result.failedTiles > 0 && warningAlert && warningText) {
-        warningText.textContent = `${result.failedTiles} tuile(s) haute résolution indisponible(s) sur le serveur : remplacée(s) par le niveau de secours.`;
+        warningText.textContent =
+          this.currentBasemap === 'dtm50' || this.currentBasemap === 'ign-plan-vecteur'
+            ? `${result.failedTiles} tuile(s) vectorielle(s) indisponible(s) malgré les relances : zone(s) laissée(s) en blanc. Relancez l'export.`
+            : `${result.failedTiles} tuile(s) haute résolution indisponible(s) sur le serveur : remplacée(s) par le niveau de secours.`;
         warningAlert.hidden = false;
       } else if (
         result.estimatedTiles > MAX_EXPORT_TILES_WARNING &&
