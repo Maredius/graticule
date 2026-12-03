@@ -15,7 +15,7 @@ import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
 import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
-import { annotateBridges, annotateBuildings } from './dtm50/buildings.ts';
+import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import LayerGroup from 'ol/layer/Group.js';
@@ -334,6 +334,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     // donc être là avant la première tuile.
     postProcess: async (features, projection) => {
       annotateBridges(features);
+      annotateStreets(features);
       await loadSiaObstacles();
       markSiaDuplicates(features, projection);
     },

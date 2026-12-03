@@ -18,12 +18,17 @@ import Stroke from 'ol/style/Stroke.js';
 import Style, { type RenderFunction, type StyleFunction } from 'ol/style/Style.js';
 import Text from 'ol/style/Text.js';
 import Point from 'ol/geom/Point.js';
+import MultiPoint from 'ol/geom/MultiPoint.js';
+import LineString from 'ol/geom/LineString.js';
+import MultiLineString from 'ol/geom/MultiLineString.js';
+import type SimpleGeometry from 'ol/geom/SimpleGeometry.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 import { COVERED_BY_SIA } from './obstacles.ts';
 import {
+  STREET,
   BRIDGE_INFO,
   type BridgeInfo,
   CHRISTIAN_BUILDINGS,
@@ -89,6 +94,74 @@ const MIN_BRIDGE_LENGTH_M = 40;
 
 /** Distance minimale (mm sur la carte) entre deux cartouches du même numéro de route. */
 const ROUTE_MARKER_SPACING_MM = 80;
+
+/**
+ * Distance minimale entre deux écritures d'un même objet linéaire (cours d'eau, canal,
+ * vallée…) : le catalogue (§ 3.8.1) répète un nom tous les 150 à 300 mm.
+ */
+const LINEAR_NAME_SPACING_MM = 150;
+
+/**
+ * Choisit les morceaux d'un objet linéaire qui portent son écriture : géométrie à écrire,
+ * `null` si aucun (trop près d'une écriture identique, ou trop court), `undefined` si l'objet
+ * n'est pas linéaire.
+ */
+type LinearPlacer = (
+  text: string,
+  feature: FeatureLike,
+  kind: 'marker' | 'line' | 'contour',
+  textWidthPx: number,
+) => SimpleGeometry | null | undefined;
+
+/** Point situé à la distance `d` le long d'une ligne (coordonnées à plat, de `start` à `end`). */
+function pointAt(flat: number[], start: number, end: number, d: number): { x: number; y: number; i: number } {
+  let rest = d;
+  for (let i = start + 2; i < end; i += 2) {
+    const seg = Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
+    if (seg >= rest) {
+      const t = seg > 0 ? rest / seg : 0;
+      return { x: flat[i - 2] + (flat[i] - flat[i - 2]) * t, y: flat[i - 1] + (flat[i + 1] - flat[i - 1]) * t, i };
+    }
+    rest -= seg;
+  }
+  return { x: flat[end - 2], y: flat[end - 1], i: end };
+}
+
+/**
+ * Tronçon d'une ligne de longueur `window` (toute la ligne si elle est plus courte ou si
+ * `window` vaut 0) : le plus rectiligne, à rectitude égale le plus proche du milieu.
+ */
+function bestWindow(
+  flat: number[],
+  start: number,
+  end: number,
+  window: number,
+): { coords: number[]; mid: [number, number]; partLength: number } {
+  let length = 0;
+  for (let i = start + 2; i < end; i += 2) length += Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
+  if (window <= 0 || length <= window) {
+    const m = pointAt(flat, start, end, length / 2);
+    return { coords: flat.slice(start, end), mid: [m.x, m.y], partLength: length };
+  }
+  const step = window / 3;
+  let best = { score: -Infinity, from: (length - window) / 2 };
+  for (let from = 0; from + window <= length + 1e-9; from += step) {
+    const a = pointAt(flat, start, end, from);
+    const b = pointAt(flat, start, end, from + window);
+    const straightness = Math.hypot(b.x - a.x, b.y - a.y) / window;
+    const centrality = 1 - Math.abs(from + window / 2 - length / 2) / length;
+    const score = straightness + 0.05 * centrality;
+    if (score > best.score) best = { score, from };
+  }
+  const a = pointAt(flat, start, end, best.from);
+  const b = pointAt(flat, start, end, best.from + window);
+  const coords = [a.x, a.y, ...flat.slice(a.i, Math.max(a.i, b.i)), b.x, b.y];
+  const m = pointAt(flat, start, end, best.from + window / 2);
+  return { coords, mid: [m.x, m.y], partLength: length };
+}
+
+/** Distance minimale entre deux cotes d'une même courbe (séries tous les 100 à 150 mm, § 3.11.3). */
+const CONTOUR_LABEL_SPACING_MM = 120;
 
 /** Agrandissement maximal de l'effet loupe (1:6 250 pour une carte au 1:50 000). */
 export const DTM50_LOUPE_MAX = 8;
@@ -531,6 +604,21 @@ function roadStyles(ctx: Ctx, def: RoadDef, constr: boolean, level: Level): Styl
   if (def.loose) styles.push(line(ctx, DTM50.brown, def.fill, zf + 0.01, [3.5, 1.5]));
   if (def.center) styles.push(line(ctx, DTM50.black, 0.1, zf + 0.02));
   return styles;
+}
+
+/**
+ * Rue d'une zone bâtie (§ 2.1.1.1, figure 1) : voie blanche bordée de noir, sans la teinte des
+ * routes ; rue non revêtue : tireté brun dans la voie blanche (symbole de voie non revêtue).
+ */
+function streetStyles(ctx: Ctx, loose: boolean, level: Level): Style[] {
+  if (level === 'tunnel') return [line(ctx, DTM50.black, 0.2, Z.tunnel, [1.0, 0.5])];
+  const bridge = level === 'bridge';
+  const zc = bridge ? Z.bridge + 0.2 : Z.roadCasing;
+  const zf = bridge ? Z.bridge + 0.6 : Z.roadFill;
+  const out: Style[] = bridge ? bridgeStyles(ctx, 0.45) : [];
+  out.push(line(ctx, DTM50.black, 0.45, zc), line(ctx, DTM50.paper, 0.27, zf));
+  if (loose) out.push(line(ctx, DTM50.brown, 0.27, zf + 0.01, [3.5, 1.5]));
+  return out;
 }
 
 function pathStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
@@ -1268,7 +1356,7 @@ function labelStyle(
   ctx: Ctx,
   layer: string,
   feature: FeatureLike,
-  acceptMarker: (text: string, feature: FeatureLike) => boolean,
+  placeLinear: LinearPlacer,
 ): Style | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
@@ -1280,13 +1368,23 @@ function labelStyle(
     if (GENDARMERIE.test(text)) text = 'gendarmerie';
     else if (!isUsefulSiteName(typo, symbo, text)) return null;
   }
-  if (def.marker && !acceptMarker(text, feature)) return null;
   if (def.upper) text = text.toLocaleUpperCase('fr-FR');
+  // Objets linéaires : écriture sur les seuls morceaux retenus (cartouches tous les 80 mm,
+  // noms tous les 150 mm au moins, catalogue § 3.8.1).
+  let geometry: SimpleGeometry | undefined;
+  if (def.marker || def.placement === 'line') {
+    const fontPx = pt(def.size) * ctx.k;
+    const widthPx = def.marker ? 0 : text.length * fontPx * 0.45;
+    const g = placeLinear(text, feature, def.marker ? 'marker' : 'line', widthPx);
+    if (g === null) return null;
+    geometry = g;
+  }
   const halo = new Stroke({ color: DTM50.paper, width: mm(def.wideHalo ? 1.0 : 0.4) * ctx.k });
   const rotation = Number(feature.get('rotation'));
   if (def.marker) {
     return new Style({
       zIndex: Z.point + 2,
+      geometry,
       text: new Text({
         text,
         font: fontFor(def, ctx),
@@ -1301,6 +1399,7 @@ function labelStyle(
   }
   return new Style({
     zIndex: Z.point + 1,
+    geometry,
     text: new Text({
       text,
       font: fontFor(def, ctx),
@@ -1311,6 +1410,39 @@ function labelStyle(
       maxAngle: Math.PI / 5,
       rotation: Number.isFinite(rotation) && def.wideHalo ? (rotation * Math.PI) / 180 : 0,
       padding: [1, 1, 1, 1],
+    }),
+  });
+}
+
+/** Courbe maîtresse : symbole IGN, ou altitude multiple de 50 m (équidistance de 10 m). */
+function isIndexContour(symbo: string, feature: FeatureLike): boolean {
+  if (symbo.includes('BATHYMETRIQUE') || symbo.includes('CUVETTE')) return false;
+  if (symbo.includes('MAITRESSE')) return true;
+  const z = Number(feature.get('texte'));
+  return Number.isFinite(z) && z > 0 && z % 50 === 0;
+}
+
+/** Cote d'une courbe maîtresse, posée sur la courbe (fond masqué sur 0,5 mm, § 3.11.4). */
+function contourLabel(ctx: Ctx, feature: FeatureLike, placeLinear: LinearPlacer): Style | null {
+  if (ctx.s > 80_000) return null;
+  const z = Math.round(Number(feature.get('texte')));
+  if (!Number.isFinite(z) || z <= 0) return null;
+  const text = String(z);
+  const fontPx = pt(7) * ctx.k;
+  const geometry = placeLinear(text, feature, 'contour', text.length * fontPx * 0.5 + fontPx);
+  if (!geometry) return null;
+  return new Style({
+    // Priorité au tri plus faible que celle des noms : une cote cède la place à un nom.
+    zIndex: Z.point + 0.5,
+    geometry,
+    text: new Text({
+      text,
+      font: fontFor({ size: 7, color: DTM50.brown, maxScale: 0 }, ctx),
+      fill: new Fill({ color: DTM50.brown }),
+      stroke: new Stroke({ color: DTM50.paper, width: mm(1.0) * ctx.k }),
+      placement: 'line',
+      overflow: false,
+      maxAngle: Math.PI / 6,
     }),
   });
 }
@@ -1365,31 +1497,60 @@ export function dtm50RenderContext(
 export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunction {
   const cache = new Map<string, Style[] | null>();
   let cacheKey = '';
-  // Cartouches de numéros de route déjà placés, par numéro (une tuile = un tronçon = un
-  // cartouche sinon) : un même numéro n'est répété qu'à 80 mm d'intervalle sur la carte.
-  const markers = new Map<string, number[][]>();
+  // Écritures des objets linéaires (cours d'eau, numéros de route…) déjà placées, par texte.
+  // Une tuile, et souvent chaque morceau d'un objet dans la tuile, porterait sinon sa propre
+  // écriture : la répétition est limitée aux intervalles du catalogue.
+  // Un registre par échelle : pendant un chargement, OpenLayers peut styler en alternance des
+  // tuiles de deux niveaux (tuiles provisoires) ; vider le registre à chaque changement
+  // laisserait se répéter les écritures. On garde les registres des dernières échelles.
+  const placedByScale = new Map<string, Map<string, number[][]>>();
+  let placed = new Map<string, number[][]>();
   let currentResolution = 1;
-  const acceptMarker = (text: string, feature: FeatureLike): boolean => {
-    const rf = feature as RenderFeature;
-    const flat =
-      typeof rf.getFlatMidpoint === 'function' && rf.getType() === 'LineString'
-        ? rf.getFlatMidpoint()
-        : typeof rf.getFlatMidpoints === 'function'
-          ? rf.getFlatMidpoints()
-          : null;
-    if (!flat || flat.length < 2) return true;
-    const x = flat[0];
-    const y = flat[1];
-    const min = ROUTE_MARKER_SPACING_MM * mm(1) * currentResolution;
-    const placed = markers.get(text) ?? [];
-    for (const [px, py] of placed) {
-      const d = Math.hypot(px - x, py - y);
-      if (d < 1e-6) return true; // le même cartouche, restylé
-      if (d < min) return false;
-    }
-    placed.push([x, y]);
-    markers.set(text, placed);
+  let currentK = 1;
+  const reserve = (key: string, x: number, y: number, min: number): boolean => {
+    const list = placed.get(key) ?? [];
+    // Même morceau restylé (tuile redessinée) : déjà retenu.
+    if (list.some(([px, py]) => Math.abs(px - x) < 1e-6 && Math.abs(py - y) < 1e-6)) return true;
+    if (list.some(([px, py]) => Math.hypot(px - x, py - y) < min)) return false;
+    list.push([x, y]);
+    placed.set(key, list);
     return true;
+  };
+  const placeLinear: LinearPlacer = (text, feature, kind, textWidthPx) => {
+    const rf = feature as RenderFeature;
+    const type = rf.getType();
+    if (type !== 'LineString' && type !== 'MultiLineString') return undefined;
+    const flat = rf.getFlatCoordinates();
+    const ends = type === 'MultiLineString' ? (rf.getEnds() as number[]) : [flat.length];
+    const spacingMm =
+      kind === 'marker' ? ROUTE_MARKER_SPACING_MM : kind === 'contour' ? CONTOUR_LABEL_SPACING_MM : LINEAR_NAME_SPACING_MM;
+    const min = mm(spacingMm) * currentK * currentResolution;
+    const need = textWidthPx * currentResolution;
+    // Morceaux du plus long au plus court : l'écriture va d'abord sur le plus long. Sur chaque
+    // morceau, on ne garde qu'un tronçon de la longueur de l'écriture, le plus rectiligne
+    // (§ 3.8) : OpenLayers écrirait sinon le nom une fois par tuile de rendu traversée.
+    const parts: { coords: number[]; length: number; mid: [number, number] }[] = [];
+    let offset = 0;
+    for (const end of ends) {
+      const window = kind === 'marker' ? 0 : need * 1.5;
+      const piece = end - offset >= 4 ? bestWindow(flat, offset, end, window) : null;
+      if (piece && piece.partLength >= need) parts.push({ coords: piece.coords, length: piece.partLength, mid: piece.mid });
+      offset = end;
+    }
+    parts.sort((a, b) => b.length - a.length);
+    const kept = parts.filter((p) => reserve(`${kind}|${text}`, p.mid[0], p.mid[1], min));
+    if (!kept.length) return null;
+    if (kind === 'marker') {
+      return kept.length === 1 ? new Point(kept[0].mid) : new MultiPoint(kept.map((p) => p.mid));
+    }
+    if (kept.length === 1) return new LineString(kept[0].coords, 'XY');
+    const coords: number[] = [];
+    const partEnds: number[] = [];
+    for (const p of kept) {
+      coords.push(...p.coords);
+      partEnds.push(coords.length);
+    }
+    return new MultiLineString(coords, 'XY', partEnds);
   };
   return (feature, resolution) => {
     const { real, ...ctx } = dtm50RenderContext(options, resolution);
@@ -1397,8 +1558,14 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     const scaleKey = `${Math.round(real / 500)}|${ctx.pr}`;
     if (scaleKey !== cacheKey) {
       cache.clear();
-      markers.clear();
       cacheKey = scaleKey;
+      let registry = placedByScale.get(scaleKey);
+      if (!registry) {
+        registry = new Map();
+        placedByScale.set(scaleKey, registry);
+        if (placedByScale.size > 6) placedByScale.delete(placedByScale.keys().next().value as string);
+      }
+      placed = registry;
     }
     const layer = String(feature.get('layer') ?? '');
     const role = options.role ?? 'main';
@@ -1409,14 +1576,34 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
       return undefined;
     }
     currentResolution = resolution;
+    currentK = ctx.k;
     if (layer.startsWith('toponyme_')) {
-      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, acceptMarker) ?? undefined);
+      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, placeLinear) ?? undefined);
     }
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return role === 'mainBelow' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
+    // Cotes des courbes maîtresses (§ 2.4.2.1.1, § 3.11) : sur la courbe, en brun, par séries
+    // espacées de 100 à 150 mm.
+    if (layer === 'oro_courbe' && role !== 'mainBelow' && isIndexContour(symbo, feature)) {
+      const label = contourLabel(ctx, feature, placeLinear);
+      if (role === 'mainAbove') return label ? [label] : undefined;
+      const lines = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role) ?? [];
+      return label ? [...lines, label] : lines;
+    }
     let key = `${layer}|${symbo}|${nature}|${geomType}`;
+    // Rue d'une zone bâtie (§ 2.1.1.1) : symbole de rue au lieu du symbole de route.
+    if (layer === 'routier_route' && feature.get(STREET) === true) {
+      key += '|rue';
+      let styles = cache.get(key);
+      if (styles === undefined) {
+        const { base, level } = splitLevel(symbo);
+        styles = keepForRole(ctx.s <= 150_000 ? streetStyles(ctx, base.startsWith('NON_REVETUE'), level) : null, role);
+        cache.set(key, styles);
+      }
+      return styles ?? undefined;
+    }
     // Point du Plan IGN représenté par un obstacle du SIA : seul le symbole d'obstacle est dessiné.
     if (feature.get(COVERED_BY_SIA) === true) {
       if (layer === 'bati_ponc') return undefined;

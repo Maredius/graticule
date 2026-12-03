@@ -97,6 +97,63 @@ export function annotateBuildings(features: FeatureLike[]): void {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Rues des zones bâties (§ 2.1.1.1)
+// ---------------------------------------------------------------------------------------------
+
+/** Attribut posé sur une voie : rue, entièrement comprise dans une zone bâtie de la tuile. */
+export const STREET = 'dtm50_rue';
+
+/** Voies non classées (rues) ; les routes classées traversent la zone bâtie (« through-routes »). */
+const STREET_CANDIDATES = /^(NON_CLASSEE|NON_CLASSEE_RESTREINT|NON_REVETUE_CARRO\w*)(_SUP|_SOU)?$/;
+
+/**
+ * Catalogue § 2.1.1.1 : une voie entièrement comprise dans une zone bâtie, qui n'est pas un
+ * axe de traversée, prend le symbole de rue ; les autres gardent leur symbole de route. Les
+ * voies non classées du Plan IGN dont le début, le milieu et la fin sont dans une zone bâtie de
+ * la tuile sont marquées comme rues.
+ */
+export function annotateStreets(features: FeatureLike[]): void {
+  const zones: { flat: number[]; endss: number[][]; extent: number[] }[] = [];
+  const roads: RenderFeature[] = [];
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    const layer = rf.get('layer');
+    if (layer === 'bati_zone_surf' && rf.getType() === 'Polygon') {
+      const flat = rf.getFlatCoordinates();
+      zones.push({ flat, endss: inflateEnds(flat, rf.getEnds() as number[]), extent: rf.getExtent() });
+    } else if (layer === 'routier_route' && STREET_CANDIDATES.test(String(rf.get('symbo') ?? ''))) {
+      roads.push(rf);
+    }
+  }
+  if (!zones.length) return;
+  const inside = (x: number, y: number) =>
+    zones.some(
+      (z) =>
+        x >= z.extent[0] &&
+        x <= z.extent[2] &&
+        y >= z.extent[1] &&
+        y <= z.extent[3] &&
+        linearRingssContainsXY(z.flat, 0, z.endss, 2, x, y),
+    );
+  for (const r of roads) {
+    const flat = r.getFlatCoordinates();
+    if (flat.length < 4) continue;
+    const ends = r.getType() === 'MultiLineString' ? (r.getEnds() as number[]) : [flat.length];
+    let all = true;
+    let offset = 0;
+    for (const end of ends) {
+      const m = offset + 2 * Math.floor((end - offset) / 4);
+      if (!inside(flat[offset], flat[offset + 1]) || !inside(flat[m], flat[m + 1]) || !inside(flat[end - 2], flat[end - 1])) {
+        all = false;
+        break;
+      }
+      offset = end;
+    }
+    if (all) r.getProperties()[STREET] = true;
+  }
+}
+
 /** Édifices religieux chrétiens : croix P00075 (PO_7175) ou P00013 sur le bâtiment (PO_7174). */
 export const CHRISTIAN_BUILDINGS = new Set(['EGLISE_SURF', 'CHAPELLE_SURF', 'CHRETIEN_SURF']);
 
