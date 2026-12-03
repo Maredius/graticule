@@ -29,7 +29,7 @@ import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey, 
 import { loadMarginFonts } from './margin-fonts.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from '../map/dtm50/palette.ts';
 import {
-  BASEMAP_ATTRIBUTIONS_TEXT,
+  basemapCredits,
   createExportBasemapLayer,
   createPlanIgnVectorLayer,
   createDtm50Basemap,
@@ -2435,7 +2435,7 @@ export class PrintLayoutController {
       data,
       loadingPhase: this.loadingPhase,
       legendEntries,
-      basemapCredits: BASEMAP_ATTRIBUTIONS_TEXT[this.currentBasemap],
+      basemapCredits: basemapCredits(this.currentBasemap),
       date: new Date(),
     });
     this.cachedMarginalia = prims;

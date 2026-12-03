@@ -22,6 +22,7 @@ import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
+import { COVERED_BY_SIA } from './obstacles.ts';
 import {
   BRIDGE_INFO,
   type BridgeInfo,
@@ -1343,6 +1344,23 @@ function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string): Style[] | nul
 // Fonction de style
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Échelle de rendu (seuils d'affichage), facteur des symboles et rapport de pixels pour une
+ * résolution de vue, effet loupe compris.
+ */
+export function dtm50RenderContext(
+  options: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
+  resolution: number,
+): { s: number; k: number; pr: number; real: number } {
+  const real = options.scaleDenominator(resolution);
+  // Effet loupe : plus grand que le 1:50 000, on agrandit la carte au 1:50 000 (contenu et
+  // seuils figés au 1:50 000, symboles et écritures grossis d'autant).
+  const loupe = options.loupe === true && real < DTM50_REFERENCE_SCALE;
+  const s = loupe ? DTM50_REFERENCE_SCALE : real;
+  const k = loupe ? Math.min(DTM50_LOUPE_MAX, DTM50_REFERENCE_SCALE / real) : dtm50SymbolFactor(real);
+  return { s, k: quantize(k), pr: options.pixelRatio(), real };
+}
+
 /** Fonction de style OpenLayers des tuiles Plan IGN, symbologie « simili DTM50 ». */
 export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunction {
   const cache = new Map<string, Style[] | null>();
@@ -1374,13 +1392,7 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     return true;
   };
   return (feature, resolution) => {
-    const real = options.scaleDenominator(resolution);
-    // Effet loupe : plus grand que le 1:50 000, on agrandit la carte au 1:50 000 (contenu et
-    // seuils figés au 1:50 000, symboles et écritures grossis d'autant).
-    const loupe = options.loupe === true && real < DTM50_REFERENCE_SCALE;
-    const s = loupe ? DTM50_REFERENCE_SCALE : real;
-    const k = loupe ? Math.min(DTM50_LOUPE_MAX, DTM50_REFERENCE_SCALE / real) : dtm50SymbolFactor(real);
-    const ctx: Ctx = { s, k: quantize(k), pr: options.pixelRatio() };
+    const { real, ...ctx } = dtm50RenderContext(options, resolution);
     // Le cache vaut pour une échelle donnée (les seuils d'affichage en dépendent).
     const scaleKey = `${Math.round(real / 500)}|${ctx.pr}`;
     if (scaleKey !== cacheKey) {
@@ -1405,6 +1417,11 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
     let key = `${layer}|${symbo}|${nature}|${geomType}`;
+    // Point du Plan IGN représenté par un obstacle du SIA : seul le symbole d'obstacle est dessiné.
+    if (feature.get(COVERED_BY_SIA) === true) {
+      if (layer === 'bati_ponc') return undefined;
+      key += '|sia';
+    }
     if (detailedRole && layer === 'bati_surf') {
       const inBuiltUp = feature.get(IN_BUILT_UP) === true;
       const larger = feature.get(LARGER_THAN_SYMBOL) === true;
@@ -1413,14 +1430,19 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
       let cached = cache.get(key);
       if (cached === undefined) {
         const b = buildingStyles(ctx, symbo, inBuiltUp, larger, veryLarge);
-        cached = keepForRole(b === undefined ? geometryStyles(ctx, layer, symbo, nature, geomType) : b, role);
+        let all = b === undefined ? geometryStyles(ctx, layer, symbo, nature, geomType) : b;
+        // Bâtiment représenté par un obstacle du SIA : sa forme reste, son pictogramme non.
+        if (all && feature.get(COVERED_BY_SIA) === true) all = all.filter((st) => (st.getZIndex() ?? 0) < Z.point);
+        cached = keepForRole(all, role);
         cache.set(key, cached);
       }
       return cached ?? undefined;
     }
     let styles = cache.get(key);
     if (styles === undefined) {
-      styles = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role);
+      let all = geometryStyles(ctx, layer, symbo, nature, geomType);
+      if (all && feature.get(COVERED_BY_SIA) === true) all = all.filter((st) => (st.getZIndex() ?? 0) < Z.point);
+      styles = keepForRole(all, role);
       cache.set(key, styles);
     }
     return styles ?? undefined;
