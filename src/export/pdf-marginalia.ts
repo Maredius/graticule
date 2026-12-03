@@ -15,15 +15,23 @@ function toWinAnsi(s: string): string {
  */
 const CONDENSED = 'GratCondensed';
 const CONDENSED_MEDIUM = 'GratCondensedMedium';
+const CONDENSED_LIGHT = 'GratCondensedLight';
+type FontFiles = Partial<Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic' | 'lightitalic', string>>;
 
 /** Incorpore la police étroite de l'habillage ; renvoie vrai si elle est utilisable. */
-function registerCondensed(doc: jsPDF, fonts: Record<string, string> | null): boolean {
+function registerCondensed(doc: jsPDF, fonts: FontFiles | null): boolean {
   if (!fonts) return false;
   try {
     for (const style of ['normal', 'bold', 'italic', 'bolditalic'] as const) {
       const file = `GratCondensed-${style}.ttf`;
-      doc.addFileToVFS(file, fonts[style]);
+      const data = fonts[style];
+      if (!data) return false;
+      doc.addFileToVFS(file, data);
       doc.addFont(file, CONDENSED, style);
+    }
+    if (fonts.lightitalic) {
+      doc.addFileToVFS('GratCondensed-lightitalic.ttf', fonts.lightitalic);
+      doc.addFont('GratCondensed-lightitalic.ttf', CONDENSED_LIGHT, 'italic');
     }
     if (fonts.medium) {
       doc.addFileToVFS('GratCondensed-medium.ttf', fonts.medium);
@@ -38,7 +46,7 @@ function registerCondensed(doc: jsPDF, fonts: Record<string, string> | null): bo
 export function paintMarginaliaOnPdf(
   doc: jsPDF,
   prims: MgPrim[],
-  fonts: Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic', string> | null = null,
+  fonts: FontFiles | null = null,
 ): void {
   const condensed = registerCondensed(doc, fonts);
   const setAlpha = (fill: number, stroke: number) =>
@@ -77,9 +85,12 @@ export function paintMarginaliaOnPdf(
       doc.circle(pr.cx, pr.cy, pr.r, style);
     } else {
       const medium = condensed && pr.medium && !pr.bold && !pr.italic && Boolean(fonts?.medium);
-      const family = pr.font === 'serif' ? 'times' : medium ? CONDENSED_MEDIUM : condensed ? CONDENSED : 'helvetica';
+      const light = condensed && pr.light && pr.italic && !pr.bold && Boolean(fonts?.lightitalic);
+      const family =
+        pr.font === 'serif' ? 'times' : light ? CONDENSED_LIGHT : medium ? CONDENSED_MEDIUM : condensed ? CONDENSED : 'helvetica';
       const style = medium
         ? 'normal'
+        : light ? 'italic'
         : pr.bold && pr.italic ? 'bolditalic' : pr.bold ? 'bold' : pr.italic ? 'italic' : 'normal';
       doc.setFont(family, style);
       doc.setFontSize(pr.pt);

@@ -66,7 +66,7 @@ export interface PdfWorkerPayload {
   /** Habillage hors-cadre pré-calculé (primitives en mm) du gabarit militaire. */
   marginalia?: MgPrim[];
   /** Police étroite de l'habillage militaire (TTF en base 64), incorporée au PDF. */
-  marginFonts?: Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic', string> | null;
+  marginFonts?: Partial<Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic' | 'lightitalic', string>> | null;
   mapWidthMm: number;
   mapHeightMm: number;
   formatScale: number;

@@ -98,12 +98,12 @@ Le gabarit **Carte militaire** reproduit la présentation des cartes topographiq
 | **Déclinaison** | Diagramme NG / Nq / Nm (modèle **WMM 2025**) avec arcs, valeurs en degrés et en millièmes OTAN, convergence des méridiens, variation annuelle, règles de conversion gisement ↔ azimut magnétique. Les angles trop faibles sont exagérés et signalés comme tels. |
 | **Référence de carroyage** | Encadré façon NGA : exemple de carré de 1 000 m, identification des carrés de 100 000 m et de leurs limites (notation `⁵³00`), désignation de zone, mode opératoire de lecture à 100 m (ou 10 m) avec exemples. |
 | **Guide des pentes** | Abaque de 5 % (2,9°) à 15 % (8,5°) sur 6 courbes (écarts AB entre deux courbes et AC entre deux courbes maîtresses), calculé d'après l'équidistance et l'échelle, avec le rappel du système géodésique (WGS 84) en dessous. |
-| **Guide des altitudes** | Teintes haut / moyen / bas, limites entre classes, points cotés, quadrillage de 10 km, calculés à partir d'un modèle numérique de terrain. |
-| **Schéma des limites** | Frontières, régions et départements (ou équivalents) issus d'OpenStreetMap, avec le nom de chaque zone inscrit en son centre et la note de non-garantie des limites en dessous. |
-| **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante. |
+| **Guide des altitudes** | Teintes haut / moyen / bas avec leur index à gauche (altitudes des limites), points cotés, hydrographie principale, quadrillage de 10 km, calculés à partir d'un modèle numérique de terrain. Relief de moins de 100 m : ni teintes ni index. |
+| **Schéma des limites** | Frontières, régions et départements (ou équivalents) issus d'OpenStreetMap, avec le nom de chaque zone inscrit en son centre l'hydrographie principale (grands cours d'eau, plans d'eau étendus, trait de côte) et la note de non-garantie des limites en dessous. |
+| **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante (cerclée d'un trait épais), avec frontières et hydrographie principale. |
 | **Notes** | Avertissements libres et sources. |
 
-L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes et leur placement, en français. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
+L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement, en français. La bande inférieure des feuilles MTM mesure environ 10,5 cm pour les accueillir. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
 
 Chaque élément peut être désactivé. Quand la largeur manque (petits formats), les blocs les moins prioritaires sont retirés automatiquement et les notes passent sous la légende.
 

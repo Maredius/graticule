@@ -897,7 +897,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     const got = await Promise.race([marginDataJob.job, timeout]);
     window.clearTimeout(dataTimer);
     const snap = got ?? getCachedMarginData(marginDataJob.key, marginDataJob.want);
-    marginData = { elevation: snap.elevation, boundaries: snap.boundaries, regions: snap.regions };
+    marginData = { elevation: snap.elevation, boundaries: snap.boundaries, regions: snap.regions, hydro: snap.hydro };
     throwIfAborted(abortSignal);
   }
 
