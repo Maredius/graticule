@@ -976,7 +976,13 @@ function geometryStyles(
         return out;
       }
       if (s > 150_000) return null;
-      if (symbo === 'SERRE_SURF') return [area(getPattern('greenhouse', ctx.pr, ctx.k), Z.areaFeature, outline(ctx, DTM50.black, 0.1))];
+      // PO_0116 : trame Vert 362 à 42 % (A00059), hachures croisées A00124, contour noir L00007.
+      if (symbo === 'SERRE_SURF') {
+        return [
+          area(DTM50.green42, Z.areaFeature),
+          area(getPattern('greenhouse', ctx.pr, ctx.k), Z.areaFeature, outline(ctx, DTM50.black, 0.1)),
+        ];
+      }
       if (symbo.startsWith('CIMETIERE') || symbo === 'NECROPOLE_NATIONALE') {
         // PO_0209 : contour tireté L00210, croix P00253 au centre.
         return [

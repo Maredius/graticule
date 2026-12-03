@@ -44,6 +44,10 @@ export const PATTERNS = {
   cane: { file: 'A00050', w: 10, h: 10, color: DTM50.green362 },
   /** A00118 cultures (pointillé, sur trame A00060). */
   cropland: { file: 'A00118', w: 1, h: 1, color: DTM50.green362 },
+  /** A00126 prairies (2 composants ; tuile de 2,5 × 3,6 mm relevée sur l'agrandissement). */
+  grassland: { file: 'A00126', w: 2.5, h: 3.6, color: DTM50.green362 },
+  /** A00019 rizières (AP-4). */
+  rice: { file: 'A00019', w: 5, h: 5, color: DTM50.cyan },
   /** A00124 serres (LP-6, sur trame A00059). */
   greenhouse: { file: 'A00124', w: 1, h: 1, color: DTM50.green362 },
   /** A00018 marais (AP-12). */
