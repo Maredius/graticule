@@ -46,6 +46,9 @@ DATASETS = {
         # RPG_4-0__GPKG_LAMB93_R75_2025-01-01, RPG_4-0__GPKG_RGAF09UTM20_R01_2025-01-01…
         "entry": re.compile(r"RPG_(\d+)-(\d+)__GPKG_([A-Z0-9]+)_(R\d\d)_(\d{4}-\d{2}-\d{2})"),
         "layer_hint": "parcelle",
+        # Livraison : RPG_Parcelles.gpkg et RPG_Ilots.gpkg (îlots, sans culture) ; seules les
+        # parcelles servent.
+        "file_hint": "parcelle",
         # Dialecte OGR SQL : la géométrie suit, et les noms (majuscules ou non) sont normalisés.
         "sql": "SELECT code_cultu AS code_cultu, code_group AS code_group FROM \"{layer}\"",
         "tippecanoe": ["--layer=rpg", "--include=code_cultu", "--include=code_group"],
@@ -55,6 +58,7 @@ DATASETS = {
         # HAIE_2-0__GPKG_LAMB93_FXX_2024-03-15
         "entry": re.compile(r"HAIE_(\d+)-(\d+)__GPKG_([A-Z0-9]+)_(FXX)_(\d{4}-\d{2}-\d{2})"),
         "layer_hint": "haie",
+        "file_hint": "haie",
         "sql": None,
         "tippecanoe": ["--layer=haies", "--exclude-all"],
     },
@@ -131,6 +135,8 @@ def to_flatgeobuf(name: str, gpkg: Path, out: Path) -> None:
     """GeoPackage (Lambert-93 ou UTM outre-mer) → FlatGeobuf WGS 84, attributs utiles seuls."""
     spec = DATASETS[name]
     layer = find_layer(gpkg, spec["layer_hint"])
+    info = subprocess.run(["ogrinfo", "-so", "-ro", str(gpkg), layer], capture_output=True, text=True).stdout
+    log("  " + gpkg.name + " / " + layer + " : " + ", ".join(re.findall(r"^(\w+): ", info, flags=re.M)))
     cmd = ["ogr2ogr", "-f", "FlatGeobuf", str(out), str(gpkg), "-t_srs", "EPSG:4326",
            "-nlt", "PROMOTE_TO_MULTI", "-skipfailures",
            # 0,5 m dans le système de la source : invisible au 1:50 000, allège les fichiers.
@@ -156,6 +162,9 @@ def prepare_zone(name: str, entry: str, work: Path, out: Path) -> None:
         for p in parts:
             p.unlink()
         gpkgs = sorted((zone_dir / "x").rglob("*.gpkg"))
+        log("  GeoPackage livrés : " + ", ".join(g.name for g in gpkgs))
+        hint = DATASETS[name]["file_hint"]
+        gpkgs = [g for g in gpkgs if hint in g.name.lower()] or gpkgs
         if not gpkgs:
             sys.exit(f"Pas de GeoPackage dans {entry}")
         for i, gpkg in enumerate(gpkgs):
