@@ -44,13 +44,43 @@ export interface Dtm50StyleOptions {
    * symboles gardent leur taille papier à toutes les grandes échelles.
    */
   loupe?: boolean;
-  /**
-   * `main` : la carte (sans les bâtiments quand la couche des bâtiments est affichée dessous) ;
-   * `buildings` : seulement les bâtiments et la zone bâtie, lus dans le niveau plus détaillé.
-   */
-  role?: 'main' | 'buildings';
-  /** Couche `main` : vrai quand la couche des bâtiments est affichée sous elle. */
+  /** Part de la carte dessinée par la couche (toute la carte par défaut). */
+  role?: Dtm50StyleRole;
+  /** Couches principales : vrai quand les bâtiments viennent du niveau de tuiles détaillé. */
   buildingsBelow?: (resolution: number) => boolean;
+}
+
+/**
+ * Le fond est fait de plusieurs couches OpenLayers, dessinées chacune en entier avant la
+ * suivante : on intercale ainsi les bâtiments du niveau détaillé dans l'ordre du catalogue.
+ * - `main` : toute la carte, dans un seul niveau de tuiles ;
+ * - `mainBelow` / `mainAbove` : la carte sous / à partir du rang des bâtiments (surfaces,
+ *   courbes et cours d'eau dessous ; réseaux, limites, points et écritures dessus) ;
+ * - `zones` : zone bâtie du niveau détaillé ;
+ * - `buildings` : bâtiments du niveau détaillé (formes et carrés) ;
+ * - `buildingSymbols` : pictogrammes des bâtiments (croix des églises, châteaux d'eau…),
+ *   au-dessus des routes.
+ */
+export type Dtm50StyleRole = 'main' | 'mainBelow' | 'mainAbove' | 'zones' | 'buildings' | 'buildingSymbols';
+
+/** Garde les styles d'une couche selon leur rang (`zIndex`) et la part de la carte voulue. */
+function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): Style[] | null {
+  if (!styles) return null;
+  if (role === 'main' || role === 'zones') return styles;
+  const kept = styles.filter((st) => {
+    const z = st.getZIndex() ?? Infinity;
+    switch (role) {
+      case 'mainBelow':
+        return z < Z.building;
+      case 'mainAbove':
+        return z >= Z.building;
+      case 'buildings':
+        return z < Z.point;
+      case 'buildingSymbols':
+        return z >= Z.point;
+    }
+  });
+  return kept.length ? kept : null;
 }
 
 /** Longueur au sol en dessous de laquelle un pont n'a pas de traits d'extrémité. */
@@ -186,7 +216,7 @@ function buildingStyles(
   const christian = CHRISTIAN_BUILDINGS.has(symbo);
   if (!larger) {
     // P00075 (croix sur carré de 0,5 mm) pour un édifice chrétien, sinon P00050.
-    return [picto(ctx, christian ? 'church' : 'building', Z.building, true, christian ? 'obstacle' : 'none')];
+    return [christian ? picto(ctx, 'church', Z.point, true) : picto(ctx, 'building', Z.building, true, 'none')];
   }
   const out = [area(DTM50.black, Z.building)];
   if (christian) out.push(picto(ctx, 'church', Z.point, true));
@@ -1348,17 +1378,22 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     }
     const layer = String(feature.get('layer') ?? '');
     const role = options.role ?? 'main';
-    const buildingLayer = layer === 'bati_surf' || layer === 'bati_zone_surf';
-    if (role === 'buildings' && !buildingLayer) return undefined;
-    if (role === 'main' && buildingLayer && options.buildingsBelow?.(resolution)) return undefined;
+    const detailedRole = role === 'zones' || role === 'buildings' || role === 'buildingSymbols';
+    if (detailedRole) {
+      if (layer !== (role === 'zones' ? 'bati_zone_surf' : 'bati_surf')) return undefined;
+    } else if ((layer === 'bati_surf' || layer === 'bati_zone_surf') && options.buildingsBelow?.(resolution)) {
+      return undefined;
+    }
     currentResolution = resolution;
-    if (layer.startsWith('toponyme_')) return labelStyle(ctx, layer, feature, acceptMarker) ?? undefined;
+    if (layer.startsWith('toponyme_')) {
+      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, acceptMarker) ?? undefined);
+    }
     const symbo = String(feature.get('symbo') ?? '');
-    if (layer === 'oro_ponc') return spotStyle(ctx, feature, symbo) ?? undefined;
+    if (layer === 'oro_ponc') return role === 'mainBelow' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
     let key = `${layer}|${symbo}|${nature}|${geomType}`;
-    if (role === 'buildings' && layer === 'bati_surf') {
+    if (detailedRole && layer === 'bati_surf') {
       const inBuiltUp = feature.get(IN_BUILT_UP) === true;
       const larger = feature.get(LARGER_THAN_SYMBOL) === true;
       const veryLarge = feature.get(VERY_LARGE) === true;
@@ -1366,14 +1401,14 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
       let cached = cache.get(key);
       if (cached === undefined) {
         const b = buildingStyles(ctx, symbo, inBuiltUp, larger, veryLarge);
-        cached = b === undefined ? geometryStyles(ctx, layer, symbo, nature, geomType) : b;
+        cached = keepForRole(b === undefined ? geometryStyles(ctx, layer, symbo, nature, geomType) : b, role);
         cache.set(key, cached);
       }
       return cached ?? undefined;
     }
     let styles = cache.get(key);
     if (styles === undefined) {
-      styles = geometryStyles(ctx, layer, symbo, nature, geomType);
+      styles = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role);
       cache.set(key, styles);
     }
     return styles ?? undefined;

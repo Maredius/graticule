@@ -13,7 +13,7 @@ import type FeatureFormat from 'ol/format/Feature.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
-import { createDtm50StyleFunction } from './dtm50/style.ts';
+import { createDtm50StyleFunction, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { annotateBridges, annotateBuildings } from './dtm50/buildings.ts';
 import LayerGroup from 'ol/layer/Group.js';
@@ -304,50 +304,79 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       failed: mainStats.failed + buildingStats.failed,
     });
 
-  const main = new VectorTileLayer({
-    source: createDtm50Source({
-      tileSize: 256,
-      format: new MVT(),
-      stats: mainStats,
-      report,
-      exportMode,
-      sourceResolutionFactor: options.sourceResolutionFactor,
-      postProcess: annotateBridges,
-    }),
-    declutter: true,
-    // Fond blanc porté par la couche des bâtiments quand elle est affichée (elle est dessous).
-    background: (resolution) => (buildingsActive(resolution) ? '' : '#ffffff'),
-    preload: 0,
-    renderBuffer: 120,
-    style: createDtm50StyleFunction({
+  const mainSource = createDtm50Source({
+    tileSize: 256,
+    format: new MVT(),
+    stats: mainStats,
+    report,
+    exportMode,
+    sourceResolutionFactor: options.sourceResolutionFactor,
+    postProcess: annotateBridges,
+  });
+  const buildingsSource = createDtm50Source({
+    tileSize: 128,
+    sourceResolutionFactor: options.sourceResolutionFactor,
+    format: new MVT({ layers: ['bati_surf', 'bati_zone_surf'] }),
+    stats: buildingStats,
+    report,
+    exportMode,
+    postProcess: annotateBuildings,
+  });
+  const style = (role: Dtm50StyleRole) =>
+    createDtm50StyleFunction({
       pixelRatio,
       scaleDenominator,
       loupe: options.loupe,
-      role: 'main',
-      buildingsBelow: buildingsActive,
-    }),
-  });
-  const buildings = new VectorTileLayer({
-    source: createDtm50Source({
-      tileSize: 128,
-      sourceResolutionFactor: options.sourceResolutionFactor,
-      format: new MVT({ layers: ['bati_surf', 'bati_zone_surf'] }),
-      stats: buildingStats,
-      report,
-      exportMode,
-      postProcess: annotateBuildings,
-    }),
-    declutter: true,
-    background: '#ffffff',
-    maxResolution: buildingsMaxResolution * 1.0001,
-    preload: 0,
-    renderBuffer: 60,
-    style: createDtm50StyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe, role: 'buildings' }),
-  });
-  const group = new LayerGroup({ layers: [buildings, main], visible: options.visible ?? true });
+      role,
+      buildingsBelow: role === 'mainBelow' || role === 'mainAbove' ? buildingsActive : undefined,
+    });
+  const buildingsLayer = (role: Dtm50StyleRole, background?: string) =>
+    new VectorTileLayer({
+      source: buildingsSource,
+      declutter: true,
+      background,
+      maxResolution: buildingsMaxResolution * 1.0001,
+      preload: 0,
+      renderBuffer: 60,
+      style: style(role),
+    });
+  const mainLayer = (role: Dtm50StyleRole, background?: (resolution: number) => string) =>
+    new VectorTileLayer({
+      source: mainSource,
+      declutter: true,
+      background,
+      preload: 0,
+      renderBuffer: 120,
+      style: style(role),
+    });
+  // Ordre du catalogue, les deux niveaux de tuiles mêlés (chaque couche se dessine en entier
+  // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
+  // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
+  const layers = [
+    // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés.
+    buildingsLayer('zones', '#ffffff'),
+    mainLayer('mainBelow', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff')),
+    buildingsLayer('buildings'),
+    mainLayer('mainAbove'),
+    buildingsLayer('buildingSymbols'),
+  ];
+  layers.forEach((l) => l.set(DTM50_SOURCE_KIND, l.getSource() === mainSource ? 'main' : 'buildings'));
+  const group = new LayerGroup({ layers, visible: options.visible ?? true });
   // Tuiles de motifs du catalogue : redessin une fois chargées.
   void loadDtm50Assets().then(() => refreshDtm50Basemap(group));
   return group;
+}
+
+/** Propriété des couches du fond DTM50 : niveau de tuiles lu (`main` ou `buildings`). */
+export const DTM50_SOURCE_KIND = 'dtm50SourceKind';
+
+/** Couche du fond DTM50 lisant les tuiles principales (pour la grille de tuiles de l'export). */
+export function dtm50MainLayer(group: LayerGroup): VectorTileLayer {
+  const layer = group
+    .getLayers()
+    .getArray()
+    .find((l) => l.get(DTM50_SOURCE_KIND) === 'main');
+  return layer as VectorTileLayer;
 }
 
 /** Redessine les couches du fond DTM50 (après chargement des polices ou des motifs). */
