@@ -135,3 +135,97 @@ export const ORDINARY_BUILDINGS = new Set([
   'BATI_PEAGE',
   'BATI_SPORTIF',
 ]);
+
+// ---------------------------------------------------------------------------------------------
+// Ponts : extrémités libres et longueur des tabliers
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Attribut posé sur chaque tronçon de pont : pour chaque partie, extrémités libres (début, fin)
+ * et longueur au sol du pont entier (tronçons bout à bout).
+ */
+export const BRIDGE_INFO = 'dtm50_pont';
+
+export interface BridgeInfo {
+  /** Deux booléens par partie : début libre, fin libre. */
+  free: boolean[];
+  /** Longueur au sol (m) du pont auquel appartient chaque partie. */
+  length: number[];
+}
+
+const BRIDGE_LAYERS = new Set(['routier_route_sup', 'routier_chemin_sup', 'ferre_sup']);
+
+function isBridgeFeature(rf: RenderFeature): boolean {
+  const layer = rf.get('layer');
+  if (BRIDGE_LAYERS.has(layer)) return true;
+  if (layer === 'routier_liaison') {
+    const symbo = rf.get('symbo');
+    return symbo === 'PONT_LIN' || symbo === 'PONT_MOBILE_LIN';
+  }
+  return false;
+}
+
+/**
+ * IGN découpe souvent un pont en plusieurs tronçons : sans précaution, les traits d'extrémité
+ * (PO_2376) se répètent au milieu du tablier. Les tronçons d'une tuile qui se touchent sont
+ * regroupés ; seules les extrémités libres du groupe reçoivent les traits, et la longueur du
+ * pont entier est mémorisée pour ignorer les très petits ouvrages.
+ */
+export function annotateBridges(features: FeatureLike[]): void {
+  interface Part {
+    feature: RenderFeature;
+    start: string;
+    end: string;
+    length: number;
+  }
+  const parts: Part[] = [];
+  const count = new Map<string, number>();
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    if (!isBridgeFeature(rf)) continue;
+    const flat = rf.getFlatCoordinates();
+    const ends = rf.getType() === 'MultiLineString' ? (rf.getEnds() as number[]) : [flat.length];
+    let offset = 0;
+    for (const end of ends) {
+      if (end - offset < 4) {
+        offset = end;
+        continue;
+      }
+      let len = 0;
+      for (let i = offset + 2; i < end; i += 2) len += Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
+      const k = mercatorScale(flat[offset + 1]);
+      const start = `${flat[offset]},${flat[offset + 1]}`;
+      const last = `${flat[end - 2]},${flat[end - 1]}`;
+      parts.push({ feature: rf, start, end: last, length: len * k });
+      count.set(start, (count.get(start) ?? 0) + 1);
+      count.set(last, (count.get(last) ?? 0) + 1);
+      offset = end;
+    }
+  }
+  // Regroupement des tronçons qui se touchent (union-find sur les extrémités).
+  const parent = parts.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const byPoint = new Map<string, number>();
+  parts.forEach((p, i) => {
+    for (const key of [p.start, p.end]) {
+      const j = byPoint.get(key);
+      if (j === undefined) byPoint.set(key, i);
+      else parent[find(i)] = find(j);
+    }
+  });
+  const total = new Map<number, number>();
+  parts.forEach((p, i) => total.set(find(i), (total.get(find(i)) ?? 0) + p.length));
+  const infos = new Map<RenderFeature, BridgeInfo>();
+  parts.forEach((p, i) => {
+    let info = infos.get(p.feature);
+    if (!info) {
+      info = { free: [], length: [] };
+      infos.set(p.feature, info);
+    }
+    info.free.push(count.get(p.start) === 1, count.get(p.end) === 1);
+    info.length.push(total.get(find(i)) ?? p.length);
+  });
+  infos.forEach((info, rf) => {
+    rf.getProperties()[BRIDGE_INFO] = info;
+  });
+}

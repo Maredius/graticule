@@ -15,7 +15,7 @@ import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
 import { createDtm50StyleFunction } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
-import { annotateBuildings } from './dtm50/buildings.ts';
+import { annotateBridges, annotateBuildings } from './dtm50/buildings.ts';
 import LayerGroup from 'ol/layer/Group.js';
 
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
@@ -312,6 +312,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       report,
       exportMode,
       sourceResolutionFactor: options.sourceResolutionFactor,
+      postProcess: annotateBridges,
     }),
     declutter: true,
     // Fond blanc porté par la couche des bâtiments quand elle est affichée (elle est dessous).
