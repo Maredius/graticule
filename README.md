@@ -73,11 +73,11 @@ Bâtiments : au niveau de tuiles du 1:50 000, le Plan IGN ne garde que les gros 
 
 Écritures des objets linéaires : un nom de cours d'eau, de canal ou de vallée n'est répété qu'à 150 mm d'intervalle au moins (catalogue § 3.8.1 : 150 à 300 mm), sur le tronçon le plus rectiligne de la ligne ; un cartouche de numéro de route, tous les 80 mm. Les courbes maîtresses (multiples de 50 m) portent leur cote, en brun sur la courbe, par séries espacées de 120 mm (§ 3.11) ; une cote cède la place à un nom. Dans les zones bâties, les voies non classées entièrement comprises dans la zone prennent le symbole de rue (voie blanche bordée de noir), les routes classées gardent leur symbole de route (§ 2.1.1.1, figure 1).
 
-Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châteaux, forts et ruines, aérodromes, écluses et barrages, gares, sites militaires, centrales, phares) ; écoles, maisons de retraite, gymnases, services administratifs ou de secours ne le sont pas. Les gendarmeries sont signalées par l'écriture descriptive « gendarmerie » (en toutes lettres, sans le nom de la brigade). Les traits d'extrémité des ponts ne sont dessinés qu'aux extrémités libres d'un ouvrage d'au moins 40 m, même quand l'IGN le découpe en plusieurs tronçons. Un même numéro de route n'est répété qu'à 80 mm d'intervalle sur la carte.
+Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châteaux, forts et ruines, aérodromes, écluses et barrages, gares, sites militaires, centrales, phares) ; écoles, maisons de retraite, gymnases, services administratifs ou de secours ne le sont pas. Les gendarmeries sont signalées par l'écriture descriptive « gendarmerie » (en toutes lettres, sans le nom de la brigade). Les traits d'extrémité des ponts ne sont dessinés qu'aux extrémités libres d'un ouvrage d'au moins 40 m, même quand l'IGN le découpe en plusieurs tronçons.
 
 Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison. Haies et cultures (RPG) ne sont pas encore intégrées.
 
-Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, pylône P00292, obstacle vertical P00008), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. Le fichier `public/dtm50/obstacles-sia.json` se régénère à chaque cycle AIRAC avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ; la date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
+Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. La liste est mise à jour automatiquement : le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi), et la mise en ligne du site, relancée chaque jeudi matin, télécharge celui du cycle en vigueur (voir [Déploiement](#déploiement)). Le fichier `public/dtm50/obstacles-sia.json` du dépôt sert de repli ; il se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
 Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, des panneaux latéraux flottants et un thème clair ou sombre.
 
@@ -95,7 +95,7 @@ Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, d
 ### Coordonnées, projections et carroyage
 
 - Coordonnées du curseur en **WGS84** (degrés décimaux et DMS) et en **MGRS** dans la barre d'état.
-- Carroyage de mise en page **MGRS**, **UTM** ou **WGS84** : pas automatique ou imposé (100 m à 100 km), couleur, opacité, style de trait, halo, étiquettes de bordure, police et taille.
+- Carroyage de mise en page **MGRS**, **UTM** ou **WGS84** : pas automatique ou imposé (100 m à 100 km), couleur, opacité, style de trait, halo, étiquettes de bordure, police et taille. Le gabarit *Carte militaire* le passe en noir, opaque et sans halo, comme le veut l'habillage DTM50 (réglages modifiables ensuite).
 - En carroyage MGRS / UTM, la vue est reprojetée dans le **fuseau UTM** de la feuille (`EPSG:326xx` / `EPSG:327xx`), pour un quadrillage parfaitement orthogonal. Les géométries sont alors réexprimées dans ce fuseau (les cercles gardent leur rayon au sol) ; l'historique conserve un format de référence en `EPSG:3857`.
 
 ### Mise en page
@@ -109,7 +109,7 @@ Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, d
 
 ### Carte topographique militaire
 
-Le gabarit **Carte militaire** reproduit la présentation des cartes topographiques AMS / NGA (séries V7xx, L7xxx) et des cartes OTAN. Les échelles sont alors limitées au **1:50 000** et au **1:100 000**.
+Le gabarit **Carte militaire** reproduit la présentation des cartes topographiques AMS / NGA (séries V7xx, L7xxx) et des cartes OTAN. Les échelles sont alors limitées au **1:50 000** et au **1:100 000**, le diagramme de déclinaison remplace la flèche du Nord et le quadrillage passe en noir.
 
 #### Habillage de la feuille
 
@@ -166,7 +166,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 - Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
 - Nom de fichier explicite : titre, feuille, échelle, date, heure et résolution (ex. `carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf`).
 - **Tuiles vectorielles fiabilisées** : chaque tuile vectorielle (Plan IGN, simili DTM50) est relancée jusqu'à trois fois (délai de 10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. À l'export, une tuile toujours indisponible laisse une zone blanche au lieu d'être remplacée par une tuile d'un autre niveau (traits épaissis, détails manquants), et l'alerte de fin d'export indique combien de tuiles manquent.
-- **Fond adapté à l'échelle** : le fond est chargé au niveau où un pixel mesure environ 0,28 mm sur le papier (comme à l'écran), si bien que textes et symboles gardent leur taille de lecture. Le Plan IGN vectoriel est ensuite dessiné directement à la résolution d'export (textes nets) ; les fonds en images (orthophotos, OSM, Plan IGN v2) sont agrandis et restent limités par leur résolution d'origine.
+- **Fond adapté à l'échelle** : le fond est chargé au niveau où un pixel mesure environ 0,28 mm sur le papier (comme à l'écran), si bien que textes et symboles gardent leur taille de lecture. Le Plan IGN vectoriel et le simili DTM50 sont ensuite dessinés directement à la résolution d'export (textes nets) ; les fonds en images (orthophotos, OSM, Plan IGN v2) sont agrandis et restent limités par leur résolution d'origine.
 - Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue, 3 min au plus) : pas de mélange de niveaux de zoom dans le PDF.
 - Fond de carte rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon) puis compressés en JPEG, et PDF assemblé dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
 - **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.
@@ -178,7 +178,8 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 
 | Service | Usage | Remarques |
 | --- | --- | --- |
-| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), orthophotographies | TMS vectoriel et WMTS publics, sans clé. |
+| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), simili DTM50, orthophotographies | TMS vectoriel et WMTS publics, sans clé. |
+| [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux du simili DTM50 | Fichier des obstacles de l'eAIP (ENR 5.4), téléchargé au déploiement et servi avec le site : le navigateur n'interroge pas le SIA. Licence ouverte du SIA : source et date de mise à jour citées. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
 | API Overpass ([overpass-api.de](https://overpass-api.de/) et miroirs) | Schéma des limites et noms des zones | Serveurs publics parfois saturés : quatre serveurs sont mis en concurrence (un nouveau toutes les 4 s tant qu'aucun n'a répondu), le plus rapide est réinterrogé en premier, puis de nouveaux essais sont faits automatiquement. Seuls les tronçons de limites situés dans la zone sont demandés. |
@@ -193,7 +194,14 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 - **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
 - **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
 - **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
-- **Simili DTM50** : rendu vérifié sur des tuiles de test reproduisant les couches et attributs du Plan IGN ; la répartition réelle des objets selon le niveau de tuile (notamment des toponymes) peut demander des ajustements de seuils. Les noms le long des lignes peuvent se répéter d'une tuile à l'autre.
+- **Simili DTM50** : rendu vérifié sur des tuiles réelles du Plan IGN et sur des feuilles exportées ; écarts connus au catalogue :
+  - pas de légende des symboles DTM50 dans la marge (seule la légende des objets dessinés), pas de glossaire des abréviations ;
+  - haies et cultures absentes (données hors Plan IGN) ;
+  - pas de déplacement des symboles (une croix d'église peut chevaucher une rue) ni des cotes (une cote qui gêne une écriture est effacée) ;
+  - cotes des courbes posées le long de la courbe, sans la règle « tête vers l'amont » ;
+  - symbole des rues repris de la figure 1 du catalogue, faute de l'annexe A ; règles détaillées par objet (annexes A et J) non vérifiées ;
+  - un nom de cours d'eau ou une cote dont l'emplacement retenu est occupé par une autre écriture n'est pas reporté ailleurs avant 150 mm (120 mm pour les cotes) ;
+  - obstacles : la liste du SIA ne couvre ni les abords des aérodromes ni les ouvrages de 46 à 50 m, et la règle de non-regroupement près des aérodromes n'est pas appliquée.
 - **Polices PDF** : l'habillage militaire est composé en Roboto Condensed, incorporée au PDF. Les autres textes (étiquettes, gabarit standard) utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée : Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier, et les caractères hors du jeu Windows-1252 sont remplacés.
 
 ---
@@ -234,6 +242,8 @@ npm run preview  # sert le build de production
 
 `npm run build` est la seule vérification automatique du projet : il n'y a ni tests automatisés ni linter séparé.
 
+Le script `scripts/sia-obstacles.py` (obstacles du SIA) demande Python 3 et le paquet `openpyxl`.
+
 ### Stack technique
 
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
@@ -251,7 +261,13 @@ src/
 ├── theme.css · icons.css · style.css
 ├── map/
 │   ├── basemaps.ts               Fonds de carte (Plan IGN vectoriel, simili DTM50, tuiles images), attributions
-│   ├── dtm50/                    Symbologie simili DTM50 : palette, motifs et pictogrammes, fonction de style
+│   ├── dtm50/                    Symbologie simili DTM50
+│   │   ├── palette.ts            Couleurs, unités papier (mm, pt), facteur des symboles selon l'échelle
+│   │   ├── pictos.ts             Motifs (annexe I) et pictogrammes (annexe H)
+│   │   ├── style.ts              Fonction de style : symboles, écritures, placement des noms
+│   │   ├── buildings.ts          Analyse des tuiles : bâtiments, rues, ponts
+│   │   ├── obstacles.ts          Obstacles du SIA : chargement, doublons avec le Plan IGN
+│   │   └── obstacles-style.ts    Obstacles : symboles, regroupements, écritures
 │   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions
 │   ├── styles.ts                 Styles OpenLayers des entités
 │   ├── geometry-utils.ts         Calculs géométriques
@@ -272,6 +288,9 @@ src/
 │   └── pdf-types.ts              Contrat de données thread principal ↔ worker
 └── state/
     └── history.ts                Historique Annuler / Rétablir
+
+public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
+scripts/sia-obstacles.py          Conversion (et téléchargement) du fichier d'obstacles du SIA
 ```
 
 ### Principes d'architecture
@@ -285,11 +304,12 @@ src/
 
 ## Déploiement
 
-Chaque modification de la branche `main` déclenche le workflow GitHub Actions [`deploy.yml`](.github/workflows/deploy.yml) :
+Chaque modification de la branche `main` déclenche le workflow GitHub Actions [`deploy.yml`](.github/workflows/deploy.yml), qui tourne aussi chaque jeudi à 5 h 23 UTC (début des cycles AIRAC) et peut être lancé à la main (*Run workflow*) :
 
-1. installation des dépendances (`npm ci`) et build (`npm run build`) ;
-2. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone` ;
-3. purge complète du cache **Edge Services** (si configuré), pour que la nouvelle version soit servie immédiatement.
+1. téléchargement du fichier d'obstacles du SIA du cycle en vigueur et conversion (`scripts/sia-obstacles.py --fetch`) ; en cas d'échec, le fichier du dépôt est gardé et un avertissement apparaît dans le journal ;
+2. installation des dépendances (`npm ci`) et build (`npm run build`) ;
+3. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone` ;
+4. purge complète du cache **Edge Services** (si configuré), pour que la nouvelle version soit servie immédiatement.
 
 Secrets GitHub nécessaires :
 
