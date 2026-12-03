@@ -1843,6 +1843,8 @@ function drawHydro(
   toBox: (lon: number, lat: number) => MmPt | null,
   box: { bx: number; by: number; bw: number; bh: number },
   minWaterMm: number,
+  /** Schéma très réduit (assemblage) : seuls les plus grands cours d'eau, trait fin et clair. */
+  opts: { minRiverKm?: number; lw?: number; color?: string } = {},
 ): void {
   const hydro = ctx.data?.hydro;
   if (!hydro) return;
@@ -1868,15 +1870,17 @@ function drawHydro(
     const clipped = clipPolygon(pts, bx, by, bx + bw, by + bh);
     if (clipped.length >= 3) p.poly(clipped, { fill: WATER_FILL, stroke: WATER_LINE, lw: 0.1 });
   }
-  const drawLine = (line: Array<[number, number]>, lw: number) => {
+  const color = opts.color ?? WATER_LINE;
+  const lw = opts.lw ?? 0.2;
+  const drawLine = (line: Array<[number, number]>) => {
     const pts = project(line, Math.max(1, Math.floor(line.length / 60)));
     for (let k = 1; k < pts.length; k++) {
       const c = clipSegment(pts[k - 1], pts[k], bx, by, bx + bw, by + bh);
-      if (c) p.line([c[0], c[1]], lw, WATER_LINE);
+      if (c) p.line([c[0], c[1]], lw, color);
     }
   };
-  for (const line of hydro.rivers) drawLine(line, 0.2);
-  for (const line of hydro.coast) drawLine(line, 0.2);
+  for (const r of hydro.rivers) if (r.km >= (opts.minRiverKm ?? 0)) drawLine(r.line);
+  for (const line of hydro.coast) drawLine(line);
   void fs;
 }
 
@@ -2017,7 +2021,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const regions = ctx.data?.regions ?? null;
       let labelledInside = false;
       if (regions && regions.names.some((n) => n)) {
-        const acc = new Map<string, { pts: MmPt[]; sx: number; sy: number }>();
+        const acc = new Map<string, { pts: MmPt[]; sx: number; sy: number; hier: Record<number, string> }>();
         const NX = 36;
         const NY = Math.max(8, Math.round((NX * bh) / bw));
         for (let j = 0; j < NY; j++) {
@@ -2035,7 +2039,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
             const id = regions.ids[cj * regions.cols + ci];
             const name = id >= 0 ? regions.names[id] : '';
             if (!name) continue;
-            const a = acc.get(name) ?? { pts: [], sx: 0, sy: 0 };
+            const a = acc.get(name) ?? { pts: [], sx: 0, sy: 0, hier: regions.hierarchy?.[id] ?? {} };
             a.pts.push([px, py]);
             a.sx += px;
             a.sy += py;
@@ -2043,6 +2047,20 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
           }
         }
         const minCells = NX * NY * 0.025;
+        // Pays en capitales s'il y en a plusieurs ; région (1er ordre) quand elle n'est pas
+        // séparée par une limite visible ou qu'une seule zone couvre la feuille (DTM50
+        // § 3.3.6.2.1) : noms dans l'ordre d'importance décroissante.
+        const zonesList = [...acc.values()];
+        const countries = new Set(zonesList.map((z) => z.hier[2]).filter(Boolean));
+        const firstOrder = new Set(zonesList.map((z) => z.hier[4]).filter(Boolean));
+        const single = acc.size === 1;
+        const labelLines = (name: string, hier: Record<number, string>): Array<{ s: string; caps: boolean }> => {
+          const out: Array<{ s: string; caps: boolean }> = [];
+          if (countries.size > 1 && hier[2] && hier[2] !== name) out.push({ s: hier[2].toUpperCase(), caps: true });
+          if ((single || firstOrder.size > 1) && hier[4] && hier[4] !== name) out.push({ s: hier[4].toUpperCase(), caps: true });
+          out.push({ s: countries.size > 1 && hier[2] === name ? name.toUpperCase() : name, caps: false });
+          return out;
+        };
         const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
         // Les plus grandes zones sont nommées d'abord ; un nom qui en chevaucherait un autre est omis.
         for (const [name, a] of [...acc].sort((u, v) => v[1].pts.length - u[1].pts.length)) {
@@ -2051,10 +2069,10 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
           const cy0 = a.sy / a.pts.length;
           // Point de la zone le plus proche de son barycentre (zones en croissant)
           const anchor = a.pts.reduce((b, q) => (Math.hypot(q[0] - cx, q[1] - cy0) < Math.hypot(b[0] - cx, b[1] - cy0) ? q : b));
-          const lines = wrapText(name, 4.6 * fs, bw * 0.9).slice(0, 2);
+          const lines = labelLines(name, a.hier).flatMap((l) => wrapText(l.s, 4.6 * fs, bw * 0.9).slice(0, 2));
           const lh2 = 4.6 * PT_TO_MM * fs + 0.3 * fs;
           // Nom maintenu à l'intérieur du cadre du schéma
-          const half = Math.max(...lines.map((l) => p.w(l, 4.6))) / 2 + 0.6 * fs;
+          const half = Math.max(...lines.map((l) => p.w(l, 4.6, { bold: true }))) / 2 + 0.6 * fs;
           const ax = Math.min(bx + bw - half, Math.max(bx + half, anchor[0]));
           const halfH = (lines.length * lh2) / 2 + 0.4 * fs;
           const ay = Math.min(by + bh - halfH, Math.max(by + halfH, anchor[1]));
@@ -2117,11 +2135,14 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         const north = mtm.north + dLat;
         const toCell = (lon: number, lat: number): MmPt => [gx + ((lon - west) / (3 * dLon)) * 3 * cell, cy + ((north - lat) / (3 * dLat)) * 3 * cell];
         const box = { bx: gx, by: cy, bw: 3 * cell, bh: 3 * cell };
-        drawHydro(p, ctx, toCell, box, 1.2 * fs);
-        for (const f of ctx.data?.boundaries ?? []) {
-          if (f.level !== 2) continue;
+        // Seuls les plus grands cours d'eau de la zone (au moins 40 % du plus long, et 20 km),
+        // en trait fin et clair pour ne pas gêner la lecture des numéros
+        const rivers = ctx.data?.hydro?.rivers ?? [];
+        const longest = rivers.reduce((m, r) => Math.max(m, r.km), 0);
+        drawHydro(p, ctx, toCell, box, 2 * fs, { minRiverKm: Math.max(20, longest * 0.4), lw: 0.12, color: '#8dbbe3' });
+        {
           const st = BOUNDARY_STYLE[2];
-          for (const line of f.lines) {
+          for (const line of ctx.data?.hydro?.frontiers ?? []) {
             for (let k = 1; k < line.length; k++) {
               const c = clipSegment(toCell(line[k - 1][0], line[k - 1][1]), toCell(line[k][0], line[k][1]), box.bx, box.by, box.bx + box.bw, box.by + box.bh);
               if (c) p.prims.push({ k: 'path', pts: [c[0], c[1]], stroke: INK, lw: st.lw * fs, dash: st.dash.map((d) => d * fs) });
