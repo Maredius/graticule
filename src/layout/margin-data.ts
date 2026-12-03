@@ -19,6 +19,16 @@ export interface ElevationGrid {
   max: number;
 }
 
+/** Hydrographie principale (schémas des limites, d'assemblage et guide des altitudes). */
+export interface HydroData {
+  /** Grands cours d'eau (waterway=river), longueur cumulée par nom ≥ 6 km. */
+  rivers: Array<Array<[number, number]>>;
+  /** Plans d'eau et surfaces en eau des grands fleuves (contours fermés). */
+  water: Array<Array<[number, number]>>;
+  /** Trait de côte. */
+  coast: Array<Array<[number, number]>>;
+}
+
 export interface BoundaryFeature {
   level: number;
   name: string;
@@ -44,6 +54,7 @@ export interface MarginData {
   elevation: ElevationGrid | null;
   boundaries: BoundaryFeature[] | null;
   regions?: BoundaryRegions | null;
+  hydro?: HydroData | null;
   /** Parties encore en cours de chargement (indicateur animé au lieu de « indisponible »). */
   loading?: { elevation?: boolean; boundaries?: boolean };
 }
@@ -273,12 +284,13 @@ interface OverpassMember {
 
 interface OverpassElement {
   type: string;
+  id?: number;
   tags?: Record<string, string>;
   members?: OverpassMember[];
 }
 
 /** Réponses Overpass récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
-const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[]; regions: BoundaryRegions | null }> = [];
+const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[]; regions: BoundaryRegions | null; hydro: HydroData }> = [];
 
 /**
  * Limites administratives (niveaux 2, 4, 6) de l'emprise. La requête ne renvoie que les
@@ -290,13 +302,14 @@ export async function loadAdminBoundaries(
   box: LonLatBox,
   signal?: AbortSignal,
   onFeatures?: (features: BoundaryFeature[]) => void,
-): Promise<{ features: BoundaryFeature[]; regions: BoundaryRegions | null } | null> {
+): Promise<{ features: BoundaryFeature[]; regions: BoundaryRegions | null; hydro: HydroData } | null> {
   const hit = boundaryCache.find(
     (c) => c.box.west <= box.west && c.box.east >= box.east && c.box.south <= box.south && c.box.north >= box.north,
   );
-  if (hit) return { features: hit.data, regions: hit.regions };
-  // Zone élargie de 40 % : les petits déplacements de la feuille réutilisent la même réponse.
-  const pad = Math.max(box.east - box.west, box.north - box.south) * 0.4;
+  if (hit) return { features: hit.data, regions: hit.regions, hydro: hit.hydro };
+  // Zone élargie d'une feuille de chaque côté : couvre le schéma d'assemblage (3 × 3 feuilles)
+  // et permet aux petits déplacements de la feuille de réutiliser la même réponse.
+  const pad = Math.max(box.east - box.west, box.north - box.south) * 1.0;
   const s = (box.south - pad).toFixed(5);
   const w = (box.west - pad).toFixed(5);
   const n = (box.north + pad).toFixed(5);
@@ -305,13 +318,53 @@ export async function loadAdminBoundaries(
   const query =
     `[out:json][timeout:25];` +
     `rel["boundary"="administrative"]["admin_level"~"^(2|4|6)$"](${bbox});` +
-    `foreach->.x(.x out tags;way(r.x)(${bbox});out geom;);`;
+    `foreach->.x(.x out tags;way(r.x)(${bbox});out geom;);` +
+    // Hydrographie principale : grands cours d'eau, plans d'eau étendus, trait de côte
+    `make hydro;out;` +
+    `way["waterway"="river"](${bbox});out geom;` +
+    `way["natural"="water"]["water"~"^(lake|reservoir|river|lagoon|basin)$"](if:length()>3000)(${bbox});out geom;` +
+    `way["natural"="coastline"](${bbox});out geom;`;
 
   const answer = await overpassRace<{ elements?: Array<OverpassElement & { geometry?: Array<{ lat: number; lon: number } | null> }> }>(query, signal);
   if (!answer) return null;
   const out: BoundaryFeature[] = [];
   let current: BoundaryFeature | null = null;
+  let inHydro = false;
+  const riverParts = new Map<string, { len: number; lines: Array<Array<[number, number]>> }>();
+  const hydro: HydroData = { rivers: [], water: [], coast: [] };
+  const toLine = (geom: Array<{ lat: number; lon: number } | null>) =>
+    geom.filter((g): g is { lat: number; lon: number } => g !== null).map((g) => [g.lon, g.lat] as [number, number]);
+  const lengthKm = (line: Array<[number, number]>) => {
+    let d = 0;
+    for (let k = 1; k < line.length; k++) {
+      const dx = (line[k][0] - line[k - 1][0]) * 111.32 * Math.cos((line[k][1] * Math.PI) / 180);
+      const dy = (line[k][1] - line[k - 1][1]) * 110.57;
+      d += Math.hypot(dx, dy);
+    }
+    return d;
+  };
   for (const el of answer.json.elements ?? []) {
+    if ((el.type as string) === 'hydro') {
+      inHydro = true;
+      continue;
+    }
+    if (inHydro) {
+      if (el.type !== 'way' || !el.geometry) continue;
+      const line = toLine(el.geometry);
+      if (line.length < 2) continue;
+      if (el.tags?.waterway === 'river') {
+        const key = el.tags?.name || `#${el.id}`;
+        const part = riverParts.get(key) ?? { len: 0, lines: [] };
+        part.len += lengthKm(line);
+        part.lines.push(line);
+        riverParts.set(key, part);
+      } else if (el.tags?.natural === 'coastline') {
+        hydro.coast.push(line);
+      } else {
+        hydro.water.push(line);
+      }
+      continue;
+    }
     if (el.type === 'relation') {
       const level = parseInt(el.tags?.admin_level ?? '', 10);
       current = Number.isFinite(level)
@@ -332,6 +385,8 @@ export async function loadAdminBoundaries(
     }
     if (cur.length > 1) current.lines.push(cur);
   }
+  // Cours d'eau trop courts pour figurer dans les schémas (< 125 mm au 1:50 000, soit ~6 km)
+  for (const part of riverParts.values()) if (part.len >= 6) hydro.rivers.push(...part.lines);
   onFeatures?.(out);
   const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
   let regions: BoundaryRegions | null = null;
@@ -340,9 +395,9 @@ export async function loadAdminBoundaries(
   } catch {
     regions = null;
   }
-  boundaryCache.unshift({ box: padded, data: out, regions });
+  boundaryCache.unshift({ box: padded, data: out, regions, hydro });
   boundaryCache.length = Math.min(boundaryCache.length, 8);
-  return { features: out, regions };
+  return { features: out, regions, hydro };
 }
 
 /** Découpe l'emprise en zones (remplissage 4-connexe) séparées par les limites rasterisées. */
@@ -353,8 +408,8 @@ function buildRegions(features: BoundaryFeature[], box: LonLatBox): {
   ids: Int16Array;
   seeds: Array<[number, number]>;
 } {
-  const cols = 120;
-  const rows = 120;
+  const cols = 180;
+  const rows = 180;
   const ids = new Int16Array(cols * rows).fill(-2);
   const toCell = (lon: number, lat: number): [number, number] => [
     Math.floor(((lon - box.west) / (box.east - box.west)) * cols),
@@ -501,6 +556,7 @@ interface PartState<T> {
 interface BoundaryValue {
   features: BoundaryFeature[];
   regions: BoundaryRegions | null;
+  hydro?: HydroData | null;
 }
 
 /**
@@ -555,6 +611,7 @@ export function getCachedMarginData(
     elevation: e?.value ?? null,
     boundaries: b?.value?.features ?? null,
     regions: b?.value?.regions ?? null,
+    hydro: b?.value?.hydro ?? null,
     loading: {
       elevation: want.elevation && isLoading(e),
       boundaries: want.boundaries && isLoading(b),

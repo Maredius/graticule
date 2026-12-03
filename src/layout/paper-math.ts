@@ -95,7 +95,7 @@ export function getPaperSizeMm(
  */
 const MILITARY_MARGINS_MM = { top: 21, right: 14, bottom: 60, left: 14 } as const;
 /** Bande inférieure plus haute pour les feuilles MTM (format libre, habillage complet). */
-const MTM_BOTTOM_MM = 72;
+const MTM_BOTTOM_MM = 96;
 
 export function getSheetMarginsMm(
   format: PaperFormat,
