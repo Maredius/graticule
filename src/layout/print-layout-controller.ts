@@ -2385,7 +2385,7 @@ export class PrintLayoutController {
     if (want.elevation || want.boundaries) {
       const dataKey = marginDataKey(sheetExtent, projection.code, want);
       data = getCachedMarginData(dataKey, want);
-      if (data.loading?.elevation || data.loading?.boundaries) {
+      if (data.loading?.elevation || data.loading?.boundaries || data.loading?.hydro) {
         // Mise à jour dynamique : aucune donnée de l'emprise précédente n'est réaffichée ;
         // un indicateur animé s'affiche jusqu'au rééchantillonnage de la nouvelle emprise.
         this.scheduleMarginDataLoad(dataKey, transforms, metrics, want);
