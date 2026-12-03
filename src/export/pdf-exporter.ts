@@ -10,7 +10,6 @@ import Circle from 'ol/geom/Circle.js';
 import type { Extent } from 'ol/extent.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
 import type BaseLayer from 'ol/layer/Base.js';
-import type VectorTileLayer from 'ol/layer/VectorTile.js';
 import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
 import type { BasemapId, PrintLayoutConfig, SheetGeometry } from '../types.ts';
@@ -19,6 +18,7 @@ import {
   createExportBasemapLayer,
   createExportPlanIgnVectorLayer,
   createDtm50Basemap,
+  dtm50MainLayer,
   type ExportTileStats,
 } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
@@ -672,7 +672,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       onTileProgress: onExportTileProgress,
     });
     exportBasemapLayer = dtm50Layer;
-    const firstDtm50 = dtm50Layer.getLayers().item(1) as VectorTileLayer;
+    const firstDtm50 = dtm50MainLayer(dtm50Layer);
     tileGrid = firstDtm50.getSource()?.getTileGrid() ?? null;
   } else if (useVector) {
     onProgress?.(3, 'Chargement du style Plan IGN vectoriel…');
