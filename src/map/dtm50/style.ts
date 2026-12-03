@@ -195,7 +195,7 @@ const Z = {
 
 const FONT_FAMILY = '"Graticule Condensed", "Roboto Condensed", "Arial Narrow", sans-serif';
 
-interface Ctx {
+export interface Ctx {
   k: number;
   pr: number;
   s: number;
@@ -213,7 +213,7 @@ function dash(ctx: Ctx, pattern?: number[]): number[] | undefined {
   return pattern?.map((d) => Math.max(0.5, mm(d) * ctx.k));
 }
 
-function line(
+export function line(
   ctx: Ctx,
   color: string,
   wMm: number,
@@ -321,7 +321,7 @@ type MarkKind =
   | 'image'
   | 'bridgeEnds';
 
-interface MarkSpec {
+export interface MarkSpec {
   kind: MarkKind;
   color: string;
   /** Pas entre deux marques (mm). */
@@ -502,7 +502,7 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
   };
 }
 
-function marks(ctx: Ctx, spec: MarkSpec, zIndex: number): Style {
+export function marks(ctx: Ctx, spec: MarkSpec, zIndex: number): Style {
   return new Style({ zIndex, renderer: marksRenderer(ctx, spec) });
 }
 
