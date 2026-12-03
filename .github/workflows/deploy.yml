@@ -52,7 +52,9 @@ jobs:
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
         run: |
           curl -fsSL https://rclone.org/install.sh | sudo bash
-          rclone sync ./dist "SCW:${{ secrets.SCW_BUCKET }}" --progress
+          # Les tuiles des cultures et des haies (tiles/, workflow agri-tiles.yml) ne sont pas
+          # dans dist : elles sont exclues de la synchro, qui les effacerait sinon.
+          rclone sync ./dist "SCW:${{ secrets.SCW_BUCKET }}" --exclude "/tiles/**" --progress
 
       # Purge complète du cache Edge Services après chaque mise en ligne : la nouvelle
       # version (index.html notamment) est servie immédiatement, sans purge manuelle.

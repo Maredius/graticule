@@ -77,7 +77,7 @@ Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châtea
 
 Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison.
 
-Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agricoles. Les parcelles du Registre parcellaire graphique (RPG, dernier millésime) sont lues sur le service WFS de la Géoplateforme, par dalles de 4 km, jusqu'au 1:110 000, et rattachées à un objet DTM50 par leur code de culture ou, à défaut, leur groupe de cultures :
+Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agricoles. Les parcelles du Registre parcellaire graphique (RPG, dernier millésime) sont affichées jusqu'au 1:110 000 (voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies) pour leur chargement) et rattachées à un objet DTM50 par leur code de culture ou, à défaut, leur groupe de cultures :
 
 | Objet DTM50 | Symbole | Parcelles du RPG |
 | --- | --- | --- |
@@ -91,7 +91,22 @@ Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agrico
 
 Les surfaces non agricoles déclarées au RPG (bordures, bandes tampons, surfaces boisées, marais salants…) ne sont pas représentées : la BD TOPO du Plan IGN les décrit déjà. Les parcelles sont dessinées sans contour, sous la zone bâtie, la végétation, l'eau et les routes du Plan IGN, et deux parcelles voisines de même culture se fondent en une seule surface (règle FRO_001). Une écriture n'est posée que sur une surface d'au moins 144 mm² sur la carte (LPO_008).
 
-Haies (Hedgerow EA020, PO_0146) : les haies de la BD HAIE de l'IGN sont lues sur le même service WFS (`HAIES.BOCAGES:haie`), par dalles de 4 km, jusqu'au 1:110 000. Elles sont dessinées en ligne vert 362 de 0,15 mm, avec un trait P00235 de 0,35 mm, épais de 0,45 mm, centré perpendiculairement à 1 mm de l'origine, puis tous les 2 mm. Une haie de moins de 2 mm sur la carte (100 m au 1:50 000) n'est pas représentée. Les haies passent sous la zone bâtie (SPO_052), les forêts et l'eau du Plan IGN.
+Haies (Hedgerow EA020, PO_0146) : les haies de la BD HAIE de l'IGN sont affichées jusqu'au 1:110 000, chargées de la même façon que les cultures. Elles sont dessinées en ligne vert 362 de 0,15 mm, avec un trait P00235 de 0,35 mm, épais de 0,45 mm, centré perpendiculairement à 1 mm de l'origine, puis tous les 2 mm. Une haie de moins de 2 mm sur la carte (100 m au 1:50 000) n'est pas représentée. Les haies passent sous la zone bâtie (SPO_052), les forêts et l'eau du Plan IGN.
+
+#### Tuiles des cultures et des haies
+
+Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même en deux fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles` et `tiles/haies.pmtiles`, posés dans le bucket à côté du site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
+
+Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local, bucket pas encore garni) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent.
+
+Les fichiers sont fabriqués par le workflow [`agri-tiles.yml`](.github/workflows/agri-tiles.yml), à lancer à la main (*Actions* → *Build agri tiles* → *Run workflow*) quand un nouveau millésime paraît (le RPG une fois par an) :
+
+1. le script [`scripts/agri-tiles.py`](scripts/agri-tiles.py) liste les téléchargements de la Géoplateforme et garde la dernière édition GeoPackage de chaque zone (régions et départements d'outre-mer pour le RPG, France métropolitaine pour la BD HAIE) ;
+2. chaque archive est téléchargée, décompressée et convertie en FlatGeobuf WGS 84 avec les seuls attributs utiles (`ogr2ogr`), puis effacée, une zone après l'autre ;
+3. [tippecanoe](https://github.com/felt/tippecanoe) 2.79 découpe le tout, sans supprimer d'objet (`--no-tile-size-limit`, `--no-feature-limit`) et sans simplifier les sommets partagés par deux parcelles (`--no-simplification-of-shared-nodes`) ;
+4. les fichiers sont copiés dans le bucket, sous `tiles/`, le cache Edge Services est purgé, puis le workflow vérifie que le site répond bien aux requêtes partielles (code 206 et en-tête `PMTiles`) ; il échoue sinon.
+
+Options du lancement : `only` (`rpg` ou `haies`, pour un seul jeu), `zones` (ex. `R75`, pour un essai sur une région), `upload` (décoché : les fichiers sont gardés trois jours en artefact du workflow, sans toucher au bucket). En local : `python3 scripts/agri-tiles.py public/tiles --zones R75`, ou `--from-files rpg=a.gpkg haies=b.gpkg` à partir de GeoPackage déjà téléchargés (outils requis : `curl`, `7z`, GDAL, tippecanoe). Le dossier `public/tiles/` est ignoré par Git.
 
 Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. La liste est mise à jour automatiquement : le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi), et la mise en ligne du site, relancée chaque jeudi matin, télécharge celui du cycle en vigueur (voir [Déploiement](#déploiement)). Le fichier `public/dtm50/obstacles-sia.json` du dépôt sert de repli ; il se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
@@ -194,7 +209,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 
 | Service | Usage | Remarques |
 | --- | --- | --- |
-| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), simili DTM50, orthophotographies, cultures et haies du simili DTM50 (RPG, BD HAIE) | TMS vectoriel, WMTS et WFS publics, sans clé. Le RPG (`RPG.LATEST:parcelles_graphiques`) et la BD HAIE (`HAIES.BOCAGES:haie`) sont interrogés en WFS, par pages de 5 000 objets. |
+| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), simili DTM50, orthophotographies, cultures et haies du simili DTM50 (RPG, BD HAIE) | TMS vectoriel, WMTS et WFS publics, sans clé. Le RPG et la BD HAIE sont servis par le site en PMTiles, fabriqués depuis le [service de téléchargement](https://data.geopf.fr/telechargement/capabilities) ; le WFS sert de repli. |
 | [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux du simili DTM50 | Fichier des obstacles de l'eAIP (ENR 5.4), téléchargé au déploiement et servi avec le site : le navigateur n'interroge pas le SIA. Licence ouverte du SIA : source et date de mise à jour citées. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
@@ -325,7 +340,7 @@ Chaque modification de la branche `main` déclenche le workflow GitHub Actions [
 
 1. téléchargement du fichier d'obstacles du SIA du cycle en vigueur et conversion (`scripts/sia-obstacles.py --fetch`) ; en cas d'échec, le fichier du dépôt est gardé et un avertissement apparaît dans le journal ;
 2. installation des dépendances (`npm ci`) et build (`npm run build`) ;
-3. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone` ;
+3. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone`, sauf le préfixe `tiles/` (tuiles des cultures et des haies, fabriquées à part : voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies)) ;
 4. purge complète du cache **Edge Services** (si configuré), pour que la nouvelle version soit servie immédiatement.
 
 Secrets GitHub nécessaires :

@@ -23,6 +23,7 @@ import {
 } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
+import { loadAgriTilesStatus } from '../map/dtm50/agri-tiles.ts';
 import { extractStyleProps } from '../map/styles.ts';
 import { getFeatureCentroid } from '../map/geometry-utils.ts';
 import {
@@ -663,7 +664,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     // Simili DTM50 : symboles en millimètres papier, rendus au facteur de détail de l'export.
     // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
     onProgress?.(3, 'Préparation de la symbologie simili DTM50…');
-    await Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles()]);
+    // Cultures et haies : tuiles PMTiles ou WFS, choisi avant de créer le fond.
+    await Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus()]);
     const centerLat = toLonLat(sheetCenter3857)[1];
     const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
     const dtm50Layer = createDtm50Basemap({

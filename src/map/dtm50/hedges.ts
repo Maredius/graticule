@@ -15,14 +15,13 @@
 
 import type Feature from 'ol/Feature.js';
 import type Geometry from 'ol/geom/Geometry.js';
-import type LineString from 'ol/geom/LineString.js';
-import type MultiLineString from 'ol/geom/MultiLineString.js';
 import type Style from 'ol/style/Style.js';
 import type { StyleFunction } from 'ol/style/Style.js';
 import type VectorSource from 'ol/source/Vector.js';
 import { DTM50, mm } from './palette.ts';
 import { dtm50RenderContext, line, marks, type Dtm50StyleOptions } from './style.ts';
 import { createWfsCellSource, type WfsLoadStats } from './wfs.ts';
+import { featureLength } from './measure.ts';
 
 /** Couche WFS de la BD HAIE (Géoplateforme). */
 export const HEDGES_TYPENAME = 'HAIES.BOCAGES:haie';
@@ -51,14 +50,6 @@ export function createHedgeSource(onProgress?: (stats: WfsLoadStats) => void): V
   });
 }
 
-function lengthOf(geometry: Geometry | undefined): number {
-  if (!geometry) return 0;
-  const type = geometry.getType();
-  if (type === 'LineString') return (geometry as LineString).getLength();
-  if (type === 'MultiLineString') return (geometry as MultiLineString).getLineStrings().reduce((a, l) => a + l.getLength(), 0);
-  return 0;
-}
-
 /** Fonction de style de la couche des haies. */
 export function createHedgeStyleFunction(
   options: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
@@ -68,7 +59,7 @@ export function createHedgeStyleFunction(
   return (feature, resolution) => {
     const ctx = dtm50RenderContext(options, resolution);
     if (ctx.s > HEDGES_MAX_SCALE) return undefined;
-    if (lengthOf(feature.getGeometry() as Geometry | undefined) < mm(MIN_LENGTH_MM) * ctx.k * resolution) return undefined;
+    if (featureLength(feature) < mm(MIN_LENGTH_MM) * ctx.k * resolution) return undefined;
     const key = `${ctx.k}|${ctx.pr}|${ctx.s}`;
     if (key !== cacheKey) {
       cacheKey = key;
