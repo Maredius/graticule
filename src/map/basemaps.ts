@@ -18,6 +18,7 @@ import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
+import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import LayerGroup from 'ol/layer/Group.js';
 import VectorLayer from 'ol/layer/Vector.js';
 import VectorSource from 'ol/source/Vector.js';
@@ -29,7 +30,7 @@ import type Projection from 'ol/proj/Projection.js';
 export const BASEMAP_ATTRIBUTIONS_TEXT: Record<BasemapId, string> = {
   osm: '© Contributeurs OpenStreetMap (ODbL)',
   'ign-plan-vecteur': '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles)',
-  dtm50: '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles) ; symbologie simili DTM50',
+  dtm50: '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; RPG, ASP) ; symbologie simili DTM50',
   'ign-plan': '© IGN — Géoplateforme (Plan IGN v2)',
   'ign-ortho': '© IGN — Géoplateforme (BD ORTHO®)',
 };
@@ -314,13 +315,17 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const buildingsMaxResolution = DTM50_BUILDINGS_MAX_SCALE / scaleDenominator(1);
   const buildingsActive = (resolution: number) => resolution <= buildingsMaxResolution;
 
+  const cropsMaxResolution = CROPS_MAX_SCALE / scaleDenominator(1);
+  const cropsActive = (resolution: number) => resolution <= cropsMaxResolution;
+
   const mainStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const buildingStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  let cropStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const report = () =>
     options.onTileProgress?.({
-      requested: mainStats.requested + buildingStats.requested,
-      settled: mainStats.settled + buildingStats.settled,
-      failed: mainStats.failed + buildingStats.failed,
+      requested: mainStats.requested + buildingStats.requested + cropStats.requested,
+      settled: mainStats.settled + buildingStats.settled + cropStats.settled,
+      failed: mainStats.failed + buildingStats.failed + cropStats.failed,
     });
 
   const mainSource = createDtm50Source({
@@ -360,7 +365,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       role,
       buildingsBelow: role === 'mainBelow' || role === 'mainAbove' ? buildingsActive : undefined,
     });
-  const buildingsLayer = (role: Dtm50StyleRole, background?: string) =>
+  const buildingsLayer = (role: Dtm50StyleRole, background?: string | ((resolution: number) => string)) =>
     new VectorTileLayer({
       source: buildingsSource,
       declutter: true,
@@ -382,9 +387,29 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // Ordre du catalogue, les deux niveaux de tuiles mêlés (chaque couche se dessine en entier
   // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
   // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
+  // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond.
+  const cropSource = createCropSource(
+    exportMode
+      ? (stats) => {
+          cropStats = { ...stats };
+          report();
+        }
+      : undefined,
+  );
+  const cropLayer = new VectorLayer({
+    source: cropSource,
+    declutter: true,
+    background: '#ffffff',
+    maxResolution: cropsMaxResolution * 1.0001,
+    renderBuffer: 60,
+    updateWhileInteracting: false,
+    style: createCropStyleFunction({ pixelRatio, scaleDenominator, loupe: options.loupe }),
+  });
   const layers = [
-    // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés.
-    buildingsLayer('zones', '#ffffff'),
+    cropLayer,
+    // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés (par les
+    // cultures, en dessous, quand elles le sont).
+    buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff')),
     mainLayer('mainBelow', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff')),
     buildingsLayer('buildings'),
     mainLayer('mainAbove'),

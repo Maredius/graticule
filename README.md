@@ -75,7 +75,21 @@ Bâtiments : au niveau de tuiles du 1:50 000, le Plan IGN ne garde que les gros 
 
 Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châteaux, forts et ruines, aérodromes, écluses et barrages, gares, sites militaires, centrales, phares) ; écoles, maisons de retraite, gymnases, services administratifs ou de secours ne le sont pas. Les gendarmeries sont signalées par l'écriture descriptive « gendarmerie » (en toutes lettres, sans le nom de la brigade). Les traits d'extrémité des ponts ne sont dessinés qu'aux extrémités libres d'un ouvrage d'au moins 40 m, même quand l'IGN le découpe en plusieurs tronçons.
 
-Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison. Haies et cultures (RPG) ne sont pas encore intégrées.
+Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison. Les haies ne sont pas encore intégrées.
+
+Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agricoles. Les parcelles du Registre parcellaire graphique (RPG, dernier millésime) sont lues sur le service WFS de la Géoplateforme, par dalles de 4 km, jusqu'au 1:110 000, et rattachées à un objet DTM50 par leur code de culture ou, à défaut, leur groupe de cultures :
+
+| Objet DTM50 | Symbole | Parcelles du RPG |
+| --- | --- | --- |
+| Terre cultivée (EA010, PO_7003) | trame brun 1815 à 7 % + points verts de 0,2 mm (A00060 + A00118) | céréales, oléagineux, protéagineux, fourrages, prairies temporaires, gel, légumes et fleurs, cultures industrielles |
+| Prairie (EB010, PO_2422) | touffes d'herbe (A00126) | prairies permanentes, estives et landes |
+| Verger (EA040), pépinière (EA030) | A00028 | vergers, fruits à coque, oliviers, petits fruits, truffières ; pépinières (écriture « pépinière ») |
+| Vigne (EA050), houblonnière (EA055) | A00029 | vignes ; houblon (écriture « houblon ») |
+| Rizière (BH135) | motif cyan A00019 | riz |
+| Canne à sucre (EC010) | A00050 | canne à sucre |
+| Serre (AJ110) | trame vert 362 à 42 %, hachures A00124, contour noir | cultures sous serre hors sol |
+
+Les surfaces non agricoles déclarées au RPG (bordures, bandes tampons, surfaces boisées, marais salants…) ne sont pas représentées : la BD TOPO du Plan IGN les décrit déjà. Les parcelles sont dessinées sans contour, sous la zone bâtie, la végétation, l'eau et les routes du Plan IGN, et deux parcelles voisines de même culture se fondent en une seule surface (règle FRO_001). Une écriture n'est posée que sur une surface d'au moins 144 mm² sur la carte (LPO_008).
 
 Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. La liste est mise à jour automatiquement : le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi), et la mise en ligne du site, relancée chaque jeudi matin, télécharge celui du cycle en vigueur (voir [Déploiement](#déploiement)). Le fichier `public/dtm50/obstacles-sia.json` du dépôt sert de repli ; il se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
@@ -178,7 +192,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 
 | Service | Usage | Remarques |
 | --- | --- | --- |
-| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), simili DTM50, orthophotographies | TMS vectoriel et WMTS publics, sans clé. |
+| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), simili DTM50, orthophotographies, cultures du simili DTM50 (RPG) | TMS vectoriel, WMTS et WFS publics, sans clé. Le RPG est interrogé en WFS (`RPG.LATEST:parcelles_graphiques`), par pages de 5 000 parcelles. |
 | [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux du simili DTM50 | Fichier des obstacles de l'eAIP (ENR 5.4), téléchargé au déploiement et servi avec le site : le navigateur n'interroge pas le SIA. Licence ouverte du SIA : source et date de mise à jour citées. |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
@@ -196,7 +210,8 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 - **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
 - **Simili DTM50** : rendu vérifié sur des tuiles réelles du Plan IGN et sur des feuilles exportées ; écarts connus au catalogue :
   - pas de légende des symboles DTM50 dans la marge (seule la légende des objets dessinés), pas de glossaire des abréviations ;
-  - haies et cultures absentes (données hors Plan IGN) ;
+  - haies absentes (données hors Plan IGN) ;
+  - cultures : le RPG ne couvre que les parcelles déclarées à la PAC, et ne dit ni l'irrigation permanente (PO_7005) ni les terrasses ; une parcelle est écrite d'après sa propre surface, sans la fusionner d'abord avec ses voisines ;
   - pas de déplacement des symboles (une croix d'église peut chevaucher une rue) ni des cotes (une cote qui gêne une écriture est effacée) ;
   - cotes des courbes posées le long de la courbe, sans la règle « tête vers l'amont » ;
   - symbole des rues repris de la figure 1 du catalogue, faute de l'annexe A ; règles détaillées par objet (annexes A et J) non vérifiées ;
