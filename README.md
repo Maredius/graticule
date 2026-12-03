@@ -157,6 +157,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données té
 
 - Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
 - Nom de fichier explicite : titre, feuille, échelle, date, heure et résolution (ex. `carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf`).
+- **Tuiles vectorielles fiabilisées** : chaque tuile vectorielle (Plan IGN, simili DTM50) est relancée jusqu'à trois fois (délai de 10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. À l'export, une tuile toujours indisponible laisse une zone blanche au lieu d'être remplacée par une tuile d'un autre niveau (traits épaissis, détails manquants), et l'alerte de fin d'export indique combien de tuiles manquent.
 - **Fond adapté à l'échelle** : le fond est chargé au niveau où un pixel mesure environ 0,28 mm sur le papier (comme à l'écran), si bien que textes et symboles gardent leur taille de lecture. Le Plan IGN vectoriel est ensuite dessiné directement à la résolution d'export (textes nets) ; les fonds en images (orthophotos, OSM, Plan IGN v2) sont agrandis et restent limités par leur résolution d'origine.
 - Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue, 3 min au plus) : pas de mélange de niveaux de zoom dans le PDF.
 - Fond de carte rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon) puis compressés en JPEG, et PDF assemblé dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.

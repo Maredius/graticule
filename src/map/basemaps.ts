@@ -8,6 +8,10 @@ import type ImageTile from 'ol/ImageTile.js';
 import TileState from 'ol/TileState.js';
 import MVT from 'ol/format/MVT.js';
 import { createXYZ } from 'ol/tilegrid.js';
+import type OlVectorTile from 'ol/VectorTile.js';
+import type FeatureFormat from 'ol/format/Feature.js';
+import type { FeatureLike } from 'ol/Feature.js';
+import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
 import { createDtm50StyleFunction } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
@@ -65,7 +69,9 @@ export interface PlanIgnVectorLayer {
  * dessinés par le navigateur à la résolution de l'écran ou de l'export. Les textes restent nets
  * quelle que soit la résolution (au contraire des tuiles images, agrandies à l'impression).
  */
-export function createPlanIgnVectorLayer(options: { visible?: boolean } = {}): PlanIgnVectorLayer {
+export function createPlanIgnVectorLayer(
+  options: { visible?: boolean; onRetry?: () => void; onFinalFailure?: () => void } = {},
+): PlanIgnVectorLayer {
   const layer = new VectorTileLayer({
     declutter: true,
     visible: options.visible ?? true,
@@ -75,6 +81,14 @@ export function createPlanIgnVectorLayer(options: { visible?: boolean } = {}): P
     const source = layer.getSource() as VectorTileSource | null;
     if (!source) throw new Error('Source du Plan IGN vectoriel indisponible.');
     source.setAttributions(IGN_ATTRIBUTION_HTML);
+    // Même format que celui créé par ol-mapbox-style (nom de couche dans « mvt:layer »).
+    source.setTileLoadFunction(
+      retryingVectorTileLoad(
+        new MVT({ layerName: 'mvt:layer' }),
+        () => options.onRetry?.(),
+        options.onFinalFailure,
+      ),
+    );
     return source;
   });
   // Évite une erreur « promesse non gérée » si personne n'attend la couche (fond non affiché).
@@ -87,7 +101,13 @@ export function createExportPlanIgnVectorLayer(
   onTileProgress?: (stats: ExportTileStats) => void,
 ): PlanIgnVectorLayer {
   const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
-  const vector = createPlanIgnVectorLayer({ visible: true });
+  const vector = createPlanIgnVectorLayer({
+    visible: true,
+    onRetry: () => onTileProgress?.({ ...stats }),
+    onFinalFailure: () => {
+      stats.failed += 1;
+    },
+  });
   const ready = vector.ready.then((source) => {
     source.on('tileloadstart', () => {
       stats.requested += 1;
@@ -105,6 +125,64 @@ export function createExportPlanIgnVectorLayer(
     return source;
   });
   return { layer: vector.layer, ready };
+}
+
+const VECTOR_TILE_TIMEOUT_MS = 10000;
+const VECTOR_TILE_RETRY_DELAYS_MS = [500, 1500, 3000];
+
+/**
+ * Chargement des tuiles vectorielles avec relances : délai de 10 s par essai, puis nouveaux
+ * essais après 0,5, 1,5 et 3 s sur erreur réseau, 429 ou 5xx. Une tuile absente (204, 404)
+ * est une tuile vide, pas une erreur. `onRetry` signale chaque relance (l'export y voit une
+ * activité et n'abandonne pas l'attente du bloc).
+ */
+export function retryingVectorTileLoad(
+  format: FeatureFormat<FeatureLike>,
+  onRetry?: () => void,
+  /**
+   * Export : une tuile définitivement en échec devient une tuile vide (zone blanche) au lieu
+   * d'une erreur. OpenLayers comble sinon le trou avec une tuile d'un autre niveau, dessinée à
+   * une autre résolution (traits épaissis, détails manquants).
+   */
+  onFinalFailure?: () => void,
+): LoadFunction {
+  return (tile, url) => {
+    const vt = tile as OlVectorTile<FeatureLike>;
+    vt.setLoader((extent, _resolution, projection) => {
+      void (async () => {
+        for (let attempt = 0; attempt <= VECTOR_TILE_RETRY_DELAYS_MS.length; attempt++) {
+          const ctrl = new AbortController();
+          const timer = window.setTimeout(() => ctrl.abort(), VECTOR_TILE_TIMEOUT_MS);
+          try {
+            const res = await fetch(url, { mode: 'cors', signal: ctrl.signal });
+            if (res.ok || res.status === 204 || res.status === 404) {
+              const buf = res.status === 404 || res.status === 204 ? new ArrayBuffer(0) : await res.arrayBuffer();
+              const features = buf.byteLength
+                ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
+                : [];
+              vt.setFeatures(features);
+              return;
+            }
+            if (res.status !== 429 && res.status < 500) break;
+          } catch {
+            // Erreur réseau ou délai dépassé : nouvel essai.
+          } finally {
+            window.clearTimeout(timer);
+          }
+          if (attempt < VECTOR_TILE_RETRY_DELAYS_MS.length) {
+            onRetry?.();
+            await new Promise((resolve) => window.setTimeout(resolve, VECTOR_TILE_RETRY_DELAYS_MS[attempt]));
+          }
+        }
+        if (onFinalFailure) {
+          onFinalFailure();
+          vt.setFeatures([]);
+        } else {
+          vt.onError();
+        }
+      })();
+    });
+  };
 }
 
 /** Tuiles vectorielles du Plan IGN (Géoplateforme), données brutes sans style. */
@@ -142,29 +220,39 @@ export function createDtm50Layer(options: Dtm50LayerOptions = {}): VectorTileLay
     options.scaleDenominator ??
     ((resolution: number) => scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180)));
   const pixelRatio = options.pixelRatio ?? (() => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
+  const format = new MVT();
+  const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  const report = () => options.onTileProgress?.({ ...stats });
   const source = new VectorTileSource({
-    format: new MVT(),
+    format,
     url: PLAN_IGN_TILES_URL,
     tileGrid: createXYZ({ maxZoom: 18, tileSize: 256 }),
     attributions: IGN_ATTRIBUTION_HTML,
     zDirection: 0,
     transition: 0,
+    tileLoadFunction: retryingVectorTileLoad(
+      format,
+      report,
+      options.onTileProgress
+        ? () => {
+            stats.failed += 1;
+          }
+        : undefined,
+    ),
   });
   if (options.onTileProgress) {
-    const stats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
-    const cb = options.onTileProgress;
     source.on('tileloadstart', () => {
       stats.requested += 1;
-      cb({ ...stats });
+      report();
     });
     source.on('tileloadend', () => {
       stats.settled += 1;
-      cb({ ...stats });
+      report();
     });
     source.on('tileloaderror', () => {
       stats.settled += 1;
       stats.failed += 1;
-      cb({ ...stats });
+      report();
     });
   }
   const layer = new VectorTileLayer({

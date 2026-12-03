@@ -2505,7 +2505,10 @@ export class PrintLayoutController {
       });
 
       if (result.failedTiles > 0 && warningAlert && warningText) {
-        warningText.textContent = `${result.failedTiles} tuile(s) haute résolution indisponible(s) sur le serveur : remplacée(s) par le niveau de secours.`;
+        warningText.textContent =
+          this.currentBasemap === 'dtm50' || this.currentBasemap === 'ign-plan-vecteur'
+            ? `${result.failedTiles} tuile(s) vectorielle(s) indisponible(s) malgré les relances : zone(s) laissée(s) en blanc. Relancez l'export.`
+            : `${result.failedTiles} tuile(s) haute résolution indisponible(s) sur le serveur : remplacée(s) par le niveau de secours.`;
         warningAlert.hidden = false;
       } else if (
         result.estimatedTiles > MAX_EXPORT_TILES_WARNING &&
