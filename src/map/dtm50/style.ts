@@ -23,6 +23,8 @@ import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 import {
+  BRIDGE_INFO,
+  type BridgeInfo,
   CHRISTIAN_BUILDINGS,
   IN_BUILT_UP,
   LANDMARK_BUILDINGS,
@@ -50,6 +52,12 @@ export interface Dtm50StyleOptions {
   /** Couche `main` : vrai quand la couche des bâtiments est affichée sous elle. */
   buildingsBelow?: (resolution: number) => boolean;
 }
+
+/** Longueur au sol en dessous de laquelle un pont n'a pas de traits d'extrémité. */
+const MIN_BRIDGE_LENGTH_M = 40;
+
+/** Distance minimale (mm sur la carte) entre deux cartouches du même numéro de route. */
+const ROUTE_MARKER_SPACING_MM = 80;
 
 /** Agrandissement maximal de l'effet loupe (1:6 250 pour une carte au 1:50 000). */
 export const DTM50_LOUPE_MAX = 8;
@@ -265,12 +273,14 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
       // Quatre traits de 0,75 mm à 45° vers l'extérieur, aux extrémités du tablier (PO_2376).
       const hw = (spec.halfWidth ?? 0.5) * f;
       const len = spec.length * f;
-      for (const pts of lines) {
-        if (pts.length < 2) continue;
-        const ends: [number[], number[], number][] = [
-          [pts[0], pts[1], -1],
-          [pts[pts.length - 1], pts[pts.length - 2], -1],
-        ];
+      const info = state.feature?.get(BRIDGE_INFO) as BridgeInfo | undefined;
+      lines.forEach((pts, part) => {
+        if (pts.length < 2) return;
+        // Très petits ouvrages (sous 40 m) : pas de traits d'extrémité.
+        if (info && (info.length[part] ?? Infinity) < MIN_BRIDGE_LENGTH_M) return;
+        const ends: [number[], number[]][] = [];
+        if (!info || info.free[2 * part] !== false) ends.push([pts[0], pts[1]]);
+        if (!info || info.free[2 * part + 1] !== false) ends.push([pts[pts.length - 1], pts[pts.length - 2]]);
         for (const [p, q] of ends) {
           const d = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
           const ux = (p[0] - q[0]) / d;
@@ -286,7 +296,7 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
             g.stroke();
           }
         }
-      }
+      });
       g.restore();
       return;
     }
@@ -1183,10 +1193,7 @@ function labelDef(layer: string, typo: string, symbo: string): LabelDef | null {
       if (/^AER(OPORT|ODROME)/.test(typo) || symbo === 'AEROPORT' || symbo === 'AERODROME') {
         return { size: 7, color: DTM50.blue072, maxScale: 400_000 };
       }
-      if (['religieux', 'divers_bati', 'station', 'zai', 'BAT_ACTIVITE', 'BAT_FORTIF', 'BAT_VILLAGE_DETRUIT', 'PHARE', 'BARRAGE_PONC'].includes(typo)) {
-        return { size: 6, color: DTM50.black, maxScale: 60_000 };
-      }
-      return null;
+      return { size: 6, color: DTM50.black, maxScale: 60_000 };
     default:
       return null;
   }
@@ -1201,14 +1208,36 @@ function textOf(feature: FeatureLike): string {
   return String(raw).trim();
 }
 
+/**
+ * Noms d'édifices et d'emprises : seuls les noms utiles au terrain sont gardés (catalogue,
+ * § 2.2.1 : bâtiments importants par leur intérêt militaire, culturel ou leur aspect).
+ * Écoles, maisons de retraite, gymnases, services administratifs… ne sont pas écrits.
+ */
+const USEFUL_SITE_SYMBO = new Set(['CHATEAU', 'CHATEAU_FORT', 'PHARE', 'CENTRALE_ELECTRIQUE', 'AERODROME', 'AEROPORT', 'AEROGARE']);
+const USEFUL_SITE_TYPO = new Set(['BAT_FORTIF', 'BAT_VILLAGE_DETRUIT', 'PHARE', 'BARRAGE_PONC']);
+const USEFUL_SITE_NAME =
+  /^(ch[âa]teau|fort|citadelle|ruines?|abbaye|prieur[ée]|commanderie|[ée]cluse|barrage|gare(?! routi)|camp|caserne(?! (des |de )?pompiers)|quartier militaire|base a[ée]rienne|a[ée]ro(drome|port)|terrain militaire|champ de tir|d[ée]p[ôo]t de munitions|centrale|poste de transformation|phare)\b/i;
+
+function isUsefulSiteName(typo: string, symbo: string, text: string): boolean {
+  if (USEFUL_SITE_SYMBO.has(symbo) || USEFUL_SITE_TYPO.has(typo)) return true;
+  return USEFUL_SITE_NAME.test(text);
+}
+
 /** Style d'écriture d'un objet toponymique (ou `null`). */
-function labelStyle(ctx: Ctx, layer: string, feature: FeatureLike): Style | null {
+function labelStyle(
+  ctx: Ctx,
+  layer: string,
+  feature: FeatureLike,
+  acceptMarker: (text: string, feature: FeatureLike) => boolean,
+): Style | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
   const def = labelDef(layer, typo, symbo);
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
   let text = textOf(feature);
   if (!text) return null;
+  if (layer === 'toponyme_bati_ponc' && !isUsefulSiteName(typo, symbo, text)) return null;
+  if (def.marker && !acceptMarker(text, feature)) return null;
   if (def.upper) text = text.toLocaleUpperCase('fr-FR');
   const halo = new Stroke({ color: DTM50.paper, width: mm(def.wideHalo ? 1.0 : 0.4) * ctx.k });
   const rotation = Number(feature.get('rotation'));
@@ -1276,6 +1305,32 @@ function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string): Style[] | nul
 export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunction {
   const cache = new Map<string, Style[] | null>();
   let cacheKey = '';
+  // Cartouches de numéros de route déjà placés, par numéro (une tuile = un tronçon = un
+  // cartouche sinon) : un même numéro n'est répété qu'à 80 mm d'intervalle sur la carte.
+  const markers = new Map<string, number[][]>();
+  let currentResolution = 1;
+  const acceptMarker = (text: string, feature: FeatureLike): boolean => {
+    const rf = feature as RenderFeature;
+    const flat =
+      typeof rf.getFlatMidpoint === 'function' && rf.getType() === 'LineString'
+        ? rf.getFlatMidpoint()
+        : typeof rf.getFlatMidpoints === 'function'
+          ? rf.getFlatMidpoints()
+          : null;
+    if (!flat || flat.length < 2) return true;
+    const x = flat[0];
+    const y = flat[1];
+    const min = ROUTE_MARKER_SPACING_MM * mm(1) * currentResolution;
+    const placed = markers.get(text) ?? [];
+    for (const [px, py] of placed) {
+      const d = Math.hypot(px - x, py - y);
+      if (d < 1e-6) return true; // le même cartouche, restylé
+      if (d < min) return false;
+    }
+    placed.push([x, y]);
+    markers.set(text, placed);
+    return true;
+  };
   return (feature, resolution) => {
     const real = options.scaleDenominator(resolution);
     // Effet loupe : plus grand que le 1:50 000, on agrandit la carte au 1:50 000 (contenu et
@@ -1288,6 +1343,7 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     const scaleKey = `${Math.round(real / 500)}|${ctx.pr}`;
     if (scaleKey !== cacheKey) {
       cache.clear();
+      markers.clear();
       cacheKey = scaleKey;
     }
     const layer = String(feature.get('layer') ?? '');
@@ -1295,7 +1351,8 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     const buildingLayer = layer === 'bati_surf' || layer === 'bati_zone_surf';
     if (role === 'buildings' && !buildingLayer) return undefined;
     if (role === 'main' && buildingLayer && options.buildingsBelow?.(resolution)) return undefined;
-    if (layer.startsWith('toponyme_')) return labelStyle(ctx, layer, feature) ?? undefined;
+    currentResolution = resolution;
+    if (layer.startsWith('toponyme_')) return labelStyle(ctx, layer, feature, acceptMarker) ?? undefined;
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return spotStyle(ctx, feature, symbo) ?? undefined;
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
