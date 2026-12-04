@@ -37,7 +37,7 @@ export const POPULATION_RANK = 'dtm50_population_rank';
 const MATCH_DISTANCE_M = 15_000;
 
 /** Codes `txt_typo` des noms de communes du Plan IGN (les hameaux et lieux-dits sont exclus). */
-const TOWN_TYPOS = new Set([
+export const TOWN_TYPOS = new Set([
   'TYPO_A_1',
   'TYPO_A_2',
   'TYPO_A_3',
