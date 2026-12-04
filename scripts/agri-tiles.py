@@ -46,6 +46,9 @@ DATASETS = {
         # RPG_4-0__GPKG_LAMB93_R75_2025-01-01, RPG_4-0__GPKG_RGAF09UTM20_R01_2025-01-01…
         "entry": re.compile(r"RPG_(\d+)-(\d+)__GPKG_([A-Z0-9]+)_(R\d\d)_(\d{4}-\d{2}-\d{2})"),
         "layer_hint": "parcelle",
+        # Livraison : RPG_Parcelles.gpkg et RPG_Ilots.gpkg (îlots, sans culture) ; seules les
+        # parcelles servent.
+        "file_hint": "parcelle",
         # Dialecte OGR SQL : la géométrie suit, et les noms (majuscules ou non) sont normalisés.
         "sql": "SELECT code_cultu AS code_cultu, code_group AS code_group FROM \"{layer}\"",
         "tippecanoe": ["--layer=rpg", "--include=code_cultu", "--include=code_group"],
@@ -55,6 +58,7 @@ DATASETS = {
         # HAIE_2-0__GPKG_LAMB93_FXX_2024-03-15
         "entry": re.compile(r"HAIE_(\d+)-(\d+)__GPKG_([A-Z0-9]+)_(FXX)_(\d{4}-\d{2}-\d{2})"),
         "layer_hint": "haie",
+        "file_hint": "haie",
         "sql": None,
         "tippecanoe": ["--layer=haies", "--exclude-all"],
     },
@@ -75,23 +79,23 @@ def latest_entries(name: str) -> list[str]:
     """Dernière édition GeoPackage de chaque zone, d'après les pages du flux Atom."""
     spec = DATASETS[name]
     seen: dict[str, tuple[tuple, str]] = {}
-    found_any = set()
-    for page in range(1, 200):
-        try:
-            text = fetch_text(FEED.format(resource=spec["resource"], page=page))
-        except Exception as err:  # page au-delà de la dernière, ou erreur
-            log(f"  page {page} : {err}")
+    # Flux Atom paginé par 10 (`gpf_dl:pagecount`), du plus ancien au plus récent : les
+    # éditions GeoPackage ne sont que sur les dernières pages, il faut tout parcourir.
+    page, pagecount = 1, None
+    while pagecount is None or page <= pagecount:
+        text = fetch_text(FEED.format(resource=spec["resource"], page=page))
+        if pagecount is None:
+            m = re.search(r'pagecount="(\d+)"', text)
+            pagecount = int(m.group(1)) if m else 200
+            log(f"  {spec['resource']} : {pagecount} pages")
+        if "<entry" not in text:
             break
-        matches = {m.group(0): m for m in spec["entry"].finditer(text)}
-        new = set(matches) - found_any
-        if not new:
-            break
-        found_any |= new
-        for entry, m in matches.items():
+        for m in spec["entry"].finditer(text):
             major, minor, _crs, zone, date = m.groups()
             key = (date, int(major), int(minor))
             if zone not in seen or key > seen[zone][0]:
-                seen[zone] = (key, entry)
+                seen[zone] = (key, m.group(0))
+        page += 1
     entries = [entry for _, entry in sorted(seen.values(), key=lambda v: v[1])]
     if not entries:
         sys.exit(f"Aucune édition GeoPackage trouvée pour {spec['resource']}.")
@@ -131,6 +135,8 @@ def to_flatgeobuf(name: str, gpkg: Path, out: Path) -> None:
     """GeoPackage (Lambert-93 ou UTM outre-mer) → FlatGeobuf WGS 84, attributs utiles seuls."""
     spec = DATASETS[name]
     layer = find_layer(gpkg, spec["layer_hint"])
+    info = subprocess.run(["ogrinfo", "-so", "-ro", str(gpkg), layer], capture_output=True, text=True).stdout
+    log("  " + gpkg.name + " / " + layer + " : " + ", ".join(re.findall(r"^(\w+): ", info, flags=re.M)))
     cmd = ["ogr2ogr", "-f", "FlatGeobuf", str(out), str(gpkg), "-t_srs", "EPSG:4326",
            "-nlt", "PROMOTE_TO_MULTI", "-skipfailures",
            # 0,5 m dans le système de la source : invisible au 1:50 000, allège les fichiers.
@@ -156,6 +162,9 @@ def prepare_zone(name: str, entry: str, work: Path, out: Path) -> None:
         for p in parts:
             p.unlink()
         gpkgs = sorted((zone_dir / "x").rglob("*.gpkg"))
+        log("  GeoPackage livrés : " + ", ".join(g.name for g in gpkgs))
+        hint = DATASETS[name]["file_hint"]
+        gpkgs = [g for g in gpkgs if hint in g.name.lower()] or gpkgs
         if not gpkgs:
             sys.exit(f"Pas de GeoPackage dans {entry}")
         for i, gpkg in enumerate(gpkgs):
@@ -183,7 +192,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--only", choices=sorted(DATASETS))
-    parser.add_argument("--zones", help="zones à traiter (ex. R75,R84), pour un essai")
+    parser.add_argument("--zones", help="régions du RPG à traiter (ex. R75,R84), pour un essai")
     parser.add_argument("--from-files", nargs="*", default=[],
                         help="GeoPackage locaux au lieu des téléchargements : rpg=a.gpkg,b.gpkg")
     parser.add_argument("--work-dir", type=Path, help="répertoire de travail (défaut : temporaire)")
@@ -211,7 +220,8 @@ def main() -> None:
             log("  éditions retenues : " + ", ".join(entries))
             for entry in entries:
                 zone = DATASETS[name]["entry"].match(entry).group(4)
-                if zones and zone not in zones:
+                # Le filtre d'essai ne vise que les régions du RPG (la BD HAIE est d'un seul tenant).
+                if zones and name == "rpg" and zone not in zones:
                     continue
                 prepare_zone(name, entry, work, fgb_dir / f"{entry}.fgb")
         inputs = sorted(fgb_dir.glob("*.fgb"))
