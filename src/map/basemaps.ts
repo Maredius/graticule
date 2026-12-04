@@ -472,6 +472,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     mainLayer('mainAbove'),
     buildingsLayer('buildingSymbols'),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),
+    // Noms des villes et villages en dernier : prioritaires sur tout le reste au dégroupage
+    // (catalogue § 3.1.4 et § 3.5), voir le rôle `townLabels`.
+    mainLayer('townLabels'),
   ];
   layers.forEach((l) => {
     const source = l.getSource();
