@@ -65,9 +65,21 @@ export interface Dtm50StyleOptions {
  * - `zones` : zone bâtie du niveau détaillé ;
  * - `buildings` : bâtiments du niveau détaillé (formes et carrés) ;
  * - `buildingSymbols` : pictogrammes des bâtiments (croix des églises, châteaux d'eau…),
- *   au-dessus des routes.
+ *   au-dessus des routes ;
+ * - `townLabels` : noms des villes et villages (communes), seuls, tout en haut. OpenLayers trie
+ *   les écritures couche par couche, de la plus haute à la plus basse, et tuile par tuile : sur
+ *   leur propre couche, ces noms passent avant les pictogrammes (croix d'église au centre du
+ *   bourg…), les obstacles et toutes les autres écritures, quelle que soit la tuile. Les rôles
+ *   `mainAbove` n'écrivent alors plus ces noms.
  */
-export type Dtm50StyleRole = 'main' | 'mainBelow' | 'mainAbove' | 'zones' | 'buildings' | 'buildingSymbols';
+export type Dtm50StyleRole =
+  | 'main'
+  | 'mainBelow'
+  | 'mainAbove'
+  | 'zones'
+  | 'buildings'
+  | 'buildingSymbols'
+  | 'townLabels';
 
 /** Garde les styles d'une couche selon leur rang (`zIndex`) et la part de la carte voulue. */
 function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): Style[] | null {
@@ -84,6 +96,8 @@ function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): 
         return z < Z.point;
       case 'buildingSymbols':
         return z >= Z.point;
+      case 'townLabels':
+        return false;
     }
   });
   return kept.length ? kept : null;
@@ -1179,14 +1193,37 @@ interface LabelDef {
   wideHalo?: boolean;
   /** Cartouche de numéro de route. */
   marker?: 'motorway' | 'national' | 'local';
+  /** Priorité au dégroupage (zIndex du style), voir `LABEL_Z`. */
+  z?: number;
 }
+
+/**
+ * Priorités des écritures quand elles se chevauchent (OpenLayers garde l'écriture de plus fort
+ * zIndex). Catalogue de représentation § 3.5 : la préséance se juge d'après la lisibilité et
+ * l'ordre d'importance ; § 3.1.4 : dans les régions tempérées très peuplées, les lieux habités
+ * passent en premier. Les villes et villages (communes, chefs-lieux) l'emportent donc sur les
+ * cartouches de route et sur les hameaux, et les hameaux sur les autres noms. Sans cela, toutes
+ * les écritures étant au même rang, l'ordre des objets dans la tuile décidait : un hameau ou
+ * un numéro de route pouvait masquer le nom du bourg.
+ */
+const LABEL_Z = {
+  contour: Z.point + 0.5,
+  other: Z.point + 1,
+  hamlet: Z.point + 1.5,
+  routeMarker: Z.point + 2,
+  /** Communes, du rang 5 (village) au rang 1 (grande ville) : `town - rang / 10`. */
+  town: Z.point + 4,
+} as const;
+const townZ = (rank: number) => LABEL_Z.town - rank / 10;
+/** Écriture d'une ville ou d'un village (rôle `townLabels`). */
+const isTownLabel = (def: LabelDef) => (def.z ?? 0) >= townZ(5);
 
 const LOCALITY: Record<string, LabelDef> = {};
 const defLoc = (keys: string[], def: LabelDef) => keys.forEach((k) => (LOCALITY[k] = def));
-defLoc(['TYPO_A_1', 'BAT_COMMUNE_1', 'BAT_COMMUNE_1_T', 'commune 1'], { size: 14, color: DTM50.black, upper: true, maxScale: 6_000_000 });
-defLoc(['TYPO_A_2', 'BAT_COMMUNE_2', 'BAT_COMMUNE_2_T', 'BAT_COMMUNE-2', 'commune 2'], { size: 10, color: DTM50.black, upper: true, maxScale: 2_500_000 });
-defLoc(['TYPO_A_3', 'BAT_COMMUNE_3', 'BAT_COMMUNE_3_T', 'commune 3'], { size: 10, color: DTM50.black, maxScale: 1_000_000 });
-defLoc(['TYPO_A_4', 'BAT_COMMUNE_4', 'BAT_COMMUNE_4_T'], { size: 10, color: DTM50.black, maxScale: 400_000 });
+defLoc(['TYPO_A_1', 'BAT_COMMUNE_1', 'BAT_COMMUNE_1_T', 'commune 1'], { size: 14, color: DTM50.black, upper: true, maxScale: 6_000_000, z: townZ(1) });
+defLoc(['TYPO_A_2', 'BAT_COMMUNE_2', 'BAT_COMMUNE_2_T', 'BAT_COMMUNE-2', 'commune 2'], { size: 10, color: DTM50.black, upper: true, maxScale: 2_500_000, z: townZ(2) });
+defLoc(['TYPO_A_3', 'BAT_COMMUNE_3', 'BAT_COMMUNE_3_T', 'commune 3'], { size: 10, color: DTM50.black, maxScale: 1_000_000, z: townZ(3) });
+defLoc(['TYPO_A_4', 'BAT_COMMUNE_4', 'BAT_COMMUNE_4_T'], { size: 10, color: DTM50.black, maxScale: 400_000, z: townZ(4) });
 defLoc(
   [
     'TYPO_A_5',
@@ -1202,12 +1239,13 @@ defLoc(
     'BAT_COMMUNE_ASSOCIEE_T',
     'Commune très petite',
   ],
-  { size: 8, color: DTM50.black, maxScale: 150_000 },
+  { size: 8, color: DTM50.black, maxScale: 150_000, z: townZ(5) },
 );
 defLoc(['TYPO_A_7', 'TYPO_A_8', 'TYPO_A_9', 'TYPO_A_10', 'BAT_HAMEAU', 'BAT_HAMEAU_T', 'TYPO_E_GE'], {
   size: 6.5,
   color: DTM50.black,
   maxScale: 75_000,
+  z: LABEL_Z.hamlet,
 });
 
 const WATER = DTM50.dkBlue662;
@@ -1363,11 +1401,14 @@ function labelStyle(
   layer: string,
   feature: FeatureLike,
   placeLinear: LinearPlacer,
+  role: Dtm50StyleRole,
 ): Style | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
   const def = labelDef(layer, typo, symbo);
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
+  // Noms des villes et villages : sur leur couche à part quand le fond en a une.
+  if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainAbove' && isTownLabel(def)) return null;
   let text = textOf(feature);
   if (!text) return null;
   if (layer === 'toponyme_bati_ponc') {
@@ -1389,7 +1430,7 @@ function labelStyle(
   const rotation = Number(feature.get('rotation'));
   if (def.marker) {
     return new Style({
-      zIndex: Z.point + 2,
+      zIndex: LABEL_Z.routeMarker,
       geometry,
       text: new Text({
         text,
@@ -1404,7 +1445,7 @@ function labelStyle(
     });
   }
   return new Style({
-    zIndex: Z.point + 1,
+    zIndex: def.z ?? LABEL_Z.other,
     geometry,
     text: new Text({
       text,
@@ -1439,7 +1480,7 @@ function contourLabel(ctx: Ctx, feature: FeatureLike, placeLinear: LinearPlacer)
   if (!geometry) return null;
   return new Style({
     // Priorité au tri plus faible que celle des noms : une cote cède la place à un nom.
-    zIndex: Z.point + 0.5,
+    zIndex: LABEL_Z.contour,
     geometry,
     text: new Text({
       text,
@@ -1462,7 +1503,7 @@ function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string): Style[] | nul
   if (text) {
     out.push(
       new Style({
-        zIndex: Z.point + 1,
+        zIndex: LABEL_Z.other,
         text: new Text({
           text,
           font: fontFor({ size: 7, color: DTM50.black, maxScale: 0 }, ctx),
@@ -1584,8 +1625,9 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     currentResolution = resolution;
     currentK = ctx.k;
     if (layer.startsWith('toponyme_')) {
-      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, placeLinear) ?? undefined);
+      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role) ?? undefined);
     }
+    if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return role === 'mainBelow' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
