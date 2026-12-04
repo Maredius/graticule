@@ -27,6 +27,7 @@ import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 import { COVERED_BY_SIA } from './obstacles.ts';
+import { POPULATION_RANK } from './communes.ts';
 import {
   STREET,
   BRIDGE_INFO,
@@ -1248,6 +1249,9 @@ defLoc(['TYPO_A_7', 'TYPO_A_8', 'TYPO_A_9', 'TYPO_A_10', 'BAT_HAMEAU', 'BAT_HAME
   z: LABEL_Z.hamlet,
 });
 
+/** Styles des noms de villes du 1er au 5e rang (annexe D, caractéristiques 47 à 50 et 42). */
+const TOWN_BY_RANK: LabelDef[] = ['TYPO_A_1', 'TYPO_A_2', 'TYPO_A_3', 'TYPO_A_4', 'TYPO_A_5'].map((k) => LOCALITY[k]);
+
 const WATER = DTM50.dkBlue662;
 const HYDRO_LINE: Record<string, LabelDef> = {};
 const defHl = (keys: string[], def: LabelDef) => keys.forEach((k) => (HYDRO_LINE[k] = def));
@@ -1405,7 +1409,10 @@ function labelStyle(
 ): Style | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
-  const def = labelDef(layer, typo, symbo);
+  let def = labelDef(layer, typo, symbo);
+  // Ville ou village dont la population est connue : rang du catalogue (§ 3.6.1.1).
+  const rank = def && layer === 'toponyme_localite_ponc' ? Number(feature.get(POPULATION_RANK)) : NaN;
+  if (rank >= 1 && rank <= 5) def = TOWN_BY_RANK[rank - 1];
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
   // Noms des villes et villages : sur leur couche à part quand le fond en a une.
   if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainAbove' && isTownLabel(def)) return null;

@@ -17,6 +17,7 @@ import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole }
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
+import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
@@ -345,8 +346,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     postProcess: async (features, projection) => {
       annotateBridges(features);
       annotateStreets(features);
-      await loadSiaObstacles();
+      await Promise.all([loadSiaObstacles(), loadCommunePopulations()]);
       markSiaDuplicates(features, projection);
+      annotatePopulationRanks(features, projection);
     },
   });
   const buildingsSource = createDtm50Source({

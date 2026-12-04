@@ -1,0 +1,33 @@
+name: Check communes population
+
+# Vérifie le script des populations des communes (simili DTM50) sur l'API réelle quand il
+# change, et met le fichier produit à disposition (artefact). La mise en ligne le régénère
+# de toute façon à chaque déploiement (deploy.yml).
+on:
+  pull_request:
+    paths:
+      - scripts/communes-population.py
+      - .github/workflows/communes.yml
+  workflow_dispatch:
+
+jobs:
+  communes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build communes population file
+        run: |
+          python3 scripts/communes-population.py public/dtm50/communes-population.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open("public/dtm50/communes-population.json"))["data"]
+          for name in ("Paris", "Caen", "Pont-d'Ouilly", "Falaise", "Saint-Denis"):
+              print(name, [r for r in d if r[0] == name])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: communes-population
+          path: public/dtm50/communes-population.json

@@ -37,6 +37,14 @@ jobs:
           python3 scripts/sia-obstacles.py --fetch public/dtm50/obstacles-sia.json \
             || echo "::warning::Obstacles du SIA non mis à jour : fichier du dépôt conservé."
 
+      # Populations des communes (INSEE, geo.api.gouv.fr) pour le rang des noms de villes du
+      # simili DTM50 (catalogue § 3.6.1.1). En cas d'échec, la carte garde le classement de l'IGN.
+      - name: Refresh communes population
+        continue-on-error: true
+        run: |
+          python3 scripts/communes-population.py public/dtm50/communes-population.json \
+            || echo "::warning::Populations des communes non téléchargées : classement de l'IGN gardé."
+
       - name: Install dependencies and build
         run: |
           npm ci
