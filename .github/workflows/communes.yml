@@ -24,7 +24,7 @@ jobs:
           python3 - <<'PY'
           import json
           d = json.load(open("public/dtm50/communes-population.json"))["data"]
-          for name in ("Paris", "Caen", "Pont-d'Ouilly", "Falaise", "Saint-Denis"):
+          for name in ("Paris", "Caen", "Pont-d'Ouilly", "Caumont-sur-Aure", "Caumont-l'Éventé", "Saint-Martin-des-Besaces", "Cherbourg-Octeville"):
               print(name, [r for r in d if r[0] == name])
           PY
       - uses: actions/upload-artifact@v4

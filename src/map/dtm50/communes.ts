@@ -15,7 +15,11 @@
  * produit par `scripts/communes-population.py`) donne la population de chaque commune et son
  * centre. Un nom de ville du Plan IGN prend la population de la commune de même nom la plus
  * proche, si son centre est à moins de `MATCH_DISTANCE_M`. Sans correspondance (nom d'une
- * ancienne commune, d'un quartier, fichier absent…), le classement de l'IGN est gardé.
+ * quartier, fichier absent…), le classement de l'IGN est gardé.
+ *
+ * Communes nouvelles : le Plan IGN écrit le nom du bourg de chaque commune déléguée
+ * (Caumont-l'Éventé, Saint-Martin-des-Besaces…). L'INSEE ne leur donne plus de population : la
+ * déléguée chef-lieu prend celle de la commune nouvelle, les autres sont au 5e rang.
  */
 
 import { toLonLat, type ProjectionLike } from 'ol/proj.js';
@@ -62,7 +66,8 @@ const TOWN_TYPOS = new Set([
 
 interface CommunesFile {
   date?: string;
-  data: [string, number, number, number][];
+  /** Nom, longitude, latitude, population, nature (0 actuelle, 1 déléguée chef-lieu, 2 autre). */
+  data: [string, number, number, number, number?][];
 }
 
 interface Commune {
@@ -98,10 +103,11 @@ export function populationRank(population: number): number {
 
 /** Ajoute des communes à l'index (chargement du fichier, ou tests). */
 export function indexCommunes(rows: CommunesFile['data']): void {
-  for (const [name, lon, lat, population] of rows) {
+  for (const [name, lon, lat, population, nature] of rows) {
     const key = normalizeName(name);
     const list = byName.get(key);
-    const commune = { lon, lat, population };
+    // Commune déléguée ou associée (hors chef-lieu) : petit bourg, 5e rang.
+    const commune = { lon, lat, population: nature === 2 ? 0 : population };
     if (list) list.push(commune);
     else byName.set(key, [commune]);
   }

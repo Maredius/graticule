@@ -1394,6 +1394,9 @@ const USEFUL_SITE_NAME =
  */
 const GENDARMERIE = /gendarmerie/i;
 
+/** Nom administratif d'une commune (« Commune de… »), et non d'un lieu habité. */
+const ADMIN_COMMUNE_NAME = /^communes?\s+(nouvelle\s+)?(de\s|du\s|des\s|d['’])/i;
+
 function isUsefulSiteName(typo: string, symbo: string, text: string): boolean {
   if (USEFUL_SITE_SYMBO.has(symbo) || USEFUL_SITE_TYPO.has(typo)) return true;
   return USEFUL_SITE_NAME.test(text);
@@ -1418,6 +1421,9 @@ function labelStyle(
   if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainAbove' && isTownLabel(def)) return null;
   let text = textOf(feature);
   if (!text) return null;
+  // « Commune de Caumont-sur-Aure » : nom administratif d'une commune nouvelle, posé au milieu
+  // de son territoire. Ce n'est pas un lieu habité (§ 3.6) : seuls les noms de bourgs sont écrits.
+  if (layer === 'toponyme_localite_ponc' && ADMIN_COMMUNE_NAME.test(text)) return null;
   if (layer === 'toponyme_bati_ponc') {
     if (GENDARMERIE.test(text)) text = 'gendarmerie';
     else if (!isUsefulSiteName(typo, symbo, text)) return null;
