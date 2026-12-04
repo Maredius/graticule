@@ -115,14 +115,21 @@ const STREET_CANDIDATES = /^(NON_CLASSEE|NON_CLASSEE_RESTREINT|NON_REVETUE_CARRO
  */
 /** Zone bâtie qui contient le point d'écriture d'un nom de ville (voir `annotateTownZones`). */
 export const TOWN_ZONE = 'dtm50_zone_ville';
-/** Nom de ville d'une tuile voisine, repris dans la marge de cette tuile : non écrit. */
-export const TOWN_IN_MARGIN = 'dtm50_ville_marge';
 
 /** Zone bâtie d'une tuile : anneaux (coordonnées à plat) et emprise. */
 export interface BuiltUpZone {
   flat: number[];
   endss: number[][];
   extent: number[];
+}
+
+/**
+ * Zone bâtie d'un nom de ville, avec l'emprise de la tuile. La zone est coupée au bord de la
+ * tuile (plus une marge) : au-delà, on ne sait pas où elle s'arrête. Et OpenLayers n'écrit
+ * pas un texte dont le point d'ancrage sort de la tuile qui le porte.
+ */
+export interface TownZone extends BuiltUpZone {
+  tileExtent: number[];
 }
 
 /** Le point est-il dans la zone bâtie ? */
@@ -160,16 +167,9 @@ export function annotateTownZones(
     if (rf.get('layer') !== 'toponyme_localite_ponc' || !isTownLabel(rf)) continue;
     const flat = rf.getFlatCoordinates();
     if (flat.length < 2) continue;
-    // Un nom repris dans la marge d'une tuile voisine y serait placé d'après une zone bâtie
-    // coupée autrement, donc ailleurs : seule la tuile qui contient le point l'écrit.
-    const [x, y] = flat;
-    if (x < tileExtent[0] || x >= tileExtent[2] || y <= tileExtent[1] || y > tileExtent[3]) {
-      rf.getProperties()[TOWN_IN_MARGIN] = true;
-      continue;
-    }
     zones ??= builtUpZones(features);
     const zone = zones.find((z) => zoneContains(z, flat[0], flat[1]));
-    if (zone) rf.getProperties()[TOWN_ZONE] = zone;
+    if (zone) rf.getProperties()[TOWN_ZONE] = { ...zone, tileExtent } satisfies TownZone;
   }
 }
 

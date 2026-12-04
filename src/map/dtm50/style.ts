@@ -31,9 +31,8 @@ import { POPULATION_RANK } from './communes.ts';
 import {
   STREET,
   TOWN_ZONE,
-  TOWN_IN_MARGIN,
   zoneContains,
-  type BuiltUpZone,
+  type TownZone,
   BRIDGE_INFO,
   type BridgeInfo,
   CHRISTIAN_BUILDINGS,
@@ -1429,7 +1428,6 @@ function labelStyle(
   // « Commune de Caumont-sur-Aure » : nom administratif d'une commune nouvelle, posé au milieu
   // de son territoire. Ce n'est pas un lieu habité (§ 3.6) : seuls les noms de bourgs sont écrits.
   if (layer === 'toponyme_localite_ponc' && ADMIN_COMMUNE_NAME.test(text)) return null;
-  if (feature.get(TOWN_IN_MARGIN) === true && isTownLabel(def)) return null;
   if (layer === 'toponyme_bati_ponc') {
     if (GENDARMERIE.test(text)) text = 'gendarmerie';
     else if (!isUsefulSiteName(typo, symbo, text)) return null;
@@ -1504,31 +1502,50 @@ function labelStyle(
 const TOWN_LABEL_GAP_MM = 0.5;
 /** Largeur moyenne d'un caractère de Roboto Condensed, en fraction du corps. */
 const CONDENSED_CHAR_WIDTH = 0.5;
+/** Distance maximale (mm papier) entre le centre du bourg et un nom posé à côté de la zone. */
+const TOWN_LABEL_MAX_SHIFT_MM = 12;
+
+const insideExtent = (e: number[], x: number, y: number) => x >= e[0] && x <= e[2] && y >= e[1] && y <= e[3];
 
 /**
- * Point d'écriture d'un nom de ville trop grand pour sa zone bâtie : coin haut droit de
- * l'emprise de la zone (figure 21, « preferred: upper right »), ou `null` si le nom tient dans
- * la zone (il reste alors au centre du bourg, au point de l'IGN) ou si le bourg n'a pas de zone
- * bâtie dans la tuile.
+ * Point d'écriture d'un nom de ville trop grand pour sa zone bâtie (figure 21, « preferred:
+ * upper right ») : le bord de la zone, en partant du centre du bourg vers le nord-est. `null`
+ * garde le nom au point de l'IGN, au centre du bourg :
+ * - le nom tient dans la zone ;
+ * - le bourg n'a pas de zone bâtie dans la tuile ;
+ * - le bord de la zone n'est pas atteint dans la tuile ni à moins de 12 mm du centre (zone
+ *   coupée au bord de la tuile, ou très étendue). Un point d'ancrage hors de la tuile ferait
+ *   disparaître le nom : OpenLayers n'écrit pas un texte ancré hors de sa tuile.
  */
 function townLabelPlacement(ctx: Ctx, def: LabelDef, text: string, feature: FeatureLike, resolution: number): Point | null {
-  const zone = feature.get(TOWN_ZONE) as BuiltUpZone | undefined;
+  const zone = feature.get(TOWN_ZONE) as TownZone | undefined;
   const flat = (feature as RenderFeature).getFlatCoordinates?.();
   if (!zone || !flat || flat.length < 2) return null;
+  const tile = zone.tileExtent;
+  const mmToMap = mm(1) * ctx.k * resolution;
   const fontPx = pt(def.size) * ctx.k;
-  const halfW = ((text.length * fontPx * CONDENSED_CHAR_WIDTH) / 2 + mm(TOWN_LABEL_GAP_MM) * ctx.k) * resolution;
-  const halfH = (fontPx / 2 + mm(TOWN_LABEL_GAP_MM) * ctx.k) * resolution;
+  const halfW = ((text.length * fontPx * CONDENSED_CHAR_WIDTH) / 2) * resolution + TOWN_LABEL_GAP_MM * mmToMap;
+  const halfH = (fontPx / 2) * resolution + TOWN_LABEL_GAP_MM * mmToMap;
   const [x, y] = flat;
-  const box = [
+  // Le nom tient-il dans la zone ? Hors de la tuile, la zone est inconnue : on la suppose là.
+  const fits = [
     [x - halfW, y - halfH],
     [x, y - halfH],
     [x + halfW, y - halfH],
     [x - halfW, y + halfH],
     [x, y + halfH],
     [x + halfW, y + halfH],
-  ];
-  if (box.every(([px, py]) => zoneContains(zone, px, py))) return null;
-  return new Point([zone.extent[2], zone.extent[3]]);
+  ].every(([px, py]) => !insideExtent(tile, px, py) || zoneContains(zone, px, py));
+  if (fits) return null;
+  // Bord de la zone vers le nord-est, par pas de 0,5 mm.
+  const step = (0.5 * mmToMap) / Math.SQRT2;
+  for (let d = step; d * Math.SQRT2 <= TOWN_LABEL_MAX_SHIFT_MM * mmToMap; d += step) {
+    const px = x + d;
+    const py = y + d;
+    if (!insideExtent(tile, px, py)) return null;
+    if (!zoneContains(zone, px, py)) return new Point([px, py]);
+  }
+  return null;
 }
 
 /** Courbe maîtresse : symbole IGN, ou altitude multiple de 50 m (équidistance de 10 m). */
