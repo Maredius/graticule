@@ -1,4 +1,5 @@
 import TileLayer from 'ol/layer/Tile.js';
+import type { Extent } from 'ol/extent.js';
 import VectorTileLayer from 'ol/layer/VectorTile.js';
 import VectorTileSource from 'ol/source/VectorTile.js';
 import { applyStyle } from 'ol-mapbox-style';
@@ -15,9 +16,9 @@ import type { LoadFunction } from 'ol/Tile.js';
 import type { BasemapId } from '../types.ts';
 import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
-import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
+import { annotateBridges, annotateBuildings, annotateStreets, annotateTownZones } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
-import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
+import { annotatePopulationRanks, loadCommunePopulations, TOWN_TYPOS } from './dtm50/communes.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
@@ -173,7 +174,7 @@ export function retryingVectorTileLoad(
    */
   onFinalFailure?: () => void,
   /** Traitement des objets d'une tuile décodée, avant affichage (éventuellement différé). */
-  postProcess?: (features: FeatureLike[], projection: Projection) => void | Promise<void>,
+  postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>,
 ): LoadFunction {
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
@@ -189,7 +190,7 @@ export function retryingVectorTileLoad(
               const features = buf.byteLength
                 ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
                 : [];
-              await postProcess?.(features, projection);
+              await postProcess?.(features, projection, extent);
               vt.setFeatures(features);
               return;
             }
@@ -253,7 +254,7 @@ interface Dtm50SourceSpec {
   stats: ExportTileStats;
   report: () => void;
   exportMode: boolean;
-  postProcess?: (features: FeatureLike[], projection: Projection) => void | Promise<void>;
+  postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>;
 }
 
 function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
@@ -343,9 +344,10 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     sourceResolutionFactor: options.sourceResolutionFactor,
     // Les doublons Plan IGN / obstacles du SIA se repèrent au chargement : la liste du SIA doit
     // donc être là avant la première tuile.
-    postProcess: async (features, projection) => {
+    postProcess: async (features, projection, extent) => {
       annotateBridges(features);
       annotateStreets(features);
+      annotateTownZones(features, (rf) => TOWN_TYPOS.has(String(rf.get('txt_typo') ?? '')), extent);
       await Promise.all([loadSiaObstacles(), loadCommunePopulations()]);
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);

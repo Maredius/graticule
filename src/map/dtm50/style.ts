@@ -30,6 +30,10 @@ import { COVERED_BY_SIA } from './obstacles.ts';
 import { POPULATION_RANK } from './communes.ts';
 import {
   STREET,
+  TOWN_ZONE,
+  TOWN_IN_MARGIN,
+  zoneContains,
+  type BuiltUpZone,
   BRIDGE_INFO,
   type BridgeInfo,
   CHRISTIAN_BUILDINGS,
@@ -1394,6 +1398,9 @@ const USEFUL_SITE_NAME =
  */
 const GENDARMERIE = /gendarmerie/i;
 
+/** Nom administratif d'une commune (« Commune de… »), et non d'un lieu habité. */
+const ADMIN_COMMUNE_NAME = /^communes?\s+(nouvelle\s+)?(de\s|du\s|des\s|d['’])/i;
+
 function isUsefulSiteName(typo: string, symbo: string, text: string): boolean {
   if (USEFUL_SITE_SYMBO.has(symbo) || USEFUL_SITE_TYPO.has(typo)) return true;
   return USEFUL_SITE_NAME.test(text);
@@ -1406,6 +1413,7 @@ function labelStyle(
   feature: FeatureLike,
   placeLinear: LinearPlacer,
   role: Dtm50StyleRole,
+  resolution: number,
 ): Style | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
@@ -1418,6 +1426,10 @@ function labelStyle(
   if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainAbove' && isTownLabel(def)) return null;
   let text = textOf(feature);
   if (!text) return null;
+  // « Commune de Caumont-sur-Aure » : nom administratif d'une commune nouvelle, posé au milieu
+  // de son territoire. Ce n'est pas un lieu habité (§ 3.6) : seuls les noms de bourgs sont écrits.
+  if (layer === 'toponyme_localite_ponc' && ADMIN_COMMUNE_NAME.test(text)) return null;
+  if (feature.get(TOWN_IN_MARGIN) === true && isTownLabel(def)) return null;
   if (layer === 'toponyme_bati_ponc') {
     if (GENDARMERIE.test(text)) text = 'gendarmerie';
     else if (!isUsefulSiteName(typo, symbo, text)) return null;
@@ -1451,6 +1463,22 @@ function labelStyle(
       }),
     });
   }
+  // Noms des villes et villages (§ 3.6.2, figure 21) : dans la zone bâtie s'il y tient, sinon à
+  // côté, en haut à droite (position préférée du catalogue).
+  let textAlign: CanvasTextAlign | undefined;
+  let textBaseline: CanvasTextBaseline | undefined;
+  let offsetX = 0;
+  let offsetY = 0;
+  if (isTownLabel(def) && !geometry) {
+    const placed = townLabelPlacement(ctx, def, text, feature, resolution);
+    if (placed) {
+      geometry = placed;
+      textAlign = 'left';
+      textBaseline = 'bottom';
+      offsetX = mm(TOWN_LABEL_GAP_MM) * ctx.k;
+      offsetY = -offsetX;
+    }
+  }
   return new Style({
     zIndex: def.z ?? LABEL_Z.other,
     geometry,
@@ -1459,6 +1487,10 @@ function labelStyle(
       font: fontFor(def, ctx),
       fill: new Fill({ color: def.color }),
       stroke: halo,
+      textAlign,
+      textBaseline,
+      offsetX,
+      offsetY,
       placement: def.placement ?? 'point',
       overflow: def.placement !== 'line',
       maxAngle: Math.PI / 5,
@@ -1466,6 +1498,37 @@ function labelStyle(
       padding: [1, 1, 1, 1],
     }),
   });
+}
+
+/** Écart entre la zone bâtie et le nom posé à côté (mm papier). */
+const TOWN_LABEL_GAP_MM = 0.5;
+/** Largeur moyenne d'un caractère de Roboto Condensed, en fraction du corps. */
+const CONDENSED_CHAR_WIDTH = 0.5;
+
+/**
+ * Point d'écriture d'un nom de ville trop grand pour sa zone bâtie : coin haut droit de
+ * l'emprise de la zone (figure 21, « preferred: upper right »), ou `null` si le nom tient dans
+ * la zone (il reste alors au centre du bourg, au point de l'IGN) ou si le bourg n'a pas de zone
+ * bâtie dans la tuile.
+ */
+function townLabelPlacement(ctx: Ctx, def: LabelDef, text: string, feature: FeatureLike, resolution: number): Point | null {
+  const zone = feature.get(TOWN_ZONE) as BuiltUpZone | undefined;
+  const flat = (feature as RenderFeature).getFlatCoordinates?.();
+  if (!zone || !flat || flat.length < 2) return null;
+  const fontPx = pt(def.size) * ctx.k;
+  const halfW = ((text.length * fontPx * CONDENSED_CHAR_WIDTH) / 2 + mm(TOWN_LABEL_GAP_MM) * ctx.k) * resolution;
+  const halfH = (fontPx / 2 + mm(TOWN_LABEL_GAP_MM) * ctx.k) * resolution;
+  const [x, y] = flat;
+  const box = [
+    [x - halfW, y - halfH],
+    [x, y - halfH],
+    [x + halfW, y - halfH],
+    [x - halfW, y + halfH],
+    [x, y + halfH],
+    [x + halfW, y + halfH],
+  ];
+  if (box.every(([px, py]) => zoneContains(zone, px, py))) return null;
+  return new Point([zone.extent[2], zone.extent[3]]);
 }
 
 /** Courbe maîtresse : symbole IGN, ou altitude multiple de 50 m (équidistance de 10 m). */
@@ -1632,7 +1695,7 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     currentResolution = resolution;
     currentK = ctx.k;
     if (layer.startsWith('toponyme_')) {
-      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role) ?? undefined);
+      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role, resolution) ?? undefined);
     }
     if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
