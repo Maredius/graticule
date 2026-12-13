@@ -12,7 +12,7 @@ import * as geomagnetism from 'geomagnetism';
 import { fromLonLat, toLonLat } from 'ol/proj.js';
 
 import type { PrintLayoutConfig } from '../types.ts';
-import type { LegendEntry } from './carto-furniture.ts';
+import { DTM50 } from '../map/dtm50/palette.ts';
 import { MTM_FORMAT_SCALE, formatScaleDenominator } from './paper-math.ts';
 import type { MtmSheet } from './mtm-index.ts';
 import type { MarginData } from './margin-data.ts';
@@ -188,7 +188,6 @@ export interface MarginaliaContext {
   data: MarginData | null;
   /** Phase de l'animation d'actualisation (points défilants) pendant le chargement. */
   loadingPhase?: number;
-  legendEntries: LegendEntry[];
   basemapCredits: string;
   date: Date;
 }
@@ -730,7 +729,7 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
   const clsW = cls?.classified ? p.w(cls.text, S(20), { bold: true }) + 6 * fs : 0;
 
   // Centre : nom de la feuille, 24 pt gras en capitales (réduit seulement si la place manque)
-  const title = (cfg.mapTitle.trim() || 'SANS TITRE').toUpperCase();
+  const title = (cfg.mapTitle.trim() || sheetNumberOf(ctx) || 'SANS TITRE').toUpperCase();
   const room = Math.max(30 * fs, 2 * Math.min(sheet.widthMm / 2 - leftEnd, xr - clsW - sheet.widthMm / 2) - 6 * fs);
   let pt = S(24);
   while (pt > S(10) && p.w(title, pt, { bold: true }) > room) pt -= 0.5;
@@ -857,82 +856,97 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
       cy += S(9) * PT_TO_MM * fs + 1.4 * fs;
 
       const rowH = 3.4 * fs;
-      const entries = ctx.legendEntries;
       // Notes reportées sous la légende quand leur bloc n'a pas trouvé place
       const notesReserve = inlineNotes() ? Math.min(h * 0.4, 14 * fs) : 0;
       const legendBottom = y + h - notesReserve;
       if (notesReserve > 0) drawInlineNotes(x, legendBottom, w, y + h);
-      if (entries.length === 0) {
-        p.text(x, cy, 'Aucun objet dessiné dans l’emprise.', 5, { base: 'top', italic: true, color: INK_SOFT });
-        return;
-      }
+      const entries = DTM50_LEGEND.filter((e) => !e.maxScale || cfg.scaleDenominator <= e.maxScale);
       const colW = w / 2 - 1.5 * fs;
       const rowsPerCol = Math.max(1, Math.floor((legendBottom - cy) / rowH));
       const cols = entries.length > rowsPerCol ? 2 : 1;
       const cw = cols === 2 ? colW : w;
-      const capacity = rowsPerCol * cols;
-      const shown = entries.slice(0, entries.length > capacity ? capacity - 1 : capacity);
-      shown.forEach((entry, i) => {
+      entries.slice(0, rowsPerCol * cols).forEach((entry, i) => {
         const col = Math.floor(i / rowsPerCol);
         const row = i % rowsPerCol;
         const ex = x + col * (colW + 3 * fs);
         const ey = cy + row * rowH;
-        drawLegendSwatch(p, entry, ex, ey + 0.2 * fs, 7 * fs, rowH - 0.8 * fs);
-        p.text(ex + 8.5 * fs, ey + rowH / 2 - 0.2 * fs, truncateToWidth(entry.displayLabel, 5.6 * fs, cw - 9 * fs), 5.6, { base: 'middle' });
+        entry.draw(p, ex, ey + 0.4 * fs, 7 * fs, rowH - 1.2 * fs);
+        p.text(ex + 8.5 * fs, ey + rowH / 2 - 0.2 * fs, truncateToWidth(entry.label, 5.6 * fs, cw - 9 * fs), 5.6, { base: 'middle' });
       });
-      if (shown.length < entries.length) {
-        const i = shown.length;
-        const col = Math.floor(i / rowsPerCol);
-        const row = i % rowsPerCol;
-        p.text(x + col * (colW + 3 * fs), cy + row * rowH + rowH / 2, `… et ${entries.length - shown.length} autre(s)`, 5.2, { base: 'middle', italic: true, color: INK_SOFT });
-      }
     },
   };
 }
 
-function drawLegendSwatch(p: Painter, entry: LegendEntry, x: number, y: number, w: number, h: number): void {
-  const pr = entry.props;
-  const stroke = pr.color;
-  const sa = Math.max(0, Math.min(1, pr.opacity / 100));
-  const fa = Math.max(0, Math.min(1, pr.fillOpacity / 100));
-  const lw = Math.max(0.15, Math.min(0.9, pr.weight * 0.18)) / p.fs;
-  const dash = pr.dash === 'dash' ? [1.2 * p.fs, 0.7 * p.fs] : pr.dash === 'dot' ? [0.3 * p.fs, 0.5 * p.fs] : undefined;
-  if (entry.geomType === 'Point') {
-    p.circle(x + w / 2, y + h / 2, Math.min(h / 2, Math.max(0.6, pr.pointRadius * 0.16)) , {
-      fill: pr.fillColor,
-      fa,
-      stroke: pr.weight > 0 ? stroke : undefined,
-      sa,
-      lw,
-    });
-  } else if (entry.geomType === 'LineString') {
+/** Entrée de la légende : symbole du catalogue DTM50 dessiné à sa taille papier. */
+interface LegendItem {
+  label: string;
+  /** Masquée au-delà de cette échelle (détail absent de la vue allégée). */
+  maxScale?: number;
+  draw: (p: Painter, x: number, y: number, w: number, h: number) => void;
+}
+
+/** Trait horizontal centré dans la case du symbole (épaisseurs en mm papier). */
+function legendLine(p: Painter, x: number, y: number, w: number, h: number, lw: number, color: string, dash?: number[]): void {
+  p.prims.push({ k: 'path', pts: [[x, y + h / 2], [x + w, y + h / 2]], stroke: color, lw, dash });
+}
+
+/** Route à bord noir et âme colorée (catalogue § 2.1.1). */
+function legendRoad(casing: number, fill: number, fillColor: string): LegendItem['draw'] {
+  return (p, x, y, w, h) => {
+    legendLine(p, x, y, w, h, casing, DTM50.black);
+    legendLine(p, x, y, w, h, fill, fillColor);
+  };
+}
+
+function legendArea(fill: string, outline?: { color: string; lw: number }): LegendItem['draw'] {
+  return (p, x, y, w, h) => {
     p.prims.push({
       k: 'path',
-      pts: [
-        [x, y + h * 0.75],
-        [x + w * 0.35, y + h * 0.25],
-        [x + w * 0.65, y + h * 0.7],
-        [x + w, y + h * 0.25],
-      ],
-      stroke,
-      sa,
-      lw: lw * p.fs,
-      dash,
+      pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+      closed: true,
+      fill,
+      stroke: outline?.color,
+      lw: outline?.lw ?? 0,
     });
-  } else if (entry.geomType === 'Circle') {
-    p.circle(x + w / 2, y + h / 2, h / 2, { fill: pr.fillColor, fa, stroke: pr.weight > 0 ? stroke : undefined, sa, lw });
-  } else {
-    p.poly(
-      [
-        [x, y],
-        [x + w, y],
-        [x + w, y + h],
-        [x, y + h],
-      ],
-      { fill: pr.fillColor, fa, stroke: pr.weight > 0 ? stroke : undefined, sa, lw, dash },
-    );
-  }
+  };
 }
+
+const DTM50_LEGEND: LegendItem[] = [
+  { label: 'Autoroute', draw: legendRoad(1.1, 0.8, DTM50.brown) },
+  { label: 'Route à chaussées séparées', draw: legendRoad(0.9, 0.6, DTM50.brown) },
+  { label: 'Route à deux voies et plus', draw: legendRoad(0.7, 0.5, DTM50.brown) },
+  { label: 'Route à une voie', draw: legendRoad(0.5, 0.3, DTM50.brown) },
+  { label: 'Chemin carrossable', maxScale: 75000, draw: legendRoad(0.5, 0.3, DTM50.paper) },
+  {
+    label: 'Voie ferrée',
+    draw: (p, x, y, w, h) => {
+      legendLine(p, x, y, w, h, 0.3, DTM50.black);
+      for (const t of [0.25, 0.75]) {
+        p.prims.push({ k: 'path', pts: [[x + w * t, y + h / 2 - 0.75], [x + w * t, y + h / 2 + 0.75]], stroke: DTM50.black, lw: 0.15 });
+      }
+    },
+  },
+  { label: 'Cours d’eau', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.3, DTM50.cyan) },
+  { label: 'Plan d’eau', draw: legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }) },
+  { label: 'Forêt', draw: legendArea(DTM50.green31) },
+  { label: 'Zone bâtie', draw: legendArea(DTM50.brown21, { color: DTM50.black, lw: 0.1 }) },
+  {
+    label: 'Bâtiment isolé',
+    maxScale: 75000,
+    draw: (p, x, y, w, h) => {
+      p.prims.push({
+        k: 'path',
+        pts: [[x + w / 2 - 0.25, y + h / 2 - 0.25], [x + w / 2 + 0.25, y + h / 2 - 0.25], [x + w / 2 + 0.25, y + h / 2 + 0.25], [x + w / 2 - 0.25, y + h / 2 + 0.25]],
+        closed: true,
+        fill: DTM50.black,
+        lw: 0,
+      });
+    },
+  },
+  { label: 'Courbe de niveau maîtresse', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.brown) },
+  { label: 'Courbe de niveau', maxScale: 75000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.brown) },
+  { label: 'Quadrillage UTM (1 km)', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.black) },
+];
 
 // ----- Échelles graphiques, équidistance, notes géodésiques -----------------
 

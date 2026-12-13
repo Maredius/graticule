@@ -3,7 +3,7 @@ import { fromLonLat, toLonLat } from 'ol/proj.js';
 import { forward as toMgrs } from 'mgrs';
 import type { GridLineStyle, GridStepChoice, GridType, LabelFont } from '../types.ts';
 import type { ScreenBox } from './paper-math.ts';
-import { drawRoundedRectPath, hexToRgbTuple, hexToRgba } from '../map/styles.ts';
+import { drawRoundedRectPath, hexToRgbTuple, hexToRgba } from '../map/color.ts';
 import { utmZoneForLonLat } from '../map/projection.ts';
 
 // Constantes ellipsoïde WGS84 pour Transverse Mercator (UTM / MGRS)
