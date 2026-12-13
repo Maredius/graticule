@@ -1,14 +1,29 @@
 /**
- * Données externes de l'habillage militaire, chargées de façon asynchrone et mises en cache :
+ * Données externes de l'habillage militaire, chargées de façon asynchrone et mises en cache.
+ * Toutes proviennent de la Géoplateforme de l'IGN (données souveraines) :
  *
- * - **Altitudes** : tuiles « Terrarium » du jeu ouvert *Terrain Tiles* (AWS Open Data,
- *   accès public avec CORS), échantillonnées sur une grille régulière du cadre utile ;
- * - **Limites administratives** : relations OpenStreetMap `boundary=administrative` des
- *   niveaux 2, 4 et 6, interrogées via l'API Overpass et découpées à l'emprise.
+ * - **Altitudes** : RGE ALTI® (service WMS raster `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES`
+ *   au format BIL 32 bits ; repli sur le service de calcul altimétrique), échantillonnées sur
+ *   une grille régulière du cadre utile ;
+ * - **Limites administratives** : ADMIN EXPRESS (WFS, départements et régions), complétées par
+ *   la limite d'État des tuiles vectorielles Plan IGN ;
+ * - **Hydrographie des schémas** : cours d'eau principaux, plans d'eau, trait de côte et
+ *   frontières lus dans les tuiles vectorielles Plan IGN.
  *
  * Toutes les fonctions échouent « proprement » (résultat `null`) : l'habillage affiche alors
  * une mention « données indisponibles » au lieu de bloquer l'aperçu ou l'export.
  */
+
+import MVT from 'ol/format/MVT.js';
+import GeoJSON from 'ol/format/GeoJSON.js';
+import type RenderFeature from 'ol/render/Feature.js';
+import type Feature from 'ol/Feature.js';
+import type Geometry from 'ol/geom/Geometry.js';
+import type Polygon from 'ol/geom/Polygon.js';
+import type MultiPolygon from 'ol/geom/MultiPolygon.js';
+import { toLonLat, fromLonLat } from 'ol/proj.js';
+import { PLAN_IGN_TILES_URL } from '../map/basemaps.ts';
+import { GEOPF_WFS_URL } from '../map/dtm50/wfs.ts';
 
 export interface ElevationGrid {
   cols: number;
@@ -21,20 +36,20 @@ export interface ElevationGrid {
 
 /** Hydrographie principale (schémas des limites, d'assemblage et guide des altitudes). */
 export interface HydroData {
-  /** Grands cours d'eau (waterway=river) de plus de 6 km, avec leur longueur dans la zone. */
+  /** Cours d'eau principaux, avec une longueur indicative servant au tri par importance. */
   rivers: Array<{ km: number; line: Array<[number, number]> }>;
   /** Plans d'eau et surfaces en eau des grands fleuves (contours fermés). */
   water: Array<Array<[number, number]>>;
   /** Trait de côte. */
   coast: Array<Array<[number, number]>>;
-  /** Frontières (niveau 2) sur la zone de l'assemblage. */
+  /** Limites d'État sur la zone de l'assemblage. */
   frontiers: Array<Array<[number, number]>>;
 }
 
 export interface BoundaryFeature {
   level: number;
   name: string;
-  /** Polylignes [lon, lat] (géométrie limitée à l'emprise demandée). */
+  /** Polylignes [lon, lat]. */
   lines: Array<Array<[number, number]>>;
 }
 
@@ -70,14 +85,14 @@ export interface LonLatBox {
   north: number;
 }
 
-const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
-/** Serveurs Overpass publics (CORS) essayés dans l'ordre ; le premier qui répond est retenu. */
-const OVERPASS_ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
-];
+/** WMS raster de la Géoplateforme (MNT RGE ALTI® au format BIL). */
+const GEOPF_WMS_R_URL = 'https://data.geopf.fr/wms-r/wms';
+const RGE_ALTI_LAYER = 'ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES';
+/** Service de calcul altimétrique (repli : altitudes ponctuelles RGE ALTI®). */
+const ALTI_REST_URL = 'https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json';
+const ALTI_REST_MAX_POINTS = 5000;
+/** Altitude « sans donnée » des services IGN. */
+const NODATA_BELOW = -1000;
 
 /** Signal d'abandon après `ms` millisecondes (repli si `AbortSignal.timeout` est absent). */
 function timeoutSignal(ms: number): AbortSignal {
@@ -87,53 +102,126 @@ function timeoutSignal(ms: number): AbortSignal {
   return ctrl.signal;
 }
 
-// ---------------------------------------------------------------------------
-// Altitudes (Terrarium)
-// ---------------------------------------------------------------------------
-
-function lonLatToTilePx(lon: number, lat: number, z: number): [number, number] {
-  const n = 2 ** z;
-  const x = ((lon + 180) / 360) * n;
-  const latR = (Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI) / 180;
-  const y = ((1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2) * n;
-  return [x * 256, y * 256];
+function anySignal(a: AbortSignal | undefined, b: AbortSignal): AbortSignal {
+  if (!a) return b;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([a, b]);
+  return a;
 }
 
-/** Tuiles décodées mises en cache : un déplacement de la feuille ne recharge que les tuiles nouvelles. */
-const tileCache = new Map<string, Promise<Uint8ClampedArray | null>>();
-const TILE_CACHE_MAX = 300;
+// ---------------------------------------------------------------------------
+// Altitudes (RGE ALTI®)
+// ---------------------------------------------------------------------------
 
-function getTerrariumTile(z: number, x: number, y: number): Promise<Uint8ClampedArray | null> {
-  const key = `${z}/${x}/${y}`;
-  const hit = tileCache.get(key);
-  if (hit) return hit;
-  const job = fetchTerrariumTile(z, x, y).then((d) => {
-    // Une tuile en échec n'est pas conservée : elle sera redemandée plus tard.
-    if (!d) tileCache.delete(key);
-    return d;
+/** Points d'échantillonnage du cadre utile et leur emprise lon/lat. */
+function samplePoints(
+  sample: (u: number, v: number) => [number, number] | null,
+  cols: number,
+  rows: number,
+): { pts: Array<[number, number] | null>; box: LonLatBox } | null {
+  const pts: Array<[number, number] | null> = [];
+  const box = { west: Infinity, east: -Infinity, south: Infinity, north: -Infinity };
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const ll = sample((i + 0.5) / cols, (j + 0.5) / rows);
+      pts.push(ll);
+      if (!ll) continue;
+      box.west = Math.min(box.west, ll[0]);
+      box.east = Math.max(box.east, ll[0]);
+      box.south = Math.min(box.south, ll[1]);
+      box.north = Math.max(box.north, ll[1]);
+    }
+  }
+  return Number.isFinite(box.west) ? { pts, box } : null;
+}
+
+function toGrid(cols: number, rows: number, values: Float32Array): ElevationGrid | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (let k = 0; k < values.length; k++) {
+    const h = values[k];
+    if (!Number.isFinite(h) || h < NODATA_BELOW) {
+      values[k] = NaN;
+      continue;
+    }
+    if (h < min) min = h;
+    if (h > max) max = h;
+  }
+  return Number.isFinite(min) ? { cols, rows, values, min, max } : null;
+}
+
+/** MNT RGE ALTI® en une requête WMS (flottants 32 bits petit-boutistes, ligne 0 au nord). */
+async function elevationFromWms(pts: Array<[number, number] | null>, box: LonLatBox): Promise<Float32Array | null> {
+  const pad = Math.max(box.east - box.west, box.north - box.south) * 0.01;
+  const west = box.west - pad;
+  const east = box.east + pad;
+  const south = box.south - pad;
+  const north = box.north + pad;
+  const kmX = (east - west) * 111.32 * Math.cos((((south + north) / 2) * Math.PI) / 180);
+  const kmY = (north - south) * 110.57;
+  const scale = 768 / Math.max(kmX, kmY);
+  const width = Math.max(16, Math.round(kmX * scale));
+  const height = Math.max(16, Math.round(kmY * scale));
+  const params = new URLSearchParams({
+    SERVICE: 'WMS',
+    VERSION: '1.3.0',
+    REQUEST: 'GetMap',
+    LAYERS: RGE_ALTI_LAYER,
+    STYLES: '',
+    CRS: 'EPSG:4326',
+    // WMS 1.3.0 en EPSG:4326 : axes latitude, longitude
+    BBOX: [south, west, north, east].map((v) => v.toFixed(6)).join(','),
+    WIDTH: String(width),
+    HEIGHT: String(height),
+    FORMAT: 'image/x-bil;bits=32',
   });
-  tileCache.set(key, job);
-  if (tileCache.size > TILE_CACHE_MAX) {
-    const first = tileCache.keys().next().value;
-    if (first !== undefined) tileCache.delete(first);
-  }
-  return job;
+  const res = await fetch(`${GEOPF_WMS_R_URL}?${params.toString()}`, { signal: timeoutSignal(30000) });
+  if (!res.ok) return null;
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength !== width * height * 4) return null; // exception XML du service
+  const raster = new DataView(buf);
+  const out = new Float32Array(pts.length);
+  pts.forEach((ll, k) => {
+    if (!ll) {
+      out[k] = NaN;
+      return;
+    }
+    const i = Math.min(width - 1, Math.max(0, Math.floor(((ll[0] - west) / (east - west)) * width)));
+    const j = Math.min(height - 1, Math.max(0, Math.floor(((north - ll[1]) / (north - south)) * height)));
+    out[k] = raster.getFloat32((j * width + i) * 4, true);
+  });
+  return out;
 }
 
-async function fetchTerrariumTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8ClampedArray | null> {
-  try {
-    const res = await fetch(`${TERRARIUM_URL}/${z}/${x}/${y}.png`, { signal: signal ?? timeoutSignal(15000), mode: 'cors' });
+/** Repli : altitudes ponctuelles du service de calcul altimétrique, par lots. */
+async function elevationFromRest(pts: Array<[number, number] | null>): Promise<Float32Array | null> {
+  const out = new Float32Array(pts.length).fill(NaN);
+  const idx = pts.map((ll, k) => (ll ? k : -1)).filter((k) => k >= 0);
+  for (let s = 0; s < idx.length; s += ALTI_REST_MAX_POINTS) {
+    const batch = idx.slice(s, s + ALTI_REST_MAX_POINTS);
+    const res = await fetch(ALTI_REST_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lon: batch.map((k) => (pts[k] as [number, number])[0].toFixed(6)).join('|'),
+        lat: batch.map((k) => (pts[k] as [number, number])[1].toFixed(6)).join('|'),
+        resource: 'ign_rge_alti_wld',
+        delimiter: '|',
+        indent: 'false',
+        measures: 'false',
+        zonly: 'true',
+      }),
+      signal: timeoutSignal(45000),
+    });
     if (!res.ok) return null;
-    const bmp = await createImageBitmap(await res.blob());
-    const canvas = new OffscreenCanvas(256, 256);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(bmp, 0, 0);
-    bmp.close();
-    return ctx.getImageData(0, 0, 256, 256).data;
-  } catch {
-    return null;
+    const json = (await res.json()) as { elevations?: Array<number | { z?: number }> };
+    const z = json.elevations ?? [];
+    if (z.length !== batch.length) return null;
+    batch.forEach((k, n) => {
+      const v = z[n];
+      out[k] = typeof v === 'number' ? v : Number(v?.z);
+    });
   }
+  return out;
 }
 
 /**
@@ -145,218 +233,278 @@ export async function loadElevationGrid(
   cols: number,
   rows: number,
 ): Promise<ElevationGrid | null> {
-  const pts: Array<[number, number] | null> = [];
-  let west = Infinity;
-  let east = -Infinity;
-  let south = Infinity;
-  let north = -Infinity;
-  for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) {
-      const ll = sample((i + 0.5) / cols, (j + 0.5) / rows);
-      pts.push(ll);
-      if (!ll) continue;
-      west = Math.min(west, ll[0]);
-      east = Math.max(east, ll[0]);
-      south = Math.min(south, ll[1]);
-      north = Math.max(north, ll[1]);
+  const s = samplePoints(sample, cols, rows);
+  if (!s) return null;
+  let values: Float32Array | null = null;
+  try {
+    values = await elevationFromWms(s.pts, s.box);
+  } catch {
+    values = null;
+  }
+  const grid = values ? toGrid(cols, rows, values) : null;
+  if (grid) return grid;
+  try {
+    values = await elevationFromRest(s.pts);
+  } catch {
+    values = null;
+  }
+  return values ? toGrid(cols, rows, values) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Tuiles vectorielles Plan IGN (limites d'État, côte, hydrographie principale)
+// ---------------------------------------------------------------------------
+
+const WEB_MERCATOR_HALF = 20037508.342789244;
+const PLAN_IGN_LAYERS = ['limite_lin', 'hydro_reseau', 'hydro_reseau_sup', 'hydro_surf'];
+const planIgnFormat = new MVT({ layers: PLAN_IGN_LAYERS });
+const planIgnTileCache = new Map<string, Promise<RenderFeature[] | null>>();
+const PLAN_IGN_TILE_CACHE_MAX = 200;
+const PLAN_IGN_MAX_TILES = 49;
+
+function planIgnTile(z: number, x: number, y: number, signal?: AbortSignal): Promise<RenderFeature[] | null> {
+  const key = `${z}/${x}/${y}`;
+  const hit = planIgnTileCache.get(key);
+  if (hit) return hit;
+  const job = (async (): Promise<RenderFeature[] | null> => {
+    try {
+      const url = PLAN_IGN_TILES_URL.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
+      const res = await fetch(url, { signal: anySignal(signal, timeoutSignal(20000)) });
+      // Tuile absente (mer, hors couverture) : vide, pas un échec
+      if (res.status === 404 || res.status === 204) return [];
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength === 0) return [];
+      const size = (2 * WEB_MERCATOR_HALF) / 2 ** z;
+      const extent = [-WEB_MERCATOR_HALF + x * size, WEB_MERCATOR_HALF - (y + 1) * size, -WEB_MERCATOR_HALF + (x + 1) * size, WEB_MERCATOR_HALF - y * size];
+      return planIgnFormat.readFeatures(buf, { extent, featureProjection: 'EPSG:3857' }) as RenderFeature[];
+    } catch {
+      return null;
+    }
+  })().then((d) => {
+    if (!d) planIgnTileCache.delete(key);
+    return d;
+  });
+  planIgnTileCache.set(key, job);
+  if (planIgnTileCache.size > PLAN_IGN_TILE_CACHE_MAX) {
+    const first = planIgnTileCache.keys().next().value;
+    if (first !== undefined) planIgnTileCache.delete(first);
+  }
+  return job;
+}
+
+/** Niveau de tuile adapté à l'emprise (au plus `PLAN_IGN_MAX_TILES` tuiles). */
+function planIgnTileRange(box: LonLatBox): { z: number; x0: number; x1: number; y0: number; y1: number } | null {
+  const [mx0, my1] = fromLonLat([box.west, box.north]);
+  const [mx1, my0] = fromLonLat([box.east, box.south]);
+  for (let z = 11; z >= 6; z--) {
+    const size = (2 * WEB_MERCATOR_HALF) / 2 ** z;
+    const x0 = Math.floor((mx0 + WEB_MERCATOR_HALF) / size);
+    const x1 = Math.floor((mx1 + WEB_MERCATOR_HALF) / size);
+    const y0 = Math.floor((WEB_MERCATOR_HALF - my1) / size);
+    const y1 = Math.floor((WEB_MERCATOR_HALF - my0) / size);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) <= PLAN_IGN_MAX_TILES) return { z, x0, x1, y0, y1 };
+  }
+  return null;
+}
+
+/** Polylignes [lon, lat] d'un objet de tuile (lignes, ou contours des surfaces). */
+function renderFeatureLines(f: RenderFeature): Array<Array<[number, number]>> {
+  const flat = f.getFlatCoordinates();
+  const stride = f.getStride();
+  const type = f.getType();
+  const ends: number[] = type === 'LineString' || type === 'Point' ? [flat.length] : (f.getEnds() as number[]).flat();
+  const out: Array<Array<[number, number]>> = [];
+  let start = 0;
+  for (const end of ends) {
+    const line: Array<[number, number]> = [];
+    for (let k = start; k < end; k += stride) {
+      const ll = toLonLat([flat[k], flat[k + 1]]);
+      line.push([ll[0], ll[1]]);
+    }
+    if (line.length > 1) out.push(line);
+    start = end;
+  }
+  return out;
+}
+
+interface PlanIgnContext {
+  frontiers: Array<Array<[number, number]>>;
+  coast: Array<Array<[number, number]>>;
+  rivers: Array<{ km: number; line: Array<[number, number]> }>;
+  water: Array<Array<[number, number]>>;
+}
+
+/** Longueur indicative par classe de cours d'eau (tri des schémas, pas une mesure). */
+const RIVER_CLASS_KM: Record<string, number> = { COURS_D_EAU_LAR: 100, CANAL: 60, COURS_D_EAU_MOY: 40 };
+
+/** Surface approximative (km²) d'un contour lon/lat. */
+function ringAreaKm2(ring: Array<[number, number]>): number {
+  let a = 0;
+  const kx = 111.32 * Math.cos((ring[0][1] * Math.PI) / 180);
+  for (let k = 0, n = ring.length, j = n - 1; k < n; j = k++) {
+    a += (ring[j][0] * kx) * (ring[k][1] * 110.57) - (ring[k][0] * kx) * (ring[j][1] * 110.57);
+  }
+  return Math.abs(a) / 2;
+}
+
+async function loadPlanIgnContext(box: LonLatBox, signal?: AbortSignal): Promise<PlanIgnContext | null> {
+  const range = planIgnTileRange(box);
+  if (!range) return null;
+  const jobs: Array<Promise<RenderFeature[] | null>> = [];
+  for (let y = range.y0; y <= range.y1; y++) {
+    for (let x = range.x0; x <= range.x1; x++) jobs.push(planIgnTile(range.z, x, y, signal));
+  }
+  const tiles = await Promise.all(jobs);
+  if (tiles.every((t) => t === null)) return null;
+  const ctx: PlanIgnContext = { frontiers: [], coast: [], rivers: [], water: [] };
+  for (const features of tiles) {
+    for (const f of features ?? []) {
+      const layer = String(f.get('layer') ?? '');
+      const symbo = String(f.get('symbo') ?? '').replace(/_SUP$/, '');
+      if (layer === 'limite_lin') {
+        if (symbo === 'LIM_ETAT' || symbo === 'LIM_ETAT_ETRANGER') ctx.frontiers.push(...renderFeatureLines(f));
+        else if (symbo === 'LIM_COTE') ctx.coast.push(...renderFeatureLines(f));
+      } else if (layer === 'hydro_reseau' || layer === 'hydro_reseau_sup') {
+        const km = RIVER_CLASS_KM[symbo];
+        if (km) for (const line of renderFeatureLines(f)) ctx.rivers.push({ km, line });
+      } else if (layer === 'hydro_surf' && symbo === 'SURFACE_D_EAU') {
+        for (const ring of renderFeatureLines(f)) if (ring.length > 3 && ringAreaKm2(ring) >= 0.5) ctx.water.push(ring);
+      }
     }
   }
-  if (!Number.isFinite(west)) return null;
+  return ctx;
+}
 
-  const span = Math.max(1e-4, east - west, (north - south) * 1.3);
-  const z = Math.max(1, Math.min(13, Math.floor(Math.log2((2 * 360) / span))));
-  const [x0px, y0px] = lonLatToTilePx(west, north, z);
-  const [x1px, y1px] = lonLatToTilePx(east, south, z);
-  const tx0 = Math.floor(x0px / 256);
-  const ty0 = Math.floor(y0px / 256);
-  const tx1 = Math.floor(x1px / 256);
-  const ty1 = Math.floor(y1px / 256);
-  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 36) return null;
+// ---------------------------------------------------------------------------
+// Limites administratives (ADMIN EXPRESS)
+// ---------------------------------------------------------------------------
 
-  const tiles = new Map<string, Uint8ClampedArray | null>();
-  const jobs: Array<Promise<void>> = [];
-  for (let ty = ty0; ty <= ty1; ty++) {
-    for (let tx = tx0; tx <= tx1; tx++) {
-      jobs.push(
-        getTerrariumTile(z, tx, ty).then((d) => {
-          tiles.set(`${tx}/${ty}`, d);
-        }),
+const ADMIN_EXPRESS = 'ADMINEXPRESS-COG-CARTO.LATEST';
+
+interface AdminUnit {
+  level: number;
+  name: string;
+  /** Code de la région (départements et régions). */
+  region: string;
+  /** Polygones [lon, lat] : contours extérieurs et trous. */
+  polygons: Array<Array<Array<[number, number]>>>;
+}
+
+function prop(f: Feature<Geometry>, ...keys: string[]): string {
+  for (const k of keys) {
+    const v = f.get(k) ?? f.get(k.toUpperCase());
+    if (v !== undefined && v !== null && String(v) !== '') return String(v);
+  }
+  return '';
+}
+
+async function loadAdminUnits(typeName: string, level: number, box: LonLatBox, signal?: AbortSignal): Promise<AdminUnit[] | null> {
+  const [x0, y0] = fromLonLat([box.west, box.south]);
+  const [x1, y1] = fromLonLat([box.east, box.north]);
+  const params = new URLSearchParams({
+    SERVICE: 'WFS',
+    VERSION: '2.0.0',
+    REQUEST: 'GetFeature',
+    TYPENAMES: `${ADMIN_EXPRESS}:${typeName}`,
+    OUTPUTFORMAT: 'application/json',
+    SRSNAME: 'EPSG:3857',
+    BBOX: `${[x0, y0, x1, y1].map((v) => v.toFixed(1)).join(',')},EPSG:3857`,
+    COUNT: '500',
+  });
+  try {
+    const res = await fetch(`${GEOPF_WFS_URL}?${params.toString()}`, { signal: anySignal(signal, timeoutSignal(30000)) });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const features = new GeoJSON().readFeatures(json, { dataProjection: 'EPSG:3857', featureProjection: 'EPSG:3857' }) as Feature<Geometry>[];
+    const out: AdminUnit[] = [];
+    for (const f of features) {
+      const g = f.getGeometry();
+      if (!g) continue;
+      const coords =
+        g.getType() === 'Polygon'
+          ? [(g as Polygon).getCoordinates()]
+          : g.getType() === 'MultiPolygon'
+            ? (g as MultiPolygon).getCoordinates()
+            : [];
+      const polygons = coords.map((poly) =>
+        poly.map((ring) =>
+          ring.map((c) => {
+            const ll = toLonLat(c);
+            return [ll[0], ll[1]] as [number, number];
+          }),
+        ),
       );
+      out.push({ level, name: prop(f, 'nom', 'nom_m'), region: prop(f, 'insee_reg'), polygons });
     }
+    return out;
+  } catch {
+    return null;
   }
-  await Promise.all(jobs);
-  if ([...tiles.values()].every((t) => t === null)) return null;
-
-  const values = new Float32Array(cols * rows);
-  let min = Infinity;
-  let max = -Infinity;
-  pts.forEach((ll, k) => {
-    if (!ll) {
-      values[k] = NaN;
-      return;
-    }
-    const [px, py] = lonLatToTilePx(ll[0], ll[1], z);
-    const tx = Math.floor(px / 256);
-    const ty = Math.floor(py / 256);
-    const data = tiles.get(`${tx}/${ty}`);
-    if (!data) {
-      values[k] = NaN;
-      return;
-    }
-    const ix = Math.min(255, Math.max(0, Math.floor(px - tx * 256)));
-    const iy = Math.min(255, Math.max(0, Math.floor(py - ty * 256)));
-    const o = (iy * 256 + ix) * 4;
-    const h = data[o] * 256 + data[o + 1] + data[o + 2] / 256 - 32768;
-    values[k] = h;
-    if (h < min) min = h;
-    if (h > max) max = h;
-  });
-  if (!Number.isFinite(min)) return null;
-  return { cols, rows, values, min, max };
 }
 
-// ---------------------------------------------------------------------------
-// Limites administratives (OSM / Overpass)
-// ---------------------------------------------------------------------------
-
-/** Écart entre les départs des requêtes vers les serveurs Overpass successifs. */
-const OVERPASS_STAGGER_MS = 4000;
-const OVERPASS_REQUEST_TIMEOUT_MS = 30000;
-
-/**
- * Interroge les serveurs Overpass « en relais » : le premier part tout de suite, les suivants
- * partent toutes les 4 s tant qu'aucun n'a répondu (ou aussitôt après un échec). La première
- * réponse valide l'emporte et les autres requêtes sont annulées. Un serveur saturé ne coûte
- * donc plus 45 s d'attente avant de passer au suivant.
- */
-/** Dernier serveur ayant répondu : interrogé en premier à la requête suivante. */
-let preferredEndpoint: string | null = null;
-
-async function overpassRace<T>(query: string, signal?: AbortSignal): Promise<{ json: T; url: string } | null> {
-  return new Promise((resolve) => {
-    const ctrls: AbortController[] = [];
-    let finished = false;
-    let failures = 0;
-    let started = 0;
-    let staggerTimer = 0;
-    const finish = (v: { json: T; url: string } | null) => {
-      if (finished) return;
-      finished = true;
-      window.clearTimeout(staggerTimer);
-      ctrls.forEach((c) => c.abort());
-      resolve(v);
-    };
-    signal?.addEventListener('abort', () => finish(null), { once: true });
-    const order = preferredEndpoint
-      ? [preferredEndpoint, ...OVERPASS_ENDPOINTS.filter((u) => u !== preferredEndpoint)]
-      : OVERPASS_ENDPOINTS;
-    const launchNext = () => {
-      if (finished || started >= order.length) return;
-      const url = order[started++];
-      window.clearTimeout(staggerTimer);
-      staggerTimer = window.setTimeout(launchNext, OVERPASS_STAGGER_MS);
-      const ctrl = new AbortController();
-      ctrls.push(ctrl);
-      const timer = window.setTimeout(() => ctrl.abort(), OVERPASS_REQUEST_TIMEOUT_MS);
-      void (async () => {
-        try {
-          const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: query }), signal: ctrl.signal });
-          if (!res.ok) throw new Error(String(res.status));
-          const json = (await res.json()) as T & { remark?: string };
-          // Délai dépassé ou mémoire insuffisante côté serveur : réponse incomplète.
-          if (json.remark && /error|timed out|timeout/i.test(json.remark)) throw new Error(json.remark);
-          preferredEndpoint = url;
-          finish({ json, url });
-        } catch {
-          failures++;
-          if (failures >= OVERPASS_ENDPOINTS.length) finish(null);
-          else launchNext();
-        } finally {
-          window.clearTimeout(timer);
-        }
-      })();
-    };
-    launchNext();
-  });
+function pointInRing(lon: number, lat: number, ring: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
-interface OverpassMember {
-  type: string;
-  role?: string;
-  geometry?: Array<{ lat: number; lon: number } | null>;
+function unitContains(u: AdminUnit, lon: number, lat: number): boolean {
+  return u.polygons.some((poly) => poly.length > 0 && pointInRing(lon, lat, poly[0]) && !poly.slice(1).some((h) => pointInRing(lon, lat, h)));
 }
 
-interface OverpassElement {
-  type: string;
-  id?: number;
-  tags?: Record<string, string>;
-  members?: OverpassMember[];
-}
-
-/** Réponses Overpass récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
+/** Réponses récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
 const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[]; regions: BoundaryRegions | null }> = [];
 const hydroCache: Array<{ box: LonLatBox; data: HydroData }> = [];
 
+const covers = (c: LonLatBox, box: LonLatBox) => c.west <= box.west && c.east >= box.east && c.south <= box.south && c.north >= box.north;
+
 /**
- * Limites administratives (niveaux 2, 4, 6) de l'emprise. La requête ne renvoie que les
- * chemins des limites situés dans la zone (et non la géométrie complète des relations : la
- * frontière de la France seule compte des dizaines de milliers de points), ce qui la rend
- * rapide côté serveur. `onFeatures` est appelé dès les tracés reçus, avant le nommage des zones.
+ * Limites administratives (État, régions, départements) de l'emprise : contours ADMIN EXPRESS
+ * des départements (niveau 6) et des régions (niveau 4), limite d'État des tuiles Plan IGN
+ * (niveau 2). `onFeatures` est appelé dès les tracés reçus, avant le nommage des zones.
  */
 export async function loadAdminBoundaries(
   box: LonLatBox,
   signal?: AbortSignal,
   onFeatures?: (features: BoundaryFeature[]) => void,
 ): Promise<{ features: BoundaryFeature[]; regions: BoundaryRegions | null } | null> {
-  const hit = boundaryCache.find(
-    (c) => c.box.west <= box.west && c.box.east >= box.east && c.box.south <= box.south && c.box.north >= box.north,
-  );
+  const hit = boundaryCache.find((c) => covers(c.box, box));
   if (hit) return { features: hit.data, regions: hit.regions };
   // Zone élargie de 40 % : les petits déplacements de la feuille réutilisent la même réponse.
   const pad = Math.max(box.east - box.west, box.north - box.south) * 0.4;
-  const s = (box.south - pad).toFixed(5);
-  const w = (box.west - pad).toFixed(5);
-  const n = (box.north + pad).toFixed(5);
-  const e = (box.east + pad).toFixed(5);
-  const bbox = `${s},${w},${n},${e}`;
-  const query =
-    `[out:json][timeout:25];` +
-    `rel["boundary"="administrative"]["admin_level"~"^(2|4|6)$"](${bbox});` +
-    `foreach->.x(.x out tags;way(r.x)(${bbox});out geom;);`;
-
-  const answer = await overpassRace<{ elements?: Array<OverpassElement & { geometry?: Array<{ lat: number; lon: number } | null> }> }>(query, signal);
-  if (!answer) return null;
+  const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
+  const [deps, regs, plan] = await Promise.all([
+    loadAdminUnits('departement', 6, padded, signal),
+    loadAdminUnits('region', 4, padded, signal),
+    loadPlanIgnContext(padded, signal),
+  ]);
+  if (!deps || !regs) return null;
   const out: BoundaryFeature[] = [];
-  let current: BoundaryFeature | null = null;
-  for (const el of answer.json.elements ?? []) {
-    if (el.type === 'relation') {
-      const level = parseInt(el.tags?.admin_level ?? '', 10);
-      current = Number.isFinite(level)
-        ? { level, name: el.tags?.['name:fr'] || el.tags?.name || '', lines: [] }
-        : null;
-      if (current) out.push(current);
-      continue;
-    }
-    if (el.type !== 'way' || !current || !el.geometry) continue;
-    let cur: Array<[number, number]> = [];
-    for (const g of el.geometry) {
-      if (!g) {
-        if (cur.length > 1) current.lines.push(cur);
-        cur = [];
-        continue;
-      }
-      cur.push([g.lon, g.lat]);
-    }
-    if (cur.length > 1) current.lines.push(cur);
+  if (plan?.frontiers.length) out.push({ level: 2, name: '', lines: plan.frontiers });
+  for (const u of [...regs, ...deps]) {
+    out.push({ level: u.level, name: u.name, lines: u.polygons.flat().filter((r) => r.length > 1) });
   }
   onFeatures?.(out);
-  const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
-  let regions: BoundaryRegions | null = null;
-  try {
-    regions = await nameRegions(buildRegions(out, padded), signal);
-  } catch {
-    regions = null;
-  }
+
+  const raw = buildRegions(out, padded);
+  const regionName = new Map(regs.map((r) => [r.region, r.name]));
+  const names = raw.seeds.map(() => '');
+  const hierarchy: Array<Record<number, string>> = raw.seeds.map(() => ({}));
+  raw.seeds.forEach(([lon, lat], k) => {
+    if (!Number.isFinite(lon)) return;
+    const dep = deps.find((d) => unitContains(d, lon, lat));
+    if (!dep) return; // hors du territoire national : zone non nommée
+    const reg = regionName.get(dep.region) ?? regs.find((r) => unitContains(r, lon, lat))?.name ?? '';
+    hierarchy[k] = { 2: 'France', 6: dep.name };
+    if (reg) hierarchy[k][4] = reg;
+    names[k] = dep.name;
+  });
+  const regions: BoundaryRegions = { box: raw.box, cols: raw.cols, rows: raw.rows, ids: raw.ids, names, hierarchy };
   boundaryCache.unshift({ box: padded, data: out, regions });
   boundaryCache.length = Math.min(boundaryCache.length, 8);
   return { features: out, regions };
@@ -364,65 +512,16 @@ export async function loadAdminBoundaries(
 
 /**
  * Hydrographie principale et frontières sur la zone de l'assemblage (la feuille et une feuille
- * de chaque côté) : requête distincte, lancée en parallèle des limites pour ne pas les ralentir.
+ * de chaque côté), lues dans les tuiles vectorielles Plan IGN.
  */
 export async function loadHydroContext(box: LonLatBox, signal?: AbortSignal): Promise<HydroData | null> {
-  const hit = hydroCache.find(
-    (c) => c.box.west <= box.west && c.box.east >= box.east && c.box.south <= box.south && c.box.north >= box.north,
-  );
+  const hit = hydroCache.find((c) => covers(c.box, box));
   if (hit) return hit.data;
   const pad = Math.max(box.east - box.west, box.north - box.south) * 1.05;
   const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
-  const bbox = `${padded.south.toFixed(5)},${padded.west.toFixed(5)},${padded.north.toFixed(5)},${padded.east.toFixed(5)}`;
-  const query =
-    `[out:json][timeout:25];` +
-    `way["waterway"="river"](${bbox});out geom;` +
-    `way["natural"="water"]["water"~"^(lake|reservoir|river|lagoon|basin)$"](if:length()>3000)(${bbox});out geom;` +
-    `way["natural"="coastline"](${bbox});out geom;` +
-    `make frontiere;out;` +
-    `rel["boundary"="administrative"]["admin_level"="2"](${bbox});way(r)(${bbox});out geom;`;
-  const answer = await overpassRace<{ elements?: Array<OverpassElement & { geometry?: Array<{ lat: number; lon: number } | null> }> }>(query, signal);
-  if (!answer) return null;
-  const hydro: HydroData = { rivers: [], water: [], coast: [], frontiers: [] };
-  const riverParts = new Map<string, { len: number; lines: Array<Array<[number, number]>> }>();
-  const toLine = (geom: Array<{ lat: number; lon: number } | null>) =>
-    geom.filter((g): g is { lat: number; lon: number } => g !== null).map((g) => [g.lon, g.lat] as [number, number]);
-  const lengthKm = (line: Array<[number, number]>) => {
-    let d = 0;
-    for (let k = 1; k < line.length; k++) {
-      const dx = (line[k][0] - line[k - 1][0]) * 111.32 * Math.cos((line[k][1] * Math.PI) / 180);
-      const dy = (line[k][1] - line[k - 1][1]) * 110.57;
-      d += Math.hypot(dx, dy);
-    }
-    return d;
-  };
-  let frontier = false;
-  for (const el of answer.json.elements ?? []) {
-    if ((el.type as string) === 'frontiere') {
-      frontier = true;
-      continue;
-    }
-    if (el.type !== 'way' || !el.geometry) continue;
-    const line = toLine(el.geometry);
-    if (line.length < 2) continue;
-    if (frontier) {
-      hydro.frontiers.push(line);
-    } else if (el.tags?.waterway === 'river') {
-      const key = el.tags?.name || `#${el.id}`;
-      const part = riverParts.get(key) ?? { len: 0, lines: [] };
-      part.len += lengthKm(line);
-      part.lines.push(line);
-      riverParts.set(key, part);
-    } else if (el.tags?.natural === 'coastline') {
-      hydro.coast.push(line);
-    } else {
-      hydro.water.push(line);
-    }
-  }
-  // Cours d'eau trop courts pour figurer dans les schémas (< 125 mm au 1:50 000, soit ~6 km)
-  for (const part of riverParts.values()) {
-    if (part.len >= 6) for (const line of part.lines) hydro.rivers.push({ km: part.len, line });
-  }
+  const plan = await loadPlanIgnContext(padded, signal);
+  if (!plan) return null;
+  const hydro: HydroData = { rivers: plan.rivers, water: plan.water, coast: plan.coast, frontiers: plan.frontiers };
   hydroCache.unshift({ box: padded, data: hydro });
   hydroCache.length = Math.min(hydroCache.length, 6);
   return hydro;
@@ -520,52 +619,6 @@ function buildRegions(features: BoundaryFeature[], box: LonLatBox): {
   return { box, cols, rows, ids, seeds };
 }
 
-/**
- * Nomme chaque zone d'après l'entité administrative la plus fine qui contient son point
- * représentatif (une seule requête Overpass `is_in`, résultats séparés par des marqueurs).
- */
-async function nameRegions(
-  r: ReturnType<typeof buildRegions>,
-  signal?: AbortSignal,
-): Promise<BoundaryRegions> {
-  const names = r.seeds.map(() => '');
-  const hierarchy: Array<Record<number, string>> = r.seeds.map(() => ({}));
-  const valid = r.seeds.map((s, k) => ({ s, k })).filter(({ s }) => Number.isFinite(s[0])).slice(0, 40);
-  if (valid.length) {
-    const body =
-      '[out:json][timeout:25];' +
-      valid
-        .map(
-          ({ s, k }) =>
-            `make pt n="${k}";out;is_in(${s[1].toFixed(5)},${s[0].toFixed(5)})->.a;` +
-            `area.a["boundary"="administrative"]["admin_level"~"^(2|4|6)$"];out tags;`,
-        )
-        .join('');
-    const answer = await overpassRace<{ elements?: Array<{ type: string; tags?: Record<string, string> }> }>(body, signal);
-    if (answer) {
-      const json = answer.json;
-      let current = -1;
-      let bestLevel = -1;
-      for (const el of json.elements ?? []) {
-        if (el.type === 'pt') {
-          current = parseInt(el.tags?.n ?? '-1', 10);
-          bestLevel = -1;
-          continue;
-        }
-        if (current < 0 || !el.tags) continue;
-        const level = parseInt(el.tags.admin_level ?? '', 10);
-        const name = el.tags['name:fr'] || el.tags.name || '';
-        if (name && Number.isFinite(level) && !hierarchy[current][level]) hierarchy[current][level] = name;
-        if (name && Number.isFinite(level) && level > bestLevel) {
-          bestLevel = level;
-          names[current] = name;
-        }
-      }
-    }
-  }
-  return { box: r.box, cols: r.cols, rows: r.rows, ids: r.ids, names, hierarchy };
-}
-
 // ---------------------------------------------------------------------------
 // Cache partagé aperçu / export
 // ---------------------------------------------------------------------------
@@ -590,8 +643,8 @@ interface BoundaryValue {
 
 /**
  * Le relief et les limites sont chargés et mis en cache séparément : le guide du relief
- * (quelques tuiles, ~1 s) s'affiche sans attendre la réponse, plus lente, des serveurs
- * OpenStreetMap. En cas d'échec, nouvel essai différé (15 s, 30 s, 60 s, 120 s).
+ * (une seule requête RGE ALTI) s’affiche sans attendre la réponse, plus lente, des
+ * services de la Géoplateforme (WFS ADMIN EXPRESS). En cas d’échec, nouvel essai différé (15 s, 30 s, 60 s, 120 s).
  */
 const parts: Record<PartName, Map<string, PartState<unknown>>> = {
   elevation: new Map(),

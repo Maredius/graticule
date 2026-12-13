@@ -800,7 +800,7 @@ function blockTitle(p: Painter, x: number, y: number, w: number, s: string): num
 function dataProducerOf(credits: string): string {
   const out: string[] = [];
   if (/IGN/i.test(credits)) out.push('l’IGN');
-  if (/OpenStreetMap|OSM/i.test(credits)) out.push('les contributeurs d’OpenStreetMap');
+  if (/SIA/i.test(credits)) out.push('le SIA');
   return out.join(' et ');
 }
 
@@ -1961,7 +1961,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
       if (!list) {
         if (ctx.data && !ctx.data.loading?.boundaries) {
-          p.text(bx + bw / 2, by + bh / 2 - 1 * fs, 'Serveur OpenStreetMap', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+          p.text(bx + bw / 2, by + bh / 2 - 1 * fs, 'Service ADMIN EXPRESS (IGN)', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
           p.text(bx + bw / 2, by + bh / 2 + 1.2 * fs, 'indisponible — nouvel essai auto.', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
         } else {
           drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
@@ -1984,7 +1984,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         let n = 0;
         for (const line of f.lines) {
           // Tracé découpé au cadre du schéma. La continuité est suivie sur la géométrie source
-          // (et non sur les seuls points conservés) : les limites OSM, très denses, restent
+          // (et non sur les seuls points conservés) : les limites ADMIN EXPRESS restent
           // continues malgré la simplification à ~0,25 mm.
           let run: MmPt[] = [];
           let prev: MmPt | null = null;
