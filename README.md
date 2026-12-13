@@ -1,27 +1,20 @@
 # Graticule
 
-**Éditeur de cartes topographiques dans le navigateur** : dessin vectoriel, carroyage MGRS / UTM, mise en page à l'échelle et export PDF haute résolution, avec un gabarit complet de **carte topographique militaire** (habillage façon AMS / NGA, coupure MGCP Topographic Map 1:50 000 et 1:100 000).
+**Générateur de cartes topographiques militaires DTM50 / DTM100** dans le navigateur, à partir des seules **données souveraines françaises** (IGN, INSEE, SIA). L'application produit des feuilles au **1:50 000** et au **1:100 000** sur la coupure MGCP Topographic Map (MTM), avec la symbologie du catalogue DGIWG DTM50, le quadrillage UTM / MGRS et un habillage complet, exportées en PDF haute résolution.
 
 👉 **[app.graticule.fr](https://app.graticule.fr)**
 
-L'application fonctionne **100 % côté client** : pas de serveur applicatif, pas de compte, pas de base de données. Les fonds de carte et les données d'habillage proviennent de services publics (voir [Services externes](#services-externes)).
-
-> [!IMPORTANT]
-> Les dessins ne sont **pas sauvegardés** : ils restent en mémoire et disparaissent au rechargement de la page. Seul le choix du thème clair / sombre est mémorisé. Exportez votre carte en PDF avant de fermer l'onglet.
+L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de carte, pas de gabarit libre. Elle fonctionne **100 % côté client** (pas de serveur applicatif, pas de compte, aucune clé d'API) ; toutes les données proviennent de services publics français (voir [Sources des données](#sources-des-données)).
 
 ---
 
 ## Sommaire
 
 - [Prise en main](#prise-en-main)
-- [Fonctionnalités](#fonctionnalités)
-  - [Fonds de carte](#fonds-de-carte)
-  - [Dessin et édition vectorielle](#dessin-et-édition-vectorielle)
-  - [Coordonnées, projections et carroyage](#coordonnées-projections-et-carroyage)
-  - [Mise en page](#mise-en-page)
-  - [Carte topographique militaire](#carte-topographique-militaire)
-  - [Export PDF](#export-pdf)
-- [Services externes](#services-externes)
+- [Fond DTM50](#fond-dtm50)
+- [Feuille militaire](#feuille-militaire)
+- [Export PDF](#export-pdf)
+- [Sources des données](#sources-des-données)
 - [Limites connues](#limites-connues)
 - [Raccourcis clavier](#raccourcis-clavier)
 - [Développement](#développement)
@@ -32,33 +25,21 @@ L'application fonctionne **100 % côté client** : pas de serveur applicatif, pa
 
 ## Prise en main
 
-1. **Dessinez** sur la carte avec la barre d'outils de gauche (point, ligne, polygone, cercle, étiquette) et réglez le style de chaque objet dans le panneau **Entité**.
-2. Ouvrez la **Mise en page** (icône carte, en bas de la barre d'outils) : une feuille apparaît au centre de l'écran, à l'échelle choisie.
-3. Choisissez le **gabarit** : *Standard* (format ISO A4 à A0) ou *Carte militaire* (habillage complet, coupure MTM).
-4. Déplacez la carte sous la feuille, puis **fixez l'emprise** (cadenas) pour l'ancrer sur le terrain.
+1. Choisissez la **série** dans le panneau de droite : **DTM50** (1:50 000) ou **DTM100** (1:100 000).
+2. **Déplacez la carte** : la feuille MTM qui contient le centre de l'écran se cale automatiquement ; son numéro, ses feuilles adjacentes et son nom (par défaut la commune la plus peuplée de la feuille, d'après l'INSEE) sont calculés.
+3. **Fixez la feuille** (cadenas, touche `L`) pour naviguer librement sans la perdre ; `F` recadre la vue sur la feuille.
+4. Complétez au besoin le **bandeau et les mentions** (titre, éditeur, édition, classification, notes) et choisissez les **éléments d'habillage**.
 5. Vérifiez le rendu avec la **loupe 1:1** (extrait 5 × 5 cm à la taille réelle du papier), puis **exportez en PDF**.
 
 ---
 
-## Fonctionnalités
+## Fond DTM50
 
-### Fonds de carte
-
-| Fond | Source |
-| --- | --- |
-| Plan IGN vectoriel *(par défaut)* | IGN — Géoplateforme (tuiles vectorielles TMS, style « standard ») |
-| Simili DTM50 militaire | IGN — Géoplateforme (mêmes tuiles vectorielles), symbologie inspirée du DTM50 |
-| Plan IGN v2 images | IGN — Géoplateforme (WMTS) |
-| Orthophotographies | IGN — Géoplateforme (WMTS) |
-| OpenStreetMap | Tuiles standard OSM |
-
-Le Plan IGN vectoriel est dessiné par le navigateur (bibliothèque `ol-mapbox-style`) : routes, bâtiments, courbes de niveau et toponymes restent nets à toutes les résolutions, à l'écran comme à l'export. Si son style est injoignable, l'application bascule sur le Plan IGN en images.
-
-#### Simili DTM50 militaire
+C'est le seul fond de l'application, à l'écran comme à l'export.
 
 Les tuiles vectorielles du Plan IGN sont dessinées avec une symbologie reprise du catalogue de représentation DTM50 (DGIWG 252-2) : routes à bord noir et âme brun 1815 (largeur selon le nombre de voies), voies ferrées à traverses, courbes de niveau brunes (maîtresses 0,2 mm, normales 0,1 mm), hydrographie cyan, forêts vert 362 tramé avec motif d'arbres selon l'essence, bâti noir sur zone bâtie tramée, frontières et limites de région du catalogue. Les écritures sont en Roboto Condensed, aux corps de l'annexe D ; les noms d'eau sont en bleu foncé 662 (lecture en lumière rouge). La table de correspondance entre codes IGN et objets DTM50 est tenue à part ; le code est dans `src/map/dtm50/`.
 
-La symbologie est calibrée pour le **1:50 000** : épaisseurs et corps sont des millimètres et des points papier, rendus avec le pixel normalisé de 0,28 mm. À l'écran, l'encart du fond indique l'échelle courante et propose de caler l'affichage au 1:50 000 :
+La symbologie est calibrée pour le **1:50 000** : épaisseurs et corps sont des millimètres et des points papier, rendus avec le pixel normalisé de 0,28 mm. À l'écran, le rendu dépend de l'échelle d'affichage :
 
 | Échelle à l'écran | Rendu |
 | --- | --- |
@@ -67,7 +48,7 @@ La symbologie est calibrée pour le **1:50 000** : épaisseurs et corps sont des
 | Jusqu'au 1:75 000 | Symboles et écritures à leur taille papier, carte un peu plus chargée. |
 | Au-delà du 1:75 000 | Vue d'ensemble : symboles réduits, détails (bâtiments, chemins, courbes normales…) masqués. |
 
-À l'export, pas d'effet loupe : imprimée à une autre échelle que le 1:50 000, la carte garde ses symboles à la taille papier (au-delà du 1:75 000, vue d'ensemble), ce que la mise en page rappelle.
+À l'export, pas d'effet loupe : la feuille DTM100 (1:100 000) garde les symboles à leur taille papier en vue d'ensemble (détails masqués), ce que le panneau rappelle.
 
 Bâtiments : au niveau de tuiles du 1:50 000, le Plan IGN ne garde que les gros bâtiments (hangars, silos, serres). Le fond lit donc la seule couche des bâtiments, et la zone bâtie, dans le niveau suivant, en dessous du 1:150 000. Il applique ensuite les règles du catalogue : hors zone bâtie, chaque bâtiment est représenté, en carré noir de 0,5 mm (environ 25 m au sol) ou à sa forme réelle s'il est plus grand ; dans la zone bâtie, seuls les bâtiments remarquables (édifices religieux avec leur croix, châteaux d'eau, châteaux, tours et moulins, monuments, gares, silos) et les très grands bâtiments sont retenus. Les levées de terre et les stèles sont aussi représentées ; les croix et calvaires, absents du catalogue, ne le sont pas. Les deux niveaux de tuiles sont dessinés dans l'ordre du catalogue : zone bâtie, surfaces (végétation, eau), bâtiments, puis routes et écritures, et enfin les pictogrammes des bâtiments (croix des églises, châteaux d'eau, tours et moulins), qui restent visibles au milieu des rues des centres anciens.
 
@@ -79,7 +60,7 @@ Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châtea
 
 Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison.
 
-Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agricoles. Les parcelles du Registre parcellaire graphique (RPG, dernier millésime) sont affichées jusqu'au 1:110 000 (voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies) pour leur chargement) et rattachées à un objet DTM50 par leur code de culture ou, à défaut, leur groupe de cultures :
+Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agricoles. Les parcelles du Registre parcellaire graphique (RPG, dernier millésime) sont affichées jusqu'au 1:110 000 (voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies)) et rattachées à un objet DTM50 par leur code de culture ou, à défaut, leur groupe de cultures :
 
 | Objet DTM50 | Symbole | Parcelles du RPG |
 | --- | --- | --- |
@@ -112,63 +93,39 @@ Options du lancement : `only` (`rpg` ou `haies`, pour un seul jeu), `zones` (ex.
 
 Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. La liste est mise à jour automatiquement : le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi), et la mise en ligne du site, relancée chaque jeudi matin, télécharge celui du cycle en vigueur (voir [Déploiement](#déploiement)). Le fichier `public/dtm50/obstacles-sia.json` du dépôt sert de repli ; il se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
-Aucune clé d'API n'est nécessaire. L'interface propose un mode plein écran, des panneaux latéraux flottants et un thème clair ou sombre.
 
-### Dessin et édition vectorielle
+---
 
-- **Outils** : point, ligne, polygone, cercle, étiquette libre, gomme.
-- **Aimantation** (*snapping*) sur les sommets et segments existants (icône aimant ou touche `S`).
-- **Édition des sommets** : déplacement, insertion au milieu d'un segment, suppression par `Alt + clic`.
-- **Sélection multiple** (`Ctrl` / `Cmd` ou `Maj` + clic), déplacement et rotation de groupe avec poignées de transformation.
-- **Style par objet** : trait (épaisseur, continu / tirets / pointillés, couleur, opacité), remplissage, symbole des points, étiquettes multilignes (police, graisse, italique, halo, boîte de fond, contour).
-- **Copie de style** d'une entité vers une ou plusieurs autres.
-- **Liste des entités** : visibilité, zoom sur l'objet, renommage, suppression, ordre d'empilement par glisser-déposer ou flèches.
-- **Historique** Annuler / Rétablir.
+## Feuille militaire
 
-### Coordonnées, projections et carroyage
+La feuille reproduit la présentation des cartes topographiques OTAN / NGA. Le diagramme de déclinaison tient lieu de flèche du Nord et le quadrillage UTM est noir, opaque et sans halo, comme le veut l'habillage DTM50.
 
-- Coordonnées du curseur en **WGS84** (degrés décimaux et DMS) et en **MGRS** dans la barre d'état.
-- Carroyage de mise en page **MGRS**, **UTM** ou **WGS84** : pas automatique ou imposé (100 m à 100 km), couleur, opacité, style de trait, halo, étiquettes de bordure, police et taille. Le gabarit *Carte militaire* le passe en noir, opaque et sans halo, comme le veut l'habillage DTM50 (réglages modifiables ensuite).
-- En carroyage MGRS / UTM, la vue est reprojetée dans le **fuseau UTM** de la feuille (`EPSG:326xx` / `EPSG:327xx`), pour un quadrillage parfaitement orthogonal. Les géométries sont alors réexprimées dans ce fuseau (les cercles gardent leur rayon au sol) ; l'historique conserve un format de référence en `EPSG:3857`.
-
-### Mise en page
-
-- Formats **ISO A4, A3, A2, A1, A0**, portrait ou paysage, avec des marges et une typographie adaptées à chaque format.
-- **Échelle** `1/N` : valeurs prédéfinies (1:10 000 à 1:100 000) ou saisie libre.
-- **Emprise** centrée dans l'espace libre entre les panneaux, ou **fixée** sur des coordonnées géographiques (on peut alors zoomer et se déplacer librement sans la perdre).
-- **Habillage standard** : flèche du Nord (3 styles), légende automatique (libellés modifiables, ordre, masquage, filtrage sur l'emprise), cartouche (émetteur, titre, mentions, échelle graphique), hirondelles de coupe.
-- **Anti-collision** des étiquettes et **mise à l'échelle des entités** : l'aperçu montre les épaisseurs et corps de texte tels qu'ils seront imprimés.
-- **Loupe 1:1** : extrait réel de 5 × 5 cm du PDF final, déplaçable sur la feuille.
-
-### Carte topographique militaire
-
-Le gabarit **Carte militaire** reproduit la présentation des cartes topographiques AMS / NGA (séries V7xx, L7xxx) et des cartes OTAN. Les échelles sont alors limitées au **1:50 000** et au **1:100 000**, le diagramme de déclinaison remplace la flèche du Nord et le quadrillage passe en noir.
-
-#### Habillage de la feuille
+### Habillage de la feuille
 
 | Zone | Contenu |
 | --- | --- |
 | **Bandeau supérieur** | Pays ou région (nom de série), « CARTE TOPOGRAPHIQUE » et échelle à gauche ; nom de la feuille au centre ; édition, série et numéro de feuille à droite. |
 | **Mention de protection** | Aucune pour « NON PROTÉGÉ » (valeur par défaut). Une mention de diffusion restreinte s'inscrit en bas à droite ; une classification (confidentiel et au-delà) en haut à droite et en bas à droite, en brun-rouge comme le prévoit la DTM50. |
 | **Cadre** | Filet noir, coordonnées géographiques des quatre angles, graduations à la minute qui chevauchent le filet et valeurs toutes les 5′ (10′ au 1:100 000), étiquettes du quadrillage UTM façon NGA (deux chiffres principaux, valeur complète `⁴24 000m E.` sur la première ligne), longueur d'une seconde de latitude et de longitude sur les quatre côtés. |
-| **Légende** | Note de publication (mois et année, producteur, producteur des données), date des informations, légende des objets dessinés. |
+| **Légende** | Note de publication (mois et année, producteur, producteur des données), date des informations, légende des principaux symboles DTM50 (réseau routier, voies ferrées, hydrographie, végétation, bâti, courbes, quadrillage). |
 | **Échelles** | Échelles graphiques en kilomètres, miles terrestres et milles nautiques (talon subdivisé), note de vérification de l'échelle d'impression, unité des altitudes puis équidistance des courbes. |
 | **Notes géodésiques** | Ellipsoïde, système géodésique, projection, carroyage, référence altimétrique. |
 | **Déclinaison** | Diagramme NG / Nq / Nm (modèle **WMM 2025**) avec arcs, valeurs en degrés et en millièmes OTAN, convergence des méridiens, variation annuelle, règles de conversion gisement ↔ azimut magnétique. Les angles trop faibles sont exagérés et signalés comme tels. |
 | **Référence de carroyage** | Encadré façon NGA : exemple de carré de 1 000 m, identification des carrés de 100 000 m et de leurs limites (notation `⁵³00`), désignation de zone, mode opératoire de lecture à 100 m (ou 10 m) avec exemples. |
 | **Guide des pentes** | Abaque de 5 % (2,9°) à 15 % (8,5°) sur 6 courbes (écarts AB entre deux courbes et AC entre deux courbes maîtresses), calculé d'après l'équidistance et l'échelle, avec le rappel du système géodésique (WGS 84) en dessous. |
-| **Guide des altitudes** | Teintes haut / moyen / bas avec leur index à gauche (altitudes des limites), points cotés, hydrographie principale, quadrillage de 10 km, calculés à partir d'un modèle numérique de terrain. Relief de moins de 100 m : ni teintes ni index. |
-| **Schéma des limites** | Frontières, régions et départements (ou équivalents) issus d'OpenStreetMap, avec le nom de chaque zone inscrit en son centre l'hydrographie principale (grands cours d'eau, plans d'eau étendus, trait de côte) et la note de non-garantie des limites en dessous. |
+| **Guide des altitudes** | Teintes haut / moyen / bas avec leur index à gauche (altitudes des limites), points cotés, hydrographie principale, quadrillage de 10 km, calculés à partir du MNT RGE ALTI® de l'IGN. Relief de moins de 100 m : ni teintes ni index. |
+| **Schéma des limites** | Limite d'État (Plan IGN), régions et départements (ADMIN EXPRESS), avec le nom de chaque département inscrit en son centre, l'hydrographie principale (grands cours d'eau, plans d'eau étendus, trait de côte) et la note de non-garantie des limites en dessous. |
 | **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante (cerclée d'un trait épais), avec frontières et hydrographie principale. |
 | **Notes** | Avertissements libres et sources. |
 
 L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement, en français. La bande inférieure des feuilles MTM mesure environ 10,5 cm pour les accueillir. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
 
-Chaque élément peut être désactivé. Quand la largeur manque (petits formats), les blocs les moins prioritaires sont retirés automatiquement et les notes passent sous la légende.
 
-#### Coupure MGCP Topographic Map (MTM)
+Chaque élément peut être désactivé (panneau *Éléments d'habillage*).
 
-Avec l'option **Caler sur la coupure MTM** (active par défaut), la feuille suit exactement le découpage défini par la spécification DGIWG DTM50 :
+### Coupure MGCP Topographic Map (MTM)
+
+La feuille suit exactement le découpage défini par la spécification DGIWG DTM50 :
 
 - une feuille **1:50 000** couvre **15′ en latitude**, et une largeur en longitude qui dépend de la latitude :
 
@@ -180,64 +137,65 @@ Avec l'option **Caler sur la coupure MTM** (active par défaut), la feuille suit
 - le numéro `CCRR` donne la colonne et la rangée de la feuille 1:100 000. Les quarts au 1:50 000 sont numérotés `-1` à `-4` dans le sens horaire à partir du nord-est (ou `I` à `IV`, notation AMS) ;
 - l'**origine de la série** (coin sud-ouest de la feuille `1010`) est paramétrable. La valeur par défaut (6° O / 41° N) est arbitraire : pour retrouver les numéros d'une série existante, saisissez son origine officielle.
 
-En mode coupure, le format papier est calculé d'après la feuille, les feuilles adjacentes sont déterminées automatiquement et les coupures voisines sont tracées autour de la feuille dans l'aperçu. Changer d'échelle recadre sur la feuille 1:50 000 ou 1:100 000 qui contient le point d'ancrage, emprise fixée comprise.
+Le format papier est calculé d'après la feuille, les feuilles adjacentes sont déterminées automatiquement et les coupures voisines sont tracées autour de la feuille dans l'aperçu. Changer de série recadre sur la feuille 1:50 000 ou 1:100 000 qui contient le point d'ancrage, feuille fixée comprise.
 
 Chaque feuille MTM est affichée dans une **projection de Mercator transverse centrée sur son propre méridien**. Le cadre géographique reste droit (nord en haut) et c'est le quadrillage UTM qui apparaît légèrement incliné de la convergence des méridiens, comme sur les cartes NGA.
 
-#### Données d'habillage
+### Données d'habillage
 
-Le guide des altitudes et le schéma des limites s'appuient sur des données téléchargées à la demande :
+Le guide des altitudes et le schéma des limites s'appuient sur des données de la Géoplateforme téléchargées à la demande :
 
-- elles se **mettent à jour** quand la feuille bouge : un indicateur « Actualisation » s'affiche pendant le chargement, puis l'encart est recalculé dès que la carte s'arrête ;
-- l'affichage est **progressif** : le guide des altitudes (~1 s) n'attend pas les limites ; les tracés des limites apparaissent dès leur réception, puis les noms des zones ;
-- altitudes et limites ont chacune leur **cache** : un déplacement de la feuille ne recharge que ce qui manque ;
-- en cas d'échec (serveur saturé), un **nouvel essai automatique** a lieu après 15 s, 30 s, 60 s puis 120 s ;
-- à l'export, ces données sont chargées **dès le début**, en parallèle du fond de carte, et attendues jusqu'à 40 s au total : passé ce délai, le PDF contient ce qui est arrivé (le guide des altitudes seul, par exemple).
+- **altitudes** : MNT RGE ALTI® en une seule requête (WMS raster `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` au format BIL 32 bits), avec repli sur le service de calcul altimétrique ;
+- **limites** : départements et régions d'ADMIN EXPRESS (WFS), limite d'État du Plan IGN ; chaque zone est nommée par le département qui la contient ;
+- **hydrographie des schémas** (limites, assemblage) : cours d'eau principaux, plans d'eau, trait de côte et frontières lus dans les tuiles vectorielles Plan IGN.
 
-### Export PDF
-
-- Dimensions exactes du papier (format ISO, ou format calculé d'une coupure MTM), à **150, 200 ou 300 DPI**.
-- Nom de fichier explicite : titre, feuille, échelle, date, heure et résolution (ex. `carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf`).
-- **Tuiles vectorielles fiabilisées** : chaque tuile vectorielle (Plan IGN, simili DTM50) est relancée jusqu'à trois fois (délai de 10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. À l'export, une tuile toujours indisponible laisse une zone blanche au lieu d'être remplacée par une tuile d'un autre niveau (traits épaissis, détails manquants), et l'alerte de fin d'export indique combien de tuiles manquent.
-- **Fond adapté à l'échelle** : le fond est chargé au niveau où un pixel mesure environ 0,28 mm sur le papier (comme à l'écran), si bien que textes et symboles gardent leur taille de lecture. Le Plan IGN vectoriel et le simili DTM50 sont ensuite dessinés directement à la résolution d'export (textes nets) ; les fonds en images (orthophotos, OSM, Plan IGN v2) sont agrandis et restent limités par leur résolution d'origine.
-- Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon seulement après 30 s sans aucune tuile reçue, 3 min au plus) : pas de mélange de niveaux de zoom dans le PDF.
-- Fond de carte rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon) puis compressés en JPEG, et PDF assemblé dans un **Web Worker** : les grands formats (jusqu'à A0) ne saturent pas la mémoire, et l'export peut être annulé.
-- **Vectoriel** pour tout le reste : objets dessinés, carroyage, cartouche, légende et habillage militaire. Les textes sont sélectionnables.
-- **Aperçu fidèle** : l'habillage militaire est calculé une seule fois sous forme de primitives en millimètres, puis peint à l'identique à l'écran et dans le PDF.
+Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actualisation » pendant le chargement), ont chacune leur **cache**, et en cas d'échec un **nouvel essai automatique** a lieu après 15 s, 30 s, 60 s puis 120 s. À l'export, elles sont chargées **dès le début**, en parallèle du fond, et attendues jusqu'à 40 s : passé ce délai, le PDF contient ce qui est arrivé.
 
 ---
 
-## Services externes
+## Export PDF
 
-| Service | Usage | Remarques |
+- Dimensions exactes du papier calculées d'après la feuille MTM, à **150, 200 ou 300 DPI**.
+- Nom de fichier explicite : série, numéro de feuille, titre, date, heure et résolution (ex. `DTM50_2221-3_Bourges_2026-12-13_165712_300dpi.pdf`).
+- **Fond adapté à l'échelle** : chargé au niveau où un pixel mesure environ 0,28 mm sur le papier, puis dessiné directement à la résolution d'export (textes nets).
+- **Tuiles fiabilisées** : chaque tuile est relancée jusqu'à trois fois (10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. Une tuile toujours indisponible laisse une zone blanche (jamais une tuile d'un autre niveau) et l'alerte de fin d'export indique combien de tuiles manquent. Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon après 30 s sans tuile reçue, 3 min au plus).
+- Fond rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon) compressés en JPEG, PDF assemblé dans un **Web Worker** : pas de saturation mémoire, export annulable.
+- **Vectoriel** pour le quadrillage et l'habillage, calculés une seule fois en primitives millimétriques puis peints à l'identique à l'écran et dans le PDF. Les textes sont sélectionnables.
+
+---
+
+## Sources des données
+
+| Source | Usage | Accès |
 | --- | --- | --- |
-| [Géoplateforme IGN](https://geoservices.ign.fr/) | Plan IGN (vectoriel et v2), simili DTM50, orthophotographies, cultures et haies du simili DTM50 (RPG, BD HAIE) | TMS vectoriel, WMTS et WFS publics, sans clé. Le RPG et la BD HAIE sont servis par le site en PMTiles, fabriqués depuis le [service de téléchargement](https://data.geopf.fr/telechargement/capabilities) ; le WFS sert de repli. |
-| [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux du simili DTM50 | Fichier des obstacles de l'eAIP (ENR 5.4), téléchargé au déploiement et servi avec le site : le navigateur n'interroge pas le SIA. Licence ouverte du SIA : source et date de mise à jour citées. |
-| [OpenStreetMap](https://www.openstreetmap.org/copyright) | Fond OSM | Données © contributeurs OpenStreetMap (ODbL). |
-| [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (AWS Open Data) | Guide des altitudes | Tuiles d'altitude au format *Terrarium*. |
-| API Overpass ([overpass-api.de](https://overpass-api.de/) et miroirs) | Schéma des limites et noms des zones | Serveurs publics parfois saturés : quatre serveurs sont mis en concurrence (un nouveau toutes les 4 s tant qu'aucun n'a répondu), le plus rapide est réinterrogé en premier, puis de nouveaux essais sont faits automatiquement. Seuls les tronçons de limites situés dans la zone sont demandés. |
-| Modèle WMM 2025 (paquet [`geomagnetism`](https://www.npmjs.com/package/geomagnetism)) | Déclinaison magnétique | Calcul local, sans appel réseau. |
+| [IGN — Géoplateforme](https://geoservices.ign.fr/) : Plan IGN | Fond DTM50, limite d'État, hydrographie des schémas | Tuiles vectorielles TMS publiques, sans clé |
+| IGN — RPG (ASP) et BD HAIE | Cultures et haies du fond DTM50 | PMTiles servis avec le site (fabriqués depuis le [service de téléchargement](https://data.geopf.fr/telechargement/capabilities)), WFS de la Géoplateforme en repli |
+| IGN — RGE ALTI® | Guide des altitudes | WMS raster (BIL) et service de calcul altimétrique de la Géoplateforme |
+| IGN — ADMIN EXPRESS | Schéma des limites et noms des zones | WFS de la Géoplateforme |
+| INSEE via [geo.api.gouv.fr](https://geo.api.gouv.fr/) | Rang des noms de villes, nom par défaut de la feuille | Fichier `communes-population.json` produit au déploiement |
+| [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux | Fichier de l'eAIP (ENR 5.4) téléchargé au déploiement et servi avec le site |
+| Modèle WMM 2025 (paquet [`geomagnetism`](https://www.npmjs.com/package/geomagnetism)) | Déclinaison magnétique | Calcul local, sans appel réseau |
 
-Les attributions des fonds de carte figurent dans l'interface et sur les PDF exportés.
+Les attributions figurent dans l'interface et sur les PDF exportés.
 
 ---
 
 ## Limites connues
 
-- **Pas de sauvegarde** des dessins (ni import / export de fichiers vectoriels) : tout est perdu au rechargement.
+- **Pas de sauvegarde** : seuls le thème clair / sombre est mémorisé ; les réglages de la feuille sont perdus au rechargement.
 - **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
-- **Disponibilité d'Overpass** : si les serveurs restent indisponibles, l'encart des limites l'indique. Un PDF exporté à ce moment-là contiendra ce message : attendez que les limites s'affichent dans l'aperçu avant d'exporter.
-- **Simili DTM50** : rendu vérifié sur des tuiles réelles du Plan IGN et sur des feuilles exportées ; écarts connus au catalogue :
-  - pas de légende des symboles DTM50 dans la marge (seule la légende des objets dessinés), pas de glossaire des abréviations ;
+- **DTM100** : la feuille au 1:100 000 utilise la symbologie DTM50 en vue d'ensemble (symboles à la taille papier, détails masqués), pas une symbologie DTM100 propre.
+- **Services de la Géoplateforme** : si un service reste indisponible, l'encart concerné l'indique ; attendez que les données s'affichent dans l'aperçu avant d'exporter.
+- **Fond DTM50** : écarts connus au catalogue :
+  - pas de glossaire des abréviations ; la légende de la marge ne reprend que les principaux symboles ;
   - haies : pas d'éclaircissement des haies parallèles trop proches (SPO_065) ; une haie qui entre dans une zone bâtie y est masquée, pas supprimée en entier ;
   - cultures : le RPG ne couvre que les parcelles déclarées à la PAC, et ne dit ni l'irrigation permanente (PO_7005) ni les terrasses ; une parcelle est écrite d'après sa propre surface, sans la fusionner d'abord avec ses voisines ;
   - pas de déplacement des symboles (une croix d'église peut chevaucher une rue) ni des cotes (une cote qui gêne une écriture est effacée) ;
   - cotes des courbes posées le long de la courbe, sans la règle « tête vers l'amont » ;
   - symbole des rues repris de la figure 1 du catalogue, faute de l'annexe A ; règles détaillées par objet (annexes A et J) non vérifiées ;
   - un nom de cours d'eau ou une cote dont l'emplacement retenu est occupé par une autre écriture n'est pas reporté ailleurs avant 150 mm (120 mm pour les cotes) ;
-  - noms de lieux : pas de position de repli (en bas à droite, en haut à gauche…) quand la position préférée est occupée (figure 21) , pas de lettres espacées pour l'habitat dispersé (§ 3.6.3 : rien ne le signale dans les données de l'IGN) ;
+  - noms de lieux : pas de position de repli quand la position préférée est occupée (figure 21), pas de lettres espacées pour l'habitat dispersé (§ 3.6.3) ;
   - obstacles : la liste du SIA ne couvre ni les abords des aérodromes ni les ouvrages de 46 à 50 m, et la règle de non-regroupement près des aérodromes n'est pas appliquée.
-- **Polices PDF** : l'habillage militaire est composé en Roboto Condensed, incorporée au PDF. Les autres textes (étiquettes, gabarit standard) utilisent les polices standard du PDF (Helvetica, Times, Courier), sans police embarquée : Inter et Arial sont rendues en Helvetica, Georgia en Times, Courier New en Courier, et les caractères hors du jeu Windows-1252 sont remplacés.
 
 ---
 
@@ -245,20 +203,10 @@ Les attributions des fonds de carte figurent dans l'interface et sur les PDF exp
 
 | Touche | Action |
 | --- | --- |
-| `H` | Main (navigation) |
-| `V` | Sélection |
-| `P` / `L` / `G` / `C` | Point / Ligne / Polygone / Cercle |
-| `T` | Étiquette libre |
-| `E` | Gomme |
-| `S` | Aimantation |
-| `Alt` + clic | Supprimer un sommet (outil Sélection) |
-| `Suppr` / `Retour arrière` | Supprimer la sélection |
-| `Ctrl` + `Z` | Annuler |
-| `Ctrl` + `Y` ou `Ctrl` + `Maj` + `Z` | Rétablir |
-| `Échap` | Annuler l'action en cours, revenir à la navigation |
-| `?` | Aide des raccourcis |
-
-Sur macOS, `Cmd` remplace `Ctrl`.
+| `L` | Fixer / libérer la feuille sur le terrain |
+| `F` | Cadrer la vue sur la feuille |
+| `Échap` | Annuler le choix d'emplacement de la loupe |
+| `?` | Aide |
 
 ---
 
@@ -277,13 +225,13 @@ npm run preview  # sert le build de production
 
 `npm run build` est la seule vérification automatique du projet : il n'y a ni tests automatisés ni linter séparé.
 
-Le script `scripts/sia-obstacles.py` (obstacles du SIA) demande Python 3 et le paquet `openpyxl`.
+Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG et BD HAIE) demandent Python 3.
 
 ### Stack technique
 
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
-- **OpenLayers** : carte, interactions, rendu vectoriel et reprojection des fonds ; **ol-mapbox-style** pour le style du Plan IGN en tuiles vectorielles.
-- **proj4** (projections UTM et Mercator transverses locales), **mgrs** (carroyage militaire), **@turf/turf** (géométrie), **geomagnetism** (déclinaison WMM).
+- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures et des haies.
+- **proj4** (projections UTM et Mercator transverses locales), **mgrs** (quadrillage militaire), **geomagnetism** (déclinaison WMM).
 - **jsPDF** : assemblage des PDF dans un module Worker.
 - Charte graphique autonome : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework d'interface.
 
@@ -291,49 +239,49 @@ Le script `scripts/sia-obstacles.py` (obstacles du SIA) demande Python 3 et le p
 
 ```
 src/
-├── main.ts                       Contrôleur principal : carte, outils, sélection, raccourcis
-├── types.ts                      Types partagés (outils, styles, configuration de mise en page)
+├── main.ts                       Carte DTM50, barre d'état, raccourcis, démarrage
+├── types.ts                      Configuration de la feuille (série, quadrillage, habillage)
 ├── theme.css · icons.css · style.css
 ├── map/
-│   ├── basemaps.ts               Fonds de carte (Plan IGN vectoriel, simili DTM50, tuiles images), attributions
-│   ├── dtm50/                    Symbologie simili DTM50
+│   ├── basemaps.ts               Fond DTM50 (tuiles Plan IGN), attributions
+│   ├── dtm50/                    Symbologie DTM50
 │   │   ├── palette.ts            Couleurs, unités papier (mm, pt), facteur des symboles selon l'échelle
 │   │   ├── pictos.ts             Motifs (annexe I) et pictogrammes (annexe H)
 │   │   ├── style.ts              Fonction de style : symboles, écritures, placement des noms
 │   │   ├── buildings.ts          Analyse des tuiles : bâtiments, rues, ponts
+│   │   ├── communes.ts           Populations INSEE : rang des noms, nom par défaut de la feuille
+│   │   ├── crops.ts · hedges.ts  Cultures (RPG) et haies (BD HAIE)
+│   │   ├── agri-tiles.ts · wfs.ts  Chargement PMTiles et WFS de repli
 │   │   ├── obstacles.ts          Obstacles du SIA : chargement, doublons avec le Plan IGN
 │   │   └── obstacles-style.ts    Obstacles : symboles, regroupements, écritures
 │   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions
-│   ├── styles.ts                 Styles OpenLayers des entités
-│   ├── geometry-utils.ts         Calculs géométriques
-│   └── transform-gizmo.ts        Poignées de déplacement et de rotation
+│   ├── color.ts                  Conversions de couleurs
+│   └── geometry-utils.ts         Distances et coordonnées du curseur
 ├── layout/
-│   ├── print-layout-controller.ts  Mise en page : feuille, emprise, panneau, aperçu, loupe
-│   ├── paper-math.ts             Formats, marges, échelle, emprise terrain
-│   ├── grid-engine.ts            Carroyage MGRS / UTM / WGS84
-│   ├── carto-furniture.ts        Flèche du Nord, légende, cartouche (gabarit standard)
-│   ├── military-marginalia.ts    Habillage militaire (primitives en mm, peinture Canvas)
+│   ├── print-layout-controller.ts  Feuille : calage MTM, panneau, aperçu, loupe, export
+│   ├── paper-math.ts             Papier, cadre utile, échelle, emprise terrain
+│   ├── sheet-mask.ts             Masque hors feuille et repères de coupe
+│   ├── grid-engine.ts            Quadrillage UTM / MGRS
+│   ├── military-marginalia.ts    Habillage (primitives en mm, peinture Canvas)
 │   ├── margin-fonts.ts           Police étroite de l'habillage (aperçu et PDF)
-│   ├── mtm-index.ts              Découpage MGCP Topographic Map (DTM50)
-│   └── margin-data.ts            Altitudes (Terrain Tiles) et limites (Overpass), caches
-├── export/
-│   ├── pdf-exporter.ts           Préparation de l'export (thread principal)
-│   ├── pdf-worker.ts             Assemblage jsPDF (Web Worker)
-│   ├── pdf-marginalia.ts         Peinture vectorielle de l'habillage militaire
-│   └── pdf-types.ts              Contrat de données thread principal ↔ worker
-└── state/
-    └── history.ts                Historique Annuler / Rétablir
+│   ├── mtm-index.ts              Coupure MGCP Topographic Map
+│   └── margin-data.ts            Altitudes (RGE ALTI) et limites (ADMIN EXPRESS), caches
+└── export/
+    ├── pdf-exporter.ts           Préparation de l'export (thread principal)
+    ├── pdf-worker.ts             Assemblage jsPDF (Web Worker)
+    ├── pdf-marginalia.ts         Peinture vectorielle de l'habillage
+    └── pdf-types.ts              Contrat de données thread principal ↔ worker
 
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
-scripts/sia-obstacles.py          Conversion (et téléchargement) du fichier d'obstacles du SIA
+scripts/                          Obstacles du SIA, populations INSEE, tuiles RPG / BD HAIE
 ```
 
 ### Principes d'architecture
 
-- **Une seule géométrie de feuille.** `paper-math.ts` calcule les dimensions du papier, les marges (homogènes ou asymétriques en gabarit militaire) et le cadre utile. L'aperçu et l'export en dépendent tous les deux, ce qui garantit qu'ils coïncident.
+- **Une seule géométrie de feuille.** `paper-math.ts` calcule le papier, les marges et le cadre utile d'après la coupure MTM ; l'aperçu et l'export en dépendent tous les deux.
 - **Habillage en primitives.** `military-marginalia.ts` produit une liste de traits, aplats et textes en millimètres, peinte par Canvas 2D à l'écran et par jsPDF (`pdf-marginalia.ts`) à l'export.
-- **Projection active.** Selon le carroyage et le gabarit : Web Mercator, fuseau UTM, ou Mercator transverse centrée sur le méridien d'une feuille MTM. Toutes les projections enregistrées disposent de conversions directes entre elles.
-- **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites. Relief et limites sont chargés séparément et affichés au fur et à mesure ; l'export les attend dans un délai borné.
+- **Projection de la feuille.** Chaque feuille MTM est affichée dans une Mercator transverse centrée sur son méridien ; le quadrillage UTM y est tracé avec sa convergence.
+- **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites, affichées au fur et à mesure ; l'export les attend dans un délai borné.
 
 ---
 

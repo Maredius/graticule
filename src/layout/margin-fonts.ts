@@ -24,13 +24,7 @@ function fontUrl(style: MarginFontStyle): string {
   return `${import.meta.env.BASE_URL}fonts/${FILES[style]}`;
 }
 
-let loaded = false;
 let loading: Promise<boolean> | null = null;
-
-/** Vrai quand la police est utilisable pour l'aperçu et la mesure des textes. */
-export function marginFontsReady(): boolean {
-  return loaded;
-}
 
 /** Charge la police dans le document (une seule fois). Résolue à `false` en cas d'échec. */
 export function loadMarginFonts(): Promise<boolean> {
@@ -49,7 +43,6 @@ export function loadMarginFonts(): Promise<boolean> {
   loading = Promise.all(faces.map((f) => f.load()))
     .then((ok) => {
       ok.forEach((f) => document.fonts.add(f));
-      loaded = true;
       return true;
     })
     .catch((err) => {

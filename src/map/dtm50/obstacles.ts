@@ -166,11 +166,6 @@ export function loadSiaObstacles(): Promise<void> {
   return loading;
 }
 
-/** Cycle AIRAC des obstacles chargés (vide si aucun). */
-export function siaObstaclesCycle(): string {
-  return obstacles.length ? cycle : '';
-}
-
 /** Mention de source exigée par la licence du SIA. */
 export function siaAttribution(): string {
   if (!obstacles.length) return '';

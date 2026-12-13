@@ -239,27 +239,6 @@ export function computeSheetExtent(
 }
 
 /**
- * Calcule l'emprise EPSG:3857 exacte du cadre utile (`mapWidthMm × mapHeightMm`)
- * à l'échelle cible autour du centre donné (strictement identique à l'écran et dans le PDF).
- */
-export function computeSheetExtent3857(
-  center3857: [number, number],
-  format: PaperFormat,
-  orientation: PaperOrientation,
-  scaleDenominator: number,
-  template: SheetGeometryArg = {},
-): Extent {
-  return computeSheetExtent(
-    center3857,
-    'EPSG:3857',
-    format,
-    orientation,
-    scaleDenominator,
-    template,
-  );
-}
-
-/**
  * Projette une emprise (exprimée dans la projection de la vue) en boîte écran
  * (pixels CSS dans le viewport de la carte).
  */
