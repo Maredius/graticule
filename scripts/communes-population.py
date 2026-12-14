@@ -12,9 +12,9 @@ ce fichier la donne, avec le centre de chaque commune pour lever les homonymies.
 Sources :
 - API Découpage administratif (https://geo.api.gouv.fr) : communes actuelles, population
   municipale de l'INSEE et centre ;
-- jeu « découpage administratif » d'Etalab (paquet npm @etalab/decoupage-administratif) :
-  communes déléguées et associées des communes nouvelles, que l'INSEE ne recense plus. Le Plan
-  IGN écrit le nom de leur bourg (Caumont-l'Éventé, dans Caumont-sur-Aure).
+- même API, types `commune-deleguee` et `commune-associee` : communes déléguées et associées
+  des communes nouvelles, qui n'ont plus de population propre. Le Plan IGN écrit le nom de leur
+  bourg (Caumont-l'Éventé, dans Caumont-sur-Aure).
 `--from` lit des réponses déjà téléchargées au lieu d'interroger ces sources.
 
 Une commune déléguée n'a pas de population propre : celle qui est chef-lieu prend la population
@@ -34,7 +34,7 @@ import urllib.request
 from pathlib import Path
 
 API_URL = "https://geo.api.gouv.fr/communes?fields=nom,code,population,centre&format=json"
-DECOUPAGE_URL = "https://unpkg.com/@etalab/decoupage-administratif/data/communes.json"
+DECOUPAGE_URL = "https://geo.api.gouv.fr/communes?type=commune-deleguee,commune-associee&fields=nom,code,chefLieu,type&format=json"
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "public" / "dtm50" / "communes-population.json"
 # Garde-fou : une réponse tronquée ne doit pas remplacer le fichier.
 MIN_COMMUNES = 30_000
@@ -62,7 +62,7 @@ def convert(communes: list, decoupage: list) -> dict:
         raise SystemExit(f"Seulement {len(rows)} communes avec population et centre : fichier non écrit.")
     delegated = 0
     for c in decoupage:
-        if c.get("type") not in ("commune-deleguee", "commune-associee"):
+        if c.get("type", "commune-deleguee") not in ("commune-deleguee", "commune-associee"):
             continue
         name = (c.get("nom") or "").strip()
         parent = current.get(c.get("chefLieu"))
@@ -76,7 +76,7 @@ def convert(communes: list, decoupage: list) -> dict:
         print(f"Attention : seulement {delegated} communes déléguées ou associées.", file=sys.stderr)
     rows.sort(key=lambda r: (r[0], r[1], r[2]))
     return {
-        "source": "INSEE, populations municipales (geo.api.gouv.fr) ; Etalab, découpage administratif",
+        "source": "INSEE, populations municipales et communes déléguées (geo.api.gouv.fr)",
         "date": datetime.date.today().isoformat(),
         "fields": ["nom", "lon", "lat", "population", "nature"],
         "data": rows,

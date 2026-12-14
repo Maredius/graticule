@@ -152,14 +152,3 @@ export function resolveLocalTmProjection(lon0: number, lat0: number): LayoutProj
   return { code, proj4Definition: def, zone, hemisphere, isUtm: true, isLocalTm: true, gridCode };
 }
 
-/** Intitulé exact de la projection affiché dans le cartouche (prévisualisation et PDF). */
-export function projectionLabel(projection: LayoutProjection): string {
-  if (!projection.isUtm) {
-    return 'WGS 84 / Pseudo-Mercator (EPSG:3857)';
-  }
-  const hem = projection.hemisphere === 'N' ? 'N' : 'S';
-  if (projection.isLocalTm) {
-    return `WGS 84 / Mercator transverse locale — quadrillage UTM ${projection.zone}${hem}`;
-  }
-  return `WGS 84 / UTM fuseau ${projection.zone}${hem} (${projection.code})`;
-}

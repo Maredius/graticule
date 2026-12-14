@@ -1,13 +1,12 @@
 import type Map from 'ol/Map.js';
 import type { Extent } from 'ol/extent.js';
 import { getPointResolution } from 'ol/proj.js';
-import type { PaperFormat, PaperOrientation, SheetGeometry, SheetTemplate } from '../types.ts';
+import type { PaperFormat, PaperOrientation, SheetGeometry } from '../types.ts';
 
-export type SheetGeometryArg = SheetTemplate | SheetGeometry;
+export type SheetGeometryArg = SheetGeometry;
 
 function geomOf(arg: SheetGeometryArg | undefined): SheetGeometry {
-  if (!arg) return { template: 'standard' };
-  return typeof arg === 'string' ? { template: arg } : arg;
+  return arg ?? {};
 }
 
 /** Coefficient typographique des feuilles calées sur une coupure MTM (format calculé). */
@@ -33,8 +32,6 @@ export const FORMAT_PRINT_SCALE: Record<PaperFormat, number> = {
   A1: 1.45,
   A0: 1.75,
 };
-
-const BASE_MARGIN_MM = 9.5;
 
 export const PDF_DPI = 300;
 export const CSS_DPI = 96;
@@ -74,10 +71,6 @@ export interface ScreenBox {
   height: number;
 }
 
-export function getPaperMarginMm(format: PaperFormat): number {
-  return Math.round(BASE_MARGIN_MM * FORMAT_PRINT_SCALE[format] * 10) / 10;
-}
-
 export function getPaperSizeMm(
   format: PaperFormat,
   orientation: PaperOrientation,
@@ -89,7 +82,7 @@ export function getPaperSizeMm(
 }
 
 /**
- * Marges du gabarit « feuille militaire » (type série AMS/NGA V7xx, M7xx) à l'échelle A3 (×formatScale) :
+ * Marges de la feuille militaire (type série AMS/NGA V7xx, M7xx) à l'échelle A3 (×formatScale) :
  * bandeau de titre en tête, marges latérales accueillant les coordonnées de bordure et
  * large bande inférieure d'habillage (échelles, déclinaison, carroyage, légende…).
  */
@@ -100,14 +93,10 @@ const MTM_BOTTOM_MM = 96;
 export function getSheetMarginsMm(
   format: PaperFormat,
   orientation: PaperOrientation,
-  template: SheetGeometryArg = 'standard',
+  template: SheetGeometryArg = {},
 ): { top: number; right: number; bottom: number; left: number } {
   const g = geomOf(template);
   const r = (v: number) => Math.round(v * 10) / 10;
-  if (g.template !== 'military') {
-    const m = getPaperMarginMm(format);
-    return { top: m, right: m, bottom: m, left: m };
-  }
   if (g.frameMm) {
     const fs = MTM_FORMAT_SCALE;
     return {
@@ -137,7 +126,7 @@ export function getSheetMarginsMm(
 export function getPrintableSheetMetricsMm(
   format: PaperFormat,
   orientation: PaperOrientation,
-  template: SheetGeometryArg = 'standard',
+  template: SheetGeometryArg = {},
 ): PrintableSheetMetricsMm {
   const g = geomOf(template);
   const m = getSheetMarginsMm(format, orientation, g);
@@ -146,7 +135,7 @@ export function getPrintableSheetMetricsMm(
   let mapWidthMm: number;
   let mapHeightMm: number;
   let formatScale: number;
-  if (g.template === 'military' && g.frameMm) {
+  if (g.frameMm) {
     // Feuille MTM : le cadre utile est imposé par la coupure, le papier en découle.
     mapWidthMm = Math.round(g.frameMm.w * 10) / 10;
     mapHeightMm = Math.round(g.frameMm.h * 10) / 10;
@@ -179,7 +168,7 @@ export function getPaperPixelsAtDpi(
   format: PaperFormat,
   orientation: PaperOrientation,
   dpi: number,
-  template: SheetGeometryArg = 'standard',
+  template: SheetGeometryArg = {},
 ): { widthPx: number; heightPx: number; mapWidthPx: number; mapHeightPx: number } {
   const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
     format,
@@ -195,20 +184,6 @@ export function getPaperPixelsAtDpi(
 }
 
 /**
- * Facteur d'échelle à appliquer aux symboles vectoriels de la carte de prévisualisation
- * pour qu'ils apparaissent à la taille physique exacte du PDF final : les dimensions en
- * pixels écran (`weight`, `pointRadius`, `labelSize`, halos) sont converties en millimètres
- * papier via 96 DPI, mises à l'échelle du format (`formatScale`) puis ramenées en pixels
- * écran selon le niveau de zoom courant (`screenPxPerMm`).
- */
-export function computeFeaturePreviewScale(
-  screenPxPerMm: number,
-  formatScale: number,
-): number {
-  return (25.4 / CSS_DPI) * formatScale * screenPxPerMm;
-}
-
-/**
  * Dimensions terrain exactes (en mètres) couvertes par le cadre cartographique utile
  * (`mapWidthMm × mapHeightMm`) à l'échelle `1 : scaleDenominator`.
  */
@@ -216,7 +191,7 @@ export function getGroundSizeMeters(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
-  template: SheetGeometryArg = 'standard',
+  template: SheetGeometryArg = {},
 ): { widthM: number; heightM: number } {
   const { mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(format, orientation, template);
   const safeScale = Math.max(100, scaleDenominator);
@@ -249,7 +224,7 @@ export function computeSheetExtent(
   format: PaperFormat,
   orientation: PaperOrientation,
   scaleDenominator: number,
-  template: SheetGeometryArg = 'standard',
+  template: SheetGeometryArg = {},
 ): Extent {
   const { widthM, heightM } = getGroundSizeMeters(format, orientation, scaleDenominator, template);
   const k = getMetersPerMapUnit(center, projection);
@@ -261,27 +236,6 @@ export function computeSheetExtent(
     center[0] + halfSpanX,
     center[1] + halfSpanY,
   ];
-}
-
-/**
- * Calcule l'emprise EPSG:3857 exacte du cadre utile (`mapWidthMm × mapHeightMm`)
- * à l'échelle cible autour du centre donné (strictement identique à l'écran et dans le PDF).
- */
-export function computeSheetExtent3857(
-  center3857: [number, number],
-  format: PaperFormat,
-  orientation: PaperOrientation,
-  scaleDenominator: number,
-  template: SheetGeometryArg = 'standard',
-): Extent {
-  return computeSheetExtent(
-    center3857,
-    'EPSG:3857',
-    format,
-    orientation,
-    scaleDenominator,
-    template,
-  );
 }
 
 /**
@@ -339,7 +293,7 @@ export function computeFitResolutionForSheet(
   leftSafeInset = 360,
   rightSafeInset = 340,
   fillRatio = 0.84,
-  template: SheetGeometryArg = 'standard',
+  template: SheetGeometryArg = {},
 ): number {
   const { widthMm, heightMm, mapWidthMm, mapHeightMm } = getPrintableSheetMetricsMm(
     format,

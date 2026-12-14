@@ -1,60 +1,26 @@
 import OlMap from 'ol/Map.js';
 import View from 'ol/View.js';
-import type VectorSource from 'ol/source/Vector.js';
-import type Feature from 'ol/Feature.js';
-import type { Geometry } from 'ol/geom.js';
-import Point from 'ol/geom/Point.js';
-import LineString from 'ol/geom/LineString.js';
-import Polygon from 'ol/geom/Polygon.js';
-import Circle from 'ol/geom/Circle.js';
-import type { Extent } from 'ol/extent.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
-import type BaseLayer from 'ol/layer/Base.js';
 import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
-import type { BasemapId, PrintLayoutConfig, SheetGeometry } from '../types.ts';
-import {
-  basemapCredits,
-  createExportBasemapLayer,
-  createExportPlanIgnVectorLayer,
-  createDtm50Basemap,
-  dtm50MainLayer,
-  type ExportTileStats,
-} from '../map/basemaps.ts';
+import type { PrintLayoutConfig, SheetGeometry } from '../types.ts';
+import { basemapCredits, createDtm50Basemap, dtm50MainLayer, type ExportTileStats } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
 import { loadAgriTilesStatus } from '../map/dtm50/agri-tiles.ts';
-import { extractStyleProps } from '../map/styles.ts';
-import { getFeatureCentroid } from '../map/geometry-utils.ts';
-import {
-  computeSheetExtent,
-  computeSheetExtent3857,
-  getGroundSizeMeters,
-  getPrintableSheetMetricsMm,
-} from '../layout/paper-math.ts';
+import { computeSheetExtent, getGroundSizeMeters, getPrintableSheetMetricsMm } from '../layout/paper-math.ts';
 import {
   computeCoordinateGrid,
   computeUtmGridInProjection,
   computeUtmNativeGrid,
 } from '../layout/grid-engine.ts';
-import {
-  type CartoucheMeta,
-  applyLegendOrder,
-  extractLegendEntries,
-  filterHiddenLegendEntries,
-} from '../layout/carto-furniture.ts';
 import { buildMilitaryMarginalia, createSheetTransforms } from '../layout/military-marginalia.ts';
 import { loadMarginFonts, marginFontsForPdf } from '../layout/margin-fonts.ts';
 import type { MtmSheet } from '../layout/mtm-index.ts';
 import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
-import {
-  type LayoutProjection,
-  projectionLabel,
-  resolveLayoutProjection,
-} from '../map/projection.ts';
+import { type LayoutProjection, resolveLayoutProjection } from '../map/projection.ts';
 import type {
   PdfRasterBlock,
-  PdfVectorFeature,
   PdfWorkerPayload,
   PdfWorkerResponse,
 } from './pdf-types.ts';
@@ -86,16 +52,13 @@ export const MAX_EXPORT_TILES_WARNING = 2000;
 
 export interface PdfExportOptions {
   config: PrintLayoutConfig;
-  /** Géométrie de feuille (gabarit, cadre imposé d'une coupure MTM). */
-  geometry?: SheetGeometry;
-  /** Feuille MTM sur laquelle la mise en page est calée, le cas échéant. */
-  mtm?: { sheet: MtmSheet; adjoining: string[] } | null;
-  /** Projection imposée (Mercator transverse locale d'une feuille MTM). */
+  /** Géométrie de feuille (cadre utile imposé par la coupure MTM). */
+  geometry: SheetGeometry;
+  /** Feuille MTM sur laquelle la carte est calée. */
+  mtm: { sheet: MtmSheet; adjoining: string[] };
+  /** Projection de la feuille (Mercator transverse locale de la coupure MTM). */
   projection?: LayoutProjection;
   sheetCenter3857: [number, number];
-  basemapId: BasemapId;
-  vectorSource: VectorSource<Feature<Geometry>>;
-  legendCustomLabels: ReadonlyMap<string, string>;
   abortSignal?: AbortSignal;
   onProgress?: (percent: number, stageLabel: string) => void;
 }
@@ -125,46 +88,11 @@ function slugifyFilenamePart(input: string): string {
   return normalized.slice(0, 48) || 'document-cartographique';
 }
 
-function formatDateFr(d: Date): string {
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
-
 function formatDateIso(d: Date): string {
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const yyyy = d.getFullYear();
   return `${yyyy}-${mm}-${dd}`;
-}
-
-export function buildCartoucheMeta(
-  config: PrintLayoutConfig,
-  basemapId: BasemapId,
-  projection: LayoutProjection,
-  now = new Date(),
-): CartoucheMeta {
-  const orientFr = config.orientation === 'landscape' ? 'Paysage' : 'Portrait';
-  const formatLabel = `${config.format} ${orientFr}`;
-
-  const crsLabel = projectionLabel(projection);
-
-  const baseSource = basemapCredits(basemapId);
-  const customCredits = config.mapCredits.trim();
-  const creditsLabel = customCredits
-    ? `${customCredits} • ${baseSource}`
-    : `Sources : ${baseSource}`;
-
-  return {
-    mapIssuer: config.mapIssuer.trim() || 'SERVICE CARTOGRAPHIQUE',
-    mapTitle: config.mapTitle.trim() || 'Document cartographique',
-    scaleDenominator: config.scaleDenominator,
-    formatLabel,
-    crsLabel,
-    dateLabel: `Édité le ${formatDateFr(now)}`,
-    creditsLabel,
-  };
 }
 
 function nextAnimationFrame(): Promise<void> {
@@ -324,84 +252,6 @@ async function canvasToJpegBytes(
   return new Uint8Array(ab);
 }
 
-/**
- * Sérialise les entités pour l'assemblage vectoriel du PDF. Les géométries de la source sont
- * déjà exprimées dans la projection active (`mapExtent`/EPSG cible, synchronisées avec la vue),
- * et les cercles conservent leur rayon réel au sol grâce à la synchronisation de projection :
- * aucune reprojection supplémentaire n'est nécessaire ici.
- */
-function serializeFeaturesForPdf(
-  features: Feature<Geometry>[],
-  mapExtent: Extent,
-  marginMm: number,
-  mapWidthMm: number,
-  mapHeightMm: number,
-  mapTopMm: number = marginMm,
-): PdfVectorFeature[] {
-  const spanX = mapExtent[2] - mapExtent[0];
-  const spanY = mapExtent[3] - mapExtent[1];
-
-  const toMm = (c: number[]): [number, number] => [
-    marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
-    mapTopMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
-  ];
-
-  const sortedAsc = [...features].sort(
-    (a, b) => Number(a.get('zIndex') ?? 0) - Number(b.get('zIndex') ?? 0),
-  );
-
-  const out: PdfVectorFeature[] = [];
-  for (const feat of sortedAsc) {
-    const props = extractStyleProps(feat);
-    if (!props.visible) continue;
-    const geom = feat.getGeometry();
-    if (!geom) continue;
-
-    const centroid = getFeatureCentroid(feat);
-    const labelAnchorMm: [number, number] = centroid
-      ? toMm(centroid)
-      : [marginMm + mapWidthMm / 2, mapTopMm + mapHeightMm / 2];
-
-    if (geom instanceof Point) {
-      out.push({
-        geomType: 'Point',
-        props,
-        pointMm: toMm(geom.getCoordinates()),
-        labelAnchorMm,
-      });
-    } else if (geom instanceof LineString) {
-      out.push({
-        geomType: 'LineString',
-        props,
-        lineMm: geom.getCoordinates().map((c) => toMm(c)),
-        labelAnchorMm,
-      });
-    } else if (geom instanceof Polygon) {
-      out.push({
-        geomType: 'Polygon',
-        props,
-        ringsMm: geom.getCoordinates().map((ring) => ring.map((c) => toMm(c))),
-        labelAnchorMm,
-      });
-    } else if (geom instanceof Circle) {
-      const center = geom.getCenter();
-      // Le rayon de la source est déjà dans les mètres de la projection active (même unité
-      // que `spanX`) : le rayon en millimètres papier est donc directement proportionnel.
-      const radius = geom.getRadius();
-      const [cx, cy] = toMm(center);
-      const radiusMm = (radius / spanX) * mapWidthMm;
-      out.push({
-        geomType: 'Circle',
-        props,
-        circleMm: { cx, cy, rx: radiusMm, ry: radiusMm },
-        labelAnchorMm: [cx, cy],
-      });
-    }
-  }
-
-  return out;
-}
-
 function assemblePdfInWorker(
   payload: PdfWorkerPayload,
   abortSignal?: AbortSignal,
@@ -498,9 +348,6 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     mtm,
     projection: projectionOverride,
     sheetCenter3857,
-    basemapId,
-    vectorSource,
-    legendCustomLabels,
     abortSignal,
     onProgress,
   } = options;
@@ -515,7 +362,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   throwIfAborted(abortSignal);
   await nextAnimationFrame();
 
-  const template: SheetGeometry = geometry ?? { template: config.sheetTemplate };
+  const template: SheetGeometry = geometry;
   const { widthMm, heightMm, marginMm, mapTopMm, mapWidthMm, mapHeightMm, formatScale } =
     getPrintableSheetMetricsMm(config.format, config.orientation, template);
 
@@ -558,8 +405,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const tileUnitsPerPx = unitsPerDevicePx * detailFactor;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
-  const computedGrid = config.gridEnabled
-    ? projection.isLocalTm && projection.gridCode
+  const computedGrid =
+    projection.isLocalTm && projection.gridCode
       ? computeUtmGridInProjection(
           mapExtent,
           projection.code,
@@ -582,17 +429,16 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           longSideMeters,
           config.gridType,
           config.gridStep,
-        )
-    : null;
+        );
 
   const now = new Date();
-  const cartoucheMeta = buildCartoucheMeta(config, basemapId, projection, now);
+  const series = safeScale === 50000 ? 'DTM50' : 'DTM100';
 
   const sheetMetricsForMarginalia = { mapLeftMm: marginMm, mapTopMm, mapWidthMm, mapHeightMm };
   const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode, projection.gridCode);
   const marginDataStart = performance.now();
   let marginDataJob: { job: Promise<MarginData>; key: string; want: { elevation: boolean; boundaries: boolean } } | null = null;
-  if (template.template === 'military' && (config.milBlocks.elevationGuide || config.milBlocks.boundaries)) {
+  if (config.milBlocks.elevationGuide || config.milBlocks.boundaries) {
     const want = { elevation: config.milBlocks.elevationGuide, boundaries: config.milBlocks.boundaries };
     const corners = [
       transforms.sheetMmToLonLat(marginMm, mapTopMm),
@@ -655,58 +501,23 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     );
   };
 
-  // Plan IGN vectoriel : dessiné directement à la résolution d'export (pixelRatio = facteur de
-  // détail), textes et traits nets. En cas d'indisponibilité du style, repli sur le Plan IGN images.
-  let useVector = basemapId === 'ign-plan-vecteur' || basemapId === 'dtm50';
-  let exportBasemapLayer: BaseLayer | null = null;
-  let tileGrid: TileGrid | null = null;
-  if (basemapId === 'dtm50') {
-    // Simili DTM50 : symboles en millimètres papier, rendus au facteur de détail de l'export.
-    // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
-    onProgress?.(3, 'Préparation de la symbologie simili DTM50…');
-    // Cultures et haies : tuiles PMTiles ou WFS, choisi avant de créer le fond.
-    await Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus()]);
-    const centerLat = toLonLat(sheetCenter3857)[1];
-    const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
-    const dtm50Layer = createDtm50Basemap({
-      sourceResolutionFactor: () => sourceFactor,
-      pixelRatio: () => detailFactor,
-      scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,
-      onTileProgress: onExportTileProgress,
-    });
-    exportBasemapLayer = dtm50Layer;
-    const firstDtm50 = dtm50MainLayer(dtm50Layer);
-    tileGrid = firstDtm50.getSource()?.getTileGrid() ?? null;
-  } else if (useVector) {
-    onProgress?.(3, 'Chargement du style Plan IGN vectoriel…');
-    const vector = createExportPlanIgnVectorLayer(onExportTileProgress);
-    try {
-      const source = await Promise.race([
-        vector.ready,
-        new Promise<never>((_, reject) =>
-          window.setTimeout(() => reject(new Error('Délai dépassé')), 20000),
-        ),
-      ]);
-      exportBasemapLayer = vector.layer;
-      tileGrid = source.getTileGrid();
-    } catch (err) {
-      console.warn('[SIG-Graticule] Plan IGN vectoriel indisponible, repli sur les tuiles images :', err);
-      useVector = false;
-    }
-  }
-  if (!exportBasemapLayer) {
-    const rasterLayer = createExportBasemapLayer(
-      basemapId === 'ign-plan-vecteur' || basemapId === 'dtm50' ? 'ign-plan' : basemapId,
-      onExportTileProgress,
-      abortSignal,
-      1,
-    );
-    exportBasemapLayer = rasterLayer;
-    tileGrid = rasterLayer.getSource()?.getTileGrid() ?? null;
-  }
+  // Fond DTM50 : symboles en millimètres papier, rendus au facteur de détail de l'export.
+  // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
+  onProgress?.(3, 'Préparation de la symbologie DTM50…');
+  // Cultures et haies : tuiles PMTiles ou WFS, choisi avant de créer le fond.
+  await Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus()]);
+  const centerLat = toLonLat(sheetCenter3857)[1];
+  const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
+  const exportBasemapLayer = createDtm50Basemap({
+    sourceResolutionFactor: () => sourceFactor,
+    pixelRatio: () => detailFactor,
+    scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,
+    onTileProgress: onExportTileProgress,
+  });
+  const tileGrid: TileGrid | null = dtm50MainLayer(exportBasemapLayer).getSource()?.getTileGrid() ?? null;
   // Marge de rendu autour de chaque bloc (pixels CSS) pour que les étiquettes proches d'une
   // jointure soient placées avec le même contexte dans les deux blocs voisins.
-  const blockPadCss = useVector ? 96 : 0;
+  const blockPadCss = 96;
 
   // Garde-fou : estime le nombre de tuiles nécessaires avant de lancer le rendu mosaïque,
   // et avertit si l'export s'annonce particulièrement lourd (ex. A0 au 1:100 000 à 300 DPI,
@@ -744,7 +555,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   const exportMap = new OlMap({
     target: hostEl,
-    pixelRatio: useVector ? detailFactor : 1,
+    pixelRatio: detailFactor,
     maxTilesLoading: 64,
     interactions: [],
     controls: [],
@@ -774,14 +585,12 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     exportView.setResolution(Math.max(spanX / warmupW, unitsPerDevicePx * 4));
     await waitForMapRenderComplete(exportMap, abortSignal, 4000);
     inWarmup = false;
-    if (useVector) {
-      // Les polices des toponymes sont chargées à la volée : on attend qu'elles soient prêtes
-      // pour ne pas figer une police de repli dans le PDF.
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => window.setTimeout(resolve, 5000)),
-      ]);
-    }
+    // Les polices des toponymes sont chargées à la volée : on attend qu'elles soient prêtes
+    // pour ne pas figer une police de repli dans le PDF.
+    await Promise.race([
+      document.fonts.ready,
+      new Promise((resolve) => window.setTimeout(resolve, 5000)),
+    ]);
 
     const failedDuringWarmup = latestStats.failed;
 
@@ -835,8 +644,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         blockCanvas.width = blockPxW;
         blockCanvas.height = blockPxH;
         blockCtx.setTransform(1, 0, 0, 1, 0, 0);
-        // Simili DTM50 : fond papier blanc (le gris clair signale ailleurs une zone sans tuile).
-        blockCtx.fillStyle = basemapId === 'dtm50' ? '#ffffff' : '#f4f4f6';
+        blockCtx.fillStyle = '#ffffff';
         blockCtx.fillRect(0, 0, blockPxW, blockPxH);
 
         const upscale = blockPxW / renderW;
@@ -863,7 +671,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   }
 
   throwIfAborted(abortSignal);
-  onProgress?.(90, 'Assemblage vectoriel hors-thread (géométries, MGRS, cartouche Graticule)…');
+  onProgress?.(90, 'Assemblage vectoriel hors-thread (carroyage, habillage)…');
   await nextAnimationFrame();
 
   const toSheetMm = (c: [number, number]): [number, number] => [
@@ -871,41 +679,6 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     mapTopMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
   ];
 
-  const allFeatures = vectorSource.getFeatures();
-  const vectorFeatures = serializeFeaturesForPdf(
-    allFeatures,
-    mapExtent,
-    marginMm,
-    mapWidthMm,
-    mapHeightMm,
-    mapTopMm,
-  );
-
-  // Le filtrage topologique de légende opère en WGS84 à partir de l'emprise Web Mercator
-  // native (même empreinte géographique que l'emprise reprojetée en UTM).
-  const legendExtent3857 = computeSheetExtent3857(
-    sheetCenter3857,
-    config.format,
-    config.orientation,
-    safeScale,
-    template,
-  );
-  const orderedLegendEntries = applyLegendOrder(
-    extractLegendEntries(
-      allFeatures,
-      legendCustomLabels,
-      config.legendFilterExtent ? legendExtent3857 : null,
-      epsgCode,
-    ),
-    config.legendOrder,
-  );
-  const legendEntries = filterHiddenLegendEntries(
-    orderedLegendEntries,
-    config.hiddenLegendSignatures,
-  );
-  // Aucune entrée visible alors que des symboles existent : pas d'encadré de légende vide.
-  const allLegendEntriesHidden =
-    orderedLegendEntries.length > 0 && legendEntries.length === 0;
 
   // Données d'habillage (altitudes, limites) : lancées dès le début de l'export (en parallèle du
   // fond), attendues ici. Au-delà du délai, ce qui est arrivé est utilisé (relief seul, par ex.).
@@ -926,13 +699,10 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   // Police étroite de l'habillage militaire : chargée avant la mesure des textes, puis
   // incorporée au PDF pour que les largeurs calculées correspondent au rendu.
-  const marginFonts =
-    template.template === 'military' && (await loadMarginFonts()) ? await marginFontsForPdf() : null;
+  const marginFonts = (await loadMarginFonts()) ? await marginFontsForPdf() : null;
 
-  // Habillage hors-cadre du gabarit militaire, calculé ici (mesure des textes, WMM, MGRS)
-  const marginalia =
-    template.template === 'military'
-      ? buildMilitaryMarginalia({
+  // Habillage hors-cadre, calculé ici (mesure des textes, WMM, MGRS)
+  const marginalia = buildMilitaryMarginalia({
           config,
           sheet: {
             widthMm,
@@ -945,15 +715,14 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           },
           ...transforms,
           projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
-          mtm: mtm ?? null,
+          mtm,
           data: marginData,
-          legendEntries: allLegendEntriesHidden ? [] : legendEntries,
-          basemapCredits: basemapCredits(basemapId),
+          basemapCredits: basemapCredits(),
           date: now,
-        })
-      : undefined;
+        });
 
   const workerPayload: PdfWorkerPayload = {
+    title: [series, mtm.sheet.number, config.mapTitle.trim()].filter(Boolean).join(' '),
     format: config.format,
     orientation: config.orientation,
     scaleDenominator: safeScale,
@@ -964,18 +733,14 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     heightMm,
     marginMm,
     mapTopMm,
-    sheetTemplate: template.template,
-    neatlineInMarginalia: Boolean(mtm),
     marginalia,
     marginFonts,
     mapWidthMm,
     mapHeightMm,
     formatScale,
     blocks,
-    features: vectorFeatures,
-    labelDeclutter: config.labelDeclutter,
     grid: {
-      enabled: config.gridEnabled && computedGrid !== null,
+      enabled: true,
       color: config.gridColor,
       opacity: config.gridOpacity,
       lineStyle: config.gridLineStyle,
@@ -1004,19 +769,6 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         : [],
       cornerBadges: computedGrid ? computedGrid.cornerBadges : [],
     },
-    north: {
-      enabled: config.northEnabled,
-      style: config.northStyle,
-      position: config.northPosition,
-      sizeUnits: config.northSize,
-    },
-    legend: {
-      enabled: config.legendEnabled && !allLegendEntriesHidden,
-      title: config.legendTitle,
-      position: config.legendPosition,
-      entries: legendEntries,
-    },
-    cartouche: cartoucheMeta,
   };
 
   const pdfBuffer = await assemblePdfInWorker(workerPayload, abortSignal);
@@ -1025,17 +777,14 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   onProgress?.(98, 'Préparation du téléchargement PDF…');
   await nextAnimationFrame();
 
-  // Nom de fichier : titre, feuille (coupure MTM ou format ISO), échelle, date et heure
-  // (HHMMSS) de l'export, résolution. Ex. carte-camp_MTM-2221-1_1-50000_2026-12-02_165712_300dpi.pdf
-  const orientSlug = config.orientation === 'landscape' ? 'paysage' : 'portrait';
-  const titleSlug = slugifyFilenamePart(cartoucheMeta.mapTitle);
-  const sheetSlug = mtm
-    ? `MTM-${slugifyFilenamePart(mtm.sheet.number)}`
-    : `${config.format}-${orientSlug}`;
+  // Nom de fichier : série, feuille, titre, date et heure (HHMMSS) de l'export, résolution.
+  // Ex. DTM50_2221-1_caen_2026-12-02_165712_300dpi.pdf
+  const title = config.mapTitle.trim();
+  const titleSlug = title ? `_${slugifyFilenamePart(title)}` : '';
   const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
     .map((v) => String(v).padStart(2, '0'))
     .join('');
-  const fileName = `carte-${titleSlug}_${sheetSlug}_1-${safeScale}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
+  const fileName = `${series}_${slugifyFilenamePart(mtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
 
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(pdfBlob);

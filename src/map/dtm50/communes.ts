@@ -77,6 +77,8 @@ interface Commune {
 }
 
 const byName = new Map<string, Commune[]>();
+/** Communes actuelles (nom d'origine), pour nommer une feuille d'après sa ville principale. */
+const currentCommunes: Array<Commune & { name: string }> = [];
 let loading: Promise<void> | null = null;
 
 /** Nom ramené à une forme comparable : sans accents, casse, tirets ni apostrophes. */
@@ -110,7 +112,21 @@ export function indexCommunes(rows: CommunesFile['data']): void {
     const commune = { lon, lat, population: nature === 2 ? 0 : population };
     if (list) list.push(commune);
     else byName.set(key, [commune]);
+    if (!nature) currentCommunes.push({ name, lon, lat, population });
   }
+}
+
+/**
+ * Nom de la commune la plus peuplée dont le centre est dans l'emprise, ou `null` (fichier non
+ * chargé, emprise en mer). Les feuilles topographiques portent le nom de leur ville principale.
+ */
+export function largestCommuneIn(west: number, south: number, east: number, north: number): string | null {
+  let best: (Commune & { name: string }) | null = null;
+  for (const c of currentCommunes) {
+    if (c.lon < west || c.lon > east || c.lat < south || c.lat > north) continue;
+    if (!best || c.population > best.population) best = c;
+  }
+  return best ? best.name : null;
 }
 
 /** Charge (une fois) les populations ; jamais en échec (classement de l'IGN si indisponible). */
