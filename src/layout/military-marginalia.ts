@@ -17,6 +17,7 @@ import { DTM_FORMAT_SCALE, formatScaleDenominator } from './paper-math.ts';
 import type { DtmSheet } from './sheet-index.ts';
 import type { MarginData } from './margin-data.ts';
 import { MARGIN_FONT_FAMILY } from './margin-fonts.ts';
+import { code39Bars } from './barcode39.ts';
 
 // ============================================================================
 // Primitives
@@ -645,9 +646,15 @@ function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges):
   const pt = S(6);
   const tOpt = { italic: true, light: true } as const;
   const capH = pt * PT_TO_MM * fs * 0.72;
-  const fmt = (v: number) => v.toFixed(1).replace('.', ',');
   const midLat = (s.north + s.south) / 2;
-  const latTxt = `Une seconde de latitude égale ${fmt(secondLengths(midLat).lat)} m`;
+  // Annexe A « Latitude / Longitude Equivalency Note » et leur traduction, sur une même ligne
+  const eq = (kind: 'lat' | 'lon', m: number): string => {
+    const en = `One second of ${kind === 'lat' ? 'latitude' : 'longitude'} equals ${m.toFixed(1)}m`;
+    const fr = `Une seconde de ${kind === 'lat' ? 'latitude' : 'longitude'} égale ${m.toFixed(1).replace('.', ',')} m`;
+    const sub = trSub(ctx, fr);
+    return sub ? `${en}   ·   ${sub}` : tr(ctx, en, fr);
+  };
+  const latTxt = eq('lat', secondLengths(midLat).lat);
   // Largeur occupée par les étiquettes du quadrillage le long des bords est et ouest
   const gridLabW = 2.1 * fs + p.w('00', 7.2, { bold: true });
   const latW = p.w(latTxt, pt, tOpt);
@@ -664,12 +671,12 @@ function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges):
   const top = at(e.top, 0.75);
   const topY = Math.min(...e.top.map((q) => q[1])) - gridLabH - 0.8 * fs;
   if (topY - capH > 12.6 * fs) {
-    p.text(top[0], topY, `Une seconde de longitude égale ${fmt(secondLengths(s.north).lon)} m`, pt, { ...tOpt, align: 'center' });
+    p.text(top[0], topY, eq('lon', secondLengths(s.north).lon), pt, { ...tOpt, align: 'center' });
   }
   const bottom = at(e.bottom, 0.75);
   const botY = Math.max(...e.bottom.map((q) => q[1])) + gridLabH + 0.8 * fs + capH;
   if (botY < ctx.sheet.mapTopMm + ctx.sheet.mapHeightMm + 10 * fs) {
-    p.text(bottom[0], botY, `Une seconde de longitude égale ${fmt(secondLengths(s.south).lon)} m`, pt, { ...tOpt, align: 'center' });
+    p.text(bottom[0], botY, eq('lon', secondLengths(s.south).lon), pt, { ...tOpt, align: 'center' });
   }
 }
 
@@ -677,13 +684,62 @@ function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges):
 // 2. Bandeau supérieur et pied de feuille
 // ============================================================================
 
-function sheetIdentity(ctx: MarginaliaContext): Array<[string, string]> {
+/**
+ * Langues de l'habillage (DPS § 3.10, AC § 2.2) : l'anglais est toujours présent et vient en
+ * premier ; la traduction française, si demandée, suit (arrangement B).
+ */
+function langTexts(ctx: MarginaliaContext, en: string, fr: string): Array<{ s: string; translated: boolean }> {
+  const lang = ctx.config.milLanguage;
+  if (lang === 'fr') return [{ s: fr, translated: false }];
+  if (lang === 'en') return [{ s: en, translated: false }];
+  return [
+    { s: en, translated: false },
+    { s: fr, translated: true },
+  ];
+}
+
+/** Texte principal : anglais, sauf habillage tout en français. */
+function tr(ctx: MarginaliaContext, en: string, fr: string): string {
+  return ctx.config.milLanguage === 'fr' ? fr : en;
+}
+
+/** Traduction française affichée sous le texte anglais (arrangement B), sinon `undefined`. */
+function trSub(ctx: MarginaliaContext, fr: string): string | undefined {
+  return ctx.config.milLanguage === 'en-fr' ? fr : undefined;
+}
+
+/** Nombre décimal à la mode de la langue principale (point en anglais, virgule en français). */
+function num(ctx: MarginaliaContext, v: number, digits = 1): string {
+  const t = v.toFixed(digits);
+  return ctx.config.milLanguage === 'fr' ? t.replace('.', ',') : t;
+}
+
+/** Désignation d'édition (DPS § 3.14.3.1) « 1-GRT » : numéro sur 3 chiffres et code du producteur. */
+export function parseEdition(edition: string): { number: string; agency: string } | null {
+  const m = /^\s*(?:EDITION\s+|ÉDITION\s+)?(\d{1,3})\s*-\s*([A-Z0-9]+)/i.exec(edition);
+  if (!m) return null;
+  return { number: m[1].padStart(3, '0'), agency: m[2].toUpperCase() };
+}
+
+/**
+ * Numéro de référence (DPS § 3.14.5) : la série sur 5 caractères (« X » en 5e position pour une
+ * série de 4), puis le numéro de feuille sans tiret. Ex. série P773, feuille 4779-3 : P773X47793.
+ */
+export function referenceNumber(series: string, sheet: string): string | null {
+  const ser = series.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const sh = sheet.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (!ser || !sh || ser.length > 5) return null;
+  const rn = (ser.length === 4 ? `${ser}X` : ser) + sh;
+  return rn.length <= 15 ? rn : null;
+}
+
+function sheetIdentity(ctx: MarginaliaContext): Array<[string, string, string | undefined]> {
   const cfg = ctx.config;
-  const out: Array<[string, string]> = [];
-  if (cfg.milEdition.trim()) out.push(['ÉDITION', cfg.milEdition.trim()]);
-  if (cfg.milSeries.trim()) out.push(['SÉRIE', cfg.milSeries.trim()]);
-  const num = sheetNumberOf(ctx);
-  if (num) out.push(['FEUILLE', num]);
+  const out: Array<[string, string, string | undefined]> = [];
+  if (cfg.milEdition.trim()) out.push([tr(ctx, 'EDITION', 'ÉDITION'), cfg.milEdition.trim(), trSub(ctx, 'ÉDITION')]);
+  if (cfg.milSeries.trim()) out.push([tr(ctx, 'SERIES', 'SÉRIE'), cfg.milSeries.trim(), trSub(ctx, 'SÉRIE')]);
+  const n = sheetNumberOf(ctx);
+  if (n) out.push([tr(ctx, 'SHEET', 'FEUILLE'), n, trSub(ctx, 'FEUILLE')]);
   return out;
 }
 
@@ -705,11 +761,11 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
   const R = sheet.mapLeftMm + sheet.mapWidthMm;
   const yBase = 9.5 * fs;
 
-  // Gauche : nom de la série (pays / région), nom du produit et échelle (DTM50 § 3.1.2)
-  // Annexe A « Series Name and Scale Note » : 16 pt gras, en capitales
+  // Gauche : nom de la série (pays / région), nom du produit et échelle (AC § 3.1.2 :
+  // « [série] DEFENCE TOPOGRAPHIC MAP 1:50,000 ») ; annexe A : 16 pt gras, en capitales
   const country = cfg.milCountry.trim().toUpperCase();
-  const scaleTxt = formatScaleDenominator(cfg.scaleDenominator).replace(' : ', ':');
-  const seriesTxt = [country, 'CARTE TOPOGRAPHIQUE', scaleTxt].filter(Boolean).join(' ');
+  const scaleTxt = tr(ctx, `1:${cfg.scaleDenominator.toLocaleString('en-US')}`, formatScaleDenominator(cfg.scaleDenominator).replace(' : ', ':'));
+  const seriesTxt = [country, tr(ctx, 'DEFENCE TOPOGRAPHIC MAP', 'CARTE TOPOGRAPHIQUE DE DÉFENSE'), scaleTxt].filter(Boolean).join(' ');
   p.text(L, yBase, seriesTxt, S(16), { bold: true, base: 'alphabetic' });
   const leftEnd = L + p.w(seriesTxt, S(16), { bold: true });
 
@@ -717,11 +773,13 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
   let xr = R;
   const ids = sheetIdentity(ctx);
   for (let i = ids.length - 1; i >= 0; i--) {
-    const [lab, val] = ids[i];
+    const [lab, val, labTr] = ids[i];
     p.text(xr, yBase, val, S(16), { bold: true, align: 'right', base: 'alphabetic' });
     xr -= p.w(val, S(16), { bold: true }) + 1.2 * fs;
-    p.text(xr, yBase, lab, S(9), { medium: true, align: 'right', base: 'alphabetic' });
-    xr -= p.w(lab, S(9), { medium: true }) + 4 * fs;
+    // Libellé 9 pt medium ; sa traduction (annexe A « … Label (Translated) ») juste dessous
+    p.text(xr, labTr ? yBase - S(6) * PT_TO_MM * fs : yBase, lab, S(9), { medium: true, align: 'right', base: 'alphabetic' });
+    if (labTr) p.text(xr, yBase + 0.4 * fs, labTr, S(6), { light: true, align: 'right', base: 'alphabetic' });
+    xr -= Math.max(p.w(lab, S(9), { medium: true }), labTr ? p.w(labTr, S(6), { light: true }) : 0) + 4 * fs;
   }
 
   // Classification (20 pt gras, brun-rouge) : entre le nom de la feuille et l'édition
@@ -755,7 +813,7 @@ function drawFooter(p: Painter, ctx: MarginaliaContext): void {
     [cfg.mapTitle.trim().toUpperCase(), cfg.milCountry.trim().toUpperCase()].filter(Boolean).join(', '),
     num,
     cfg.milSeries.trim(),
-    cfg.milEdition.trim() ? `ÉDITION ${cfg.milEdition.trim()}` : '',
+    cfg.milEdition.trim() ? `${tr(ctx, 'EDITION', 'ÉDITION')} ${cfg.milEdition.trim()}` : '',
   ].filter(Boolean);
   const leftTxt = parts.join('   ');
   p.text(L, y, leftTxt, S(16), { bold: true, base: 'alphabetic' });
@@ -771,7 +829,8 @@ function drawFooter(p: Painter, ctx: MarginaliaContext): void {
   }
 
   const d = ctx.date;
-  const dateTxt = `Édité le ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()} — Graticule`;
+  const dd = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  const dateTxt = `${tr(ctx, 'Printed', 'Édité le')} ${dd} — Graticule`;
   const maxW = Math.max(20 * fs, right - leftEnd - 6 * fs);
   p.text(right, y, truncateToWidth(dateTxt, 5.5 * fs, maxW), 5.5, { align: 'right', base: 'alphabetic', color: INK_SOFT });
 }
@@ -789,19 +848,26 @@ interface MarginBlock {
 }
 
 /** Titre de bloc (annexe A : 9 pt gras, en capitales). */
-function blockTitle(p: Painter, x: number, y: number, w: number, s: string): number {
+function blockTitle(p: Painter, x: number, y: number, w: number, s: string, sTr?: string): number {
   p.text(x + w / 2, y, s, S(9), { bold: true, align: 'center', base: 'top' });
-  return y + S(9) * PT_TO_MM * p.fs + 1.6 * p.fs;
+  let cy = y + S(9) * PT_TO_MM * p.fs;
+  // Titre traduit (annexe A « … Title (Translated) ») : 9 pt medium
+  if (sTr) {
+    cy += 0.4 * p.fs;
+    p.text(x + w / 2, cy, sTr, S(9), { medium: true, align: 'center', base: 'top' });
+    cy += S(9) * PT_TO_MM * p.fs;
+  }
+  return cy + 1.6 * p.fs;
 }
 
 // ----- Légende + producteur ---------------------------------------------------
 
 /** Producteur des données du fond, déduit de ses crédits (note de publication). */
-function dataProducerOf(credits: string): string {
+function dataProducerOf(credits: string, lang: 'en' | 'fr'): string {
   const out: string[] = [];
-  if (/IGN/i.test(credits)) out.push('l’IGN');
-  if (/SIA/i.test(credits)) out.push('le SIA');
-  return out.join(' et ');
+  if (/IGN/i.test(credits)) out.push(lang === 'en' ? 'IGN' : 'l’IGN');
+  if (/SIA/i.test(credits)) out.push(lang === 'en' ? 'SIA' : 'le SIA');
+  return out.join(lang === 'en' ? ' and ' : ' et ');
 }
 
 function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => boolean): MarginBlock {
@@ -828,21 +894,30 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
       const issuer = cfg.mapIssuer.trim();
       const d = ctx.date;
       const when = `${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-      const dataProducer = dataProducerOf(ctx.basemapCredits);
-      const pub = `Préparé et publié en ${when}${issuer ? ` par ${issuer}` : ''}${dataProducer ? ` à partir de données produites par ${dataProducer}` : ''}.`;
+      const prodEn = dataProducerOf(ctx.basemapCredits, 'en');
+      const prodFr = dataProducerOf(ctx.basemapCredits, 'fr');
+      const pubEn = `Prepared and published in ${when}${issuer ? ` by ${issuer}` : ''}${prodEn ? ` using data produced by ${prodEn}` : ''}.`;
+      const pubFr = `Préparé et publié en ${when}${issuer ? ` par ${issuer}` : ''}${prodFr ? ` à partir de données produites par ${prodFr}` : ''}.`;
       const pubLh = S(8) * PT_TO_MM * fs + 0.5 * fs;
-      for (const l of wrapText(pub, S(8) * fs, w, { medium: true })) {
-        p.text(x, cy, l, S(8), { base: 'top', medium: true });
-        cy += pubLh;
+      // Note de publication 8 pt medium ; traduction 8 pt maigre (annexe A « Publication Note »)
+      for (const t of langTexts(ctx, pubEn, pubFr)) {
+        const o = t.translated ? ({ light: true } as const) : ({ medium: true } as const);
+        for (const l of wrapText(t.s, S(8) * fs, w, o)) {
+          p.text(x, cy, l, S(8), { base: 'top', ...o });
+          cy += pubLh;
+        }
       }
       cy += 0.6 * fs;
       // Note d'actualité (annexe A « Standard Currency Note » : 7 pt gras, capitales)
       const info = cfg.milInfoDate.trim();
       if (info) {
         const curLh = S(7) * PT_TO_MM * fs + 0.5 * fs;
-        for (const l of wrapText(`INFORMATIONS CARTOGRAPHIQUES À JOUR DE ${info.toUpperCase()}`, S(7) * fs, w, { bold: true })) {
-          p.text(x, cy, l, S(7), { base: 'top', bold: true });
-          cy += curLh;
+        for (const t of langTexts(ctx, `MAP INFORMATION AS OF ${info.toUpperCase()}`, `INFORMATIONS CARTOGRAPHIQUES À JOUR DE ${info.toUpperCase()}`)) {
+          const o = t.translated ? ({ medium: true } as const) : ({ bold: true } as const);
+          for (const l of wrapText(t.s, S(7) * fs, w, o)) {
+            p.text(x, cy, l, S(7), { base: 'top', ...o });
+            cy += curLh;
+          }
         }
         cy += 1.2 * fs;
       }
@@ -852,7 +927,9 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
         return;
       }
       cy += 1.2 * fs;
-      p.text(x, cy, 'LÉGENDE', S(9), { bold: true, base: 'top' });
+      p.text(x, cy, tr(ctx, 'LEGEND', 'LÉGENDE'), S(9), { bold: true, base: 'top' });
+      const legTr = trSub(ctx, 'LÉGENDE');
+      if (legTr) p.text(x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs, cy, legTr, S(9), { medium: true, base: 'top' });
       cy += S(9) * PT_TO_MM * fs + 1.4 * fs;
 
       const rowH = 3.4 * fs;
@@ -871,7 +948,8 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
         const ex = x + col * (colW + 3 * fs);
         const ey = cy + row * rowH;
         entry.draw(p, ex, ey + 0.4 * fs, 7 * fs, rowH - 1.2 * fs);
-        p.text(ex + 8.5 * fs, ey + rowH / 2 - 0.2 * fs, truncateToWidth(entry.label, 5.6 * fs, cw - 9 * fs), 5.6, { base: 'middle' });
+        const label = cfg.milLanguage === 'fr' ? entry.label : entry.en;
+        p.text(ex + 8.5 * fs, ey + rowH / 2 - 0.2 * fs, truncateToWidth(label, 5.6 * fs, cw - 9 * fs), 5.6, { base: 'middle' });
       });
     },
   };
@@ -880,6 +958,8 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
 /** Entrée de la légende : symbole du catalogue DTM50 dessiné à sa taille papier. */
 interface LegendItem {
   label: string;
+  /** Libellé anglais (légende de référence, AC annexe B.5). */
+  en: string;
   /** Masquée au-delà de cette échelle (détail absent de la vue allégée). */
   maxScale?: number;
   draw: (p: Painter, x: number, y: number, w: number, h: number) => void;
@@ -912,13 +992,13 @@ function legendArea(fill: string, outline?: { color: string; lw: number }): Lege
 }
 
 const DTM50_LEGEND: LegendItem[] = [
-  { label: 'Autoroute', draw: legendRoad(1.1, 0.8, DTM50.brown) },
-  { label: 'Route à chaussées séparées', draw: legendRoad(0.9, 0.6, DTM50.brown) },
-  { label: 'Route à deux voies et plus', draw: legendRoad(0.7, 0.5, DTM50.brown) },
-  { label: 'Route à une voie', draw: legendRoad(0.5, 0.3, DTM50.brown) },
-  { label: 'Chemin carrossable', maxScale: 75000, draw: legendRoad(0.5, 0.3, DTM50.paper) },
+  { label: 'Autoroute', en: 'Dual highway', draw: legendRoad(1.1, 0.8, DTM50.brown) },
+  { label: 'Route à chaussées séparées', en: 'Divided highway', draw: legendRoad(0.9, 0.6, DTM50.brown) },
+  { label: 'Route à deux voies et plus', en: 'Road: 2 lanes or more', draw: legendRoad(0.7, 0.5, DTM50.brown) },
+  { label: 'Route à une voie', en: 'Road: 1 lane', draw: legendRoad(0.5, 0.3, DTM50.brown) },
+  { label: 'Chemin carrossable', en: 'Cart track', maxScale: 75000, draw: legendRoad(0.5, 0.3, DTM50.paper) },
   {
-    label: 'Voie ferrée',
+    label: 'Voie ferrée', en: 'Railway',
     draw: (p, x, y, w, h) => {
       legendLine(p, x, y, w, h, 0.3, DTM50.black);
       for (const t of [0.25, 0.75]) {
@@ -926,12 +1006,12 @@ const DTM50_LEGEND: LegendItem[] = [
       }
     },
   },
-  { label: 'Cours d’eau', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.3, DTM50.cyan) },
-  { label: 'Plan d’eau', draw: legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }) },
-  { label: 'Forêt', draw: legendArea(DTM50.green31) },
-  { label: 'Zone bâtie', draw: legendArea(DTM50.brown21, { color: DTM50.black, lw: 0.1 }) },
+  { label: 'Cours d’eau', en: 'River, stream', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.3, DTM50.cyan) },
+  { label: 'Plan d’eau', en: 'Lake, pond', draw: legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }) },
+  { label: 'Forêt', en: 'Woods', draw: legendArea(DTM50.green31) },
+  { label: 'Zone bâtie', en: 'Built-up area', draw: legendArea(DTM50.brown21, { color: DTM50.black, lw: 0.1 }) },
   {
-    label: 'Bâtiment isolé',
+    label: 'Bâtiment isolé', en: 'Building',
     maxScale: 75000,
     draw: (p, x, y, w, h) => {
       p.prims.push({
@@ -943,9 +1023,9 @@ const DTM50_LEGEND: LegendItem[] = [
       });
     },
   },
-  { label: 'Courbe de niveau maîtresse', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.brown) },
-  { label: 'Courbe de niveau', maxScale: 75000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.brown) },
-  { label: 'Quadrillage UTM (1 km)', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.black) },
+  { label: 'Courbe de niveau maîtresse', en: 'Index contour', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.brown) },
+  { label: 'Courbe de niveau', en: 'Intermediate contour', maxScale: 75000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.brown) },
+  { label: 'Quadrillage UTM (1 km)', en: 'UTM grid (1 km)', draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.black) },
 ];
 
 // ----- Échelles graphiques, équidistance, notes géodésiques -----------------
@@ -1010,15 +1090,21 @@ function drawScaleBar(p: Painter, bar: BarSpec, x0: number, y: number): void {
   p.text(x0 + bar.n * bar.unitMm + 2.2 * fs, y + bh / 2, bar.name, 5.4, { base: 'middle', italic: true });
 }
 
+/** Nom d'une échelle graphique, suivi de sa traduction (annexe A « Bar Scale (Translated) »). */
+function barName(ctx: MarginaliaContext, en: string, fr: string): string {
+  const sub = trSub(ctx, fr);
+  return sub ? `${en} / ${sub}` : tr(ctx, en, fr);
+}
+
 function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   const cfg = ctx.config;
   const scale = cfg.scaleDenominator;
   const target = 56 * fs;
   const bars = [
-    chooseBar('Kilomètres', 1000, scale, target, fs, 'km'),
-    chooseBar('Miles terrestres', 1609.344, scale, target, fs, 'mi'),
-    chooseBar('Milles nautiques', 1852, scale, target, fs, 'NM'),
+    chooseBar(barName(ctx, 'Kilometers', 'Kilomètres'), 1000, scale, target, fs, 'km'),
+    chooseBar(barName(ctx, 'Statute Miles', 'Miles terrestres'), 1609.344, scale, target, fs, 'mi'),
+    chooseBar(barName(ctx, 'Nautical Miles', 'Milles nautiques'), 1852, scale, target, fs, 'NM'),
   ];
   const maxExt = Math.max(...bars.map((b) => b.unitMm));
   const maxMain = Math.max(...bars.map((b) => b.n * b.unitMm));
@@ -1032,9 +1118,16 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     width,
     draw: (x, y, w) => {
       // Note d'échelle (annexe A : « Scale 1:50 000 », 9 pt gras, casse normale)
-      const scaleTxt = `Échelle ${formatScaleDenominator(scale).replace(' : ', ':')}`;
+      const scaleFr = `Échelle ${formatScaleDenominator(scale).replace(' : ', ':')}`;
+      const scaleTxt = tr(ctx, `Scale 1:${scale.toLocaleString('en-US')}`, scaleFr);
       p.text(x + w / 2, y, scaleTxt, S(9), { bold: true, align: 'center', base: 'top' });
-      let cy = y + S(9) * PT_TO_MM * fs + 4.2 * fs;
+      let cy = y + S(9) * PT_TO_MM * fs;
+      const scaleSub = trSub(ctx, scaleFr);
+      if (scaleSub) {
+        p.text(x + w / 2, cy + 0.4 * fs, scaleSub, S(9), { medium: true, align: 'center', base: 'top' });
+        cy += S(9) * PT_TO_MM * fs + 0.4 * fs;
+      }
+      cy += 4.2 * fs;
       const barsW = maxExt + maxMain + nameW + 2.2 * fs;
       const x0 = x + (w - barsW) / 2 + maxExt;
       if (cfg.milBlocks.scaleBars) {
@@ -1047,8 +1140,14 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       // Note de vérification de l'échelle d'impression (DTM50 § 3.3.2.3)
       if (cfg.milBlocks.scaleBars) {
         const cm = (10000 / scale) * 100;
-        const cmTxt = Number.isInteger(cm) ? String(cm) : cm.toFixed(1).replace('.', ',');
-        const verif = `POUR VÉRIFIER QUE LA CARTE EST IMPRIMÉE À LA BONNE ÉCHELLE : 10 000 M (10 CARRÉS DU QUADRILLAGE) DOIVENT MESURER EXACTEMENT ${cmTxt} CM, HORIZONTALEMENT ET VERTICALEMENT.`;
+        const cmTxt = Number.isInteger(cm) ? String(cm) : num(ctx, cm);
+        const inches = ((cm / 2.54).toFixed(2));
+        // Annexe A « Scale Verification Note » (anglais seul)
+        const verif = tr(
+          ctx,
+          `TO ENSURE THAT THIS MAP WAS PRINTED AT THE CORRECT SCALE, 10,000 METERS (10 UTM GRID SQUARES) SHOULD MEASURE EXACTLY ${cmTxt} CENTIMETERS (${inches} INCHES).`,
+          `POUR VÉRIFIER QUE LA CARTE EST IMPRIMÉE À LA BONNE ÉCHELLE : 10 000 M (10 CARRÉS DU QUADRILLAGE) DOIVENT MESURER EXACTEMENT ${cmTxt} CM, HORIZONTALEMENT ET VERTICALEMENT.`,
+        );
         // Annexe A : 6 pt medium, capitales
         const vLh = S(6) * PT_TO_MM * fs + 0.4 * fs;
         for (const l of wrapText(verif, S(6) * fs, Math.min(w, barsW + 10 * fs), { medium: true })) {
@@ -1061,11 +1160,17 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       // Unité des altitudes, puis équidistance juste en dessous (DTM50 § 3.3.3 et 3.3.4)
       cy += 0.4 * fs;
       // Annexe A : unité des altitudes 10 pt medium brun-rouge, équidistance 9 pt gras noir
-      p.text(x + w / 2, cy, 'ALTITUDES EN MÈTRES', S(10), { medium: true, align: 'center', base: 'top', color: DK_BROWN });
-      cy += S(10) * PT_TO_MM * fs + 0.9 * fs;
+      for (const t of langTexts(ctx, 'ELEVATIONS IN METERS', 'ALTITUDES EN MÈTRES')) {
+        p.text(x + w / 2, cy, t.s, S(10), { ...(t.translated ? { light: true } : { medium: true }), align: 'center', base: 'top', color: DK_BROWN });
+        cy += S(10) * PT_TO_MM * fs + (t.translated ? 0.9 : 0.4) * fs;
+      }
       if (cfg.milContourInterval > 0) {
-        p.text(x + w / 2, cy, `ÉQUIDISTANCE DES COURBES ${cfg.milContourInterval} MÈTRES`, S(9), { bold: true, align: 'center', base: 'top' });
-        cy += S(9) * PT_TO_MM * fs + 1.6 * fs;
+        const ci = cfg.milContourInterval;
+        for (const t of langTexts(ctx, `CONTOUR INTERVAL ${ci} METERS`, `ÉQUIDISTANCE DES COURBES ${ci} MÈTRES`)) {
+          p.text(x + w / 2, cy, t.s, S(9), { ...(t.translated ? { medium: true } : { bold: true }), align: 'center', base: 'top' });
+          cy += S(9) * PT_TO_MM * fs + 0.4 * fs;
+        }
+        cy += 1.2 * fs;
       } else {
         cy += 0.8 * fs;
       }
@@ -1075,19 +1180,37 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       // Zurich Condensed 6 pt medium en capitales, noir, points de conduite.
       const proj = ctx.projection;
       const vd = cfg.milVerticalDatum.trim().toUpperCase();
-      const rows: Array<[string, string]> = [
-        ['ELLIPSOÏDE', 'WORLD GEODETIC SYSTEM 1984'],
+      // Annexe A « Composite Note Box » : ELLIPSOID, GRID, PROJECTION, VERTICAL DATUM,
+      // HORIZONTAL DATUM ; la version traduite suit dans un second encadré.
+      const geoRows = (fr: boolean): Array<[string, string]> => [
+        [fr ? 'ELLIPSOÏDE' : 'ELLIPSOID', 'WORLD GEODETIC SYSTEM 1984'],
         [
-          'CARROYAGE',
-          proj.isUtm ? `1 000 M UTM FUSEAU ${proj.zone}${proj.hemisphere === 'S' ? ' SUD' : ''}` : 'GÉOGRAPHIQUE WGS 84',
+          fr ? 'CARROYAGE' : 'GRID',
+          proj.isUtm
+            ? fr
+              ? `1 000 M UTM FUSEAU ${proj.zone}${proj.hemisphere === 'S' ? ' SUD' : ''}`
+              : `1,000 METER UTM ZONE ${proj.zone}${proj.hemisphere === 'S' ? ' SOUTH' : ''}`
+            : fr
+              ? 'GÉOGRAPHIQUE WGS 84'
+              : 'GEOGRAPHIC WGS 84',
         ],
-        ['PROJECTION', proj.isUtm ? 'MERCATOR TRANSVERSE' : 'MERCATOR SPHÉRIQUE'],
+        ['PROJECTION', proj.isUtm ? (fr ? 'MERCATOR TRANSVERSE' : 'TRANSVERSE MERCATOR') : fr ? 'MERCATOR SPHÉRIQUE' : 'SPHERICAL MERCATOR'],
         [
-          'RÉFÉRENCE ALTIMÉTRIQUE',
-          !vd || /NIVEAU MOYEN/.test(vd) ? vd || 'NIVEAU MOYEN DES MERS' : `NIVEAU MOYEN DES MERS (${vd})`,
+          fr ? 'RÉFÉRENCE ALTIMÉTRIQUE' : 'VERTICAL DATUM',
+          fr
+            ? !vd || /NIVEAU MOYEN/.test(vd) ? vd || 'NIVEAU MOYEN DES MERS' : `NIVEAU MOYEN DES MERS (${vd})`
+            : !vd || /NIVEAU MOYEN|MEAN SEA/.test(vd) ? 'MEAN SEA LEVEL' : `MEAN SEA LEVEL (${vd})`,
         ],
-        ['SYSTÈME GÉODÉSIQUE', 'WORLD GEODETIC SYSTEM 1984'],
+        [fr ? 'SYSTÈME GÉODÉSIQUE' : 'HORIZONTAL DATUM', 'WORLD GEODETIC SYSTEM 1984'],
       ];
+      const rows = geoRows(cfg.milLanguage === 'fr');
+      // Note de préparation du fichier (AC § 3.1.7.3), au bas de la note groupée
+      const edi = parseEdition(cfg.milEdition);
+      const d = ctx.date;
+      const prepDate = `${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+      const prep = [edi?.agency, prepDate].filter(Boolean).join(' ');
+      rows.push([cfg.milLanguage === 'fr' ? 'FICHIER PRÉPARÉ PAR' : 'FILE PREPARED BY', prep]);
+      if (cfg.milLanguage === 'en-fr') rows.push(...geoRows(true), ['FICHIER PRÉPARÉ PAR', prep]);
       const PT = S(6);
       const tOpt = { medium: true } as const;
       const pad = 1.4 * fs;
@@ -1127,8 +1250,8 @@ function arcPts(cx: number, cy: number, r: number, a0: number, a1: number): MmPt
   return out;
 }
 
-function eastWest(deg: number): string {
-  return deg >= 0 ? 'EST' : 'OUEST';
+function eastWest(deg: number, fr = false): string {
+  return deg >= 0 ? (fr ? 'EST' : 'EAST') : fr ? 'OUEST' : 'WEST';
 }
 
 function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null {
@@ -1197,16 +1320,16 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
       p.line([[baseX, baseY], tTop], 0.3);
       drawStar(p, tTop[0], tTop[1] - 1.4 * fs, 1.3 * fs);
       if (ngSide === 0) {
-        p.text(tTop[0], tTop[1] - 3 * fs, 'NG', 5, { align: 'center', base: 'bottom', bold: true, halo });
+        p.text(tTop[0], tTop[1] - 3 * fs, ctx.config.milLanguage === 'fr' ? 'NG' : 'TN', 5, { align: 'center', base: 'bottom', bold: true, halo });
       } else {
-        p.text(tTop[0] + ngSide * 1.8 * fs, tTop[1] - 1.4 * fs, 'NG', 5, { align: ngSide > 0 ? 'left' : 'right', base: 'middle', bold: true, halo });
+        p.text(tTop[0] + ngSide * 1.8 * fs, tTop[1] - 1.4 * fs, ctx.config.milLanguage === 'fr' ? 'NG' : 'TN', 5, { align: ngSide > 0 ? 'left' : 'right', base: 'middle', bold: true, halo });
       }
 
       // Nord du quadrillage
       if (isUtm) {
         const g = tip(aGrid, len * 0.95);
         p.line([[baseX, baseY], g], 0.3);
-        p.text(g[0], g[1] - 0.6 * fs, 'Nq', 5.6, { align: 'center', base: 'bottom', bold: true, halo });
+        p.text(g[0], g[1] - 0.6 * fs, ctx.config.milLanguage === 'fr' ? 'Nq' : 'GN', 5.6, { align: 'center', base: 'bottom', bold: true, halo });
         const arc = arcPts(baseX, baseY, len * 0.32, 0, aGrid);
         p.line(arc, 0.15);
         angleValue(arc, 0, aGrid, conv);
@@ -1220,7 +1343,7 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
         const s = aMag >= 0 ? -1 : 1;
         const perp: MmPt = [Math.cos(aMag * DEG) * 1 * fs * s, Math.sin(aMag * DEG) * 1 * fs * s];
         p.poly([m, back, [back[0] + perp[0], back[1] + perp[1]]], { fill: INK, stroke: INK, lw: 0.1 });
-        p.text(m[0] + (aMag >= 0 ? 0.9 : -0.9) * fs, m[1] + 0.6 * fs, 'Nm', 5.6, { align: aMag >= 0 ? 'left' : 'right', base: 'middle', bold: true, halo });
+        p.text(m[0] + (aMag >= 0 ? 0.9 : -0.9) * fs, m[1] + 0.6 * fs, ctx.config.milLanguage === 'fr' ? 'Nm' : 'MN', 5.6, { align: aMag >= 0 ? 'left' : 'right', base: 'middle', bold: true, halo });
         const gm = mag.decl - conv;
         const arc = arcPts(baseX, baseY, len * 0.58, isUtm ? aGrid : 0, aMag);
         p.line(arc, 0.15);
@@ -1239,28 +1362,47 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
         }
         cy += 0.6 * fs;
       };
+      const FR = ctx.config.milLanguage === 'fr';
       if (!mag) {
-        para('DÉCLINAISON MAGNÉTIQUE INDISPONIBLE POUR CETTE DATE.');
+        para(FR ? 'DÉCLINAISON MAGNÉTIQUE INDISPONIBLE POUR CETTE DATE.' : 'MAGNETIC DECLINATION NOT AVAILABLE FOR THIS DATE.');
         return;
       }
       const gm = mag.decl - conv;
-      const ref = isUtm ? 'Nq' : 'NG';
+      const ref = isUtm ? (FR ? 'Nq' : 'G-M') : FR ? 'NG' : 'T-M';
       const ann = mag.annual * 60;
+      const annTxt = num(ctx, Math.abs(ann));
+      // Notes du diagramme de déclinaison (AC annexe B.6), en anglais seul
       para(
-        `DÉCLINAISON MAGNÉTIQUE ${year} AU CENTRE DE LA FEUILLE : ${formatAngleShort(mag.decl)} ${eastWest(mag.decl)} (${toMils(mag.decl)} ‰). ` +
-          `VARIATION ANNUELLE : ${Math.abs(ann).toFixed(1).replace('.', ',')}' ${eastWest(ann)}.`,
+        FR
+          ? `DÉCLINAISON MAGNÉTIQUE ${year} AU CENTRE DE LA FEUILLE : ${formatAngleShort(mag.decl)} ${eastWest(mag.decl, true)} (${toMils(mag.decl)} ‰). ` +
+              `VARIATION ANNUELLE : ${annTxt}' ${eastWest(ann, true)}.`
+          : `${year} MAGNETIC DECLINATION FOR CENTER OF SHEET: ${formatAngleShort(mag.decl)} ${eastWest(mag.decl)} (${toMils(mag.decl)} MILS). ` +
+              `ANNUAL CHANGE: ${annTxt}' ${eastWest(ann)}.`,
         { bold: true },
       );
       if (isUtm) {
-        para(`CONVERGENCE DU QUADRILLAGE AU CENTRE DE LA FEUILLE : ${formatAngleShort(conv)} ${eastWest(conv)} (${toMils(conv)} ‰).`);
-        para(`ANGLE Nq-Nm : ${formatAngleShort(gm)} ${eastWest(gm)} (${toMils(gm)} ‰).`, { bold: true });
+        para(
+          FR
+            ? `CONVERGENCE DU QUADRILLAGE AU CENTRE DE LA FEUILLE : ${formatAngleShort(conv)} ${eastWest(conv, true)} (${toMils(conv)} ‰).`
+            : `GRID CONVERGENCE FOR CENTER OF SHEET: ${formatAngleShort(conv)} ${eastWest(conv)} (${toMils(conv)} MILS).`,
+        );
+        para(
+          FR
+            ? `ANGLE Nq-Nm : ${formatAngleShort(gm)} ${eastWest(gm, true)} (${toMils(gm)} ‰).`
+            : `${year} G-M ANGLE: ${formatAngleShort(gm)} ${eastWest(gm)} (${toMils(gm)} MILS).`,
+          { bold: true },
+        );
       }
       const add = (isUtm ? gm : mag.decl) >= 0;
-      const target = isUtm ? 'UN GISEMENT' : 'UN AZIMUT GÉOGRAPHIQUE';
-      const boxes = [
-        `POUR CONVERTIR UN AZIMUT MAGNÉTIQUE EN ${target.replace('UN ', '')}, ${add ? 'AJOUTER' : 'RETRANCHER'} L'ANGLE ${ref}-Nm.`,
-        `POUR CONVERTIR ${target} EN AZIMUT MAGNÉTIQUE, ${add ? 'RETRANCHER' : 'AJOUTER'} L'ANGLE ${ref}-Nm.`,
-      ];
+      const boxes = FR
+        ? [
+            `POUR CONVERTIR UN AZIMUT MAGNÉTIQUE EN ${isUtm ? 'GISEMENT' : 'AZIMUT GÉOGRAPHIQUE'}, ${add ? 'AJOUTER' : 'RETRANCHER'} L'ANGLE ${ref}-Nm.`,
+            `POUR CONVERTIR ${isUtm ? 'UN GISEMENT' : 'UN AZIMUT GÉOGRAPHIQUE'} EN AZIMUT MAGNÉTIQUE, ${add ? 'RETRANCHER' : 'AJOUTER'} L'ANGLE ${ref}-Nm.`,
+          ]
+        : [
+            `TO CONVERT A MAGNETIC AZIMUTH TO A ${isUtm ? 'GRID' : 'TRUE'} AZIMUTH ${add ? 'ADD' : 'SUBTRACT'} ${ref} ANGLE.`,
+            `TO CONVERT A ${isUtm ? 'GRID' : 'TRUE'} AZIMUTH TO A MAGNETIC AZIMUTH ${add ? 'SUBTRACT' : 'ADD'} ${ref} ANGLE.`,
+          ];
       for (const b of boxes) {
         const lines = wrapText(b, 4.6 * fs, tw - 2 * fs);
         const bh = lines.length * (4.6 * PT_TO_MM * fs + 0.5 * fs) + 1.2 * fs;
@@ -1273,7 +1415,10 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
         }
         cy += bh + 1 * fs;
       }
-      const foot = `Modèle ${mag.model.replace('WMM-', 'WMM ')}${exaggerated ? ' — angles non à l’échelle' : ''}.`;
+      const model = mag.model.replace('WMM-', 'WMM ');
+      const foot = FR
+        ? `Modèle ${model}${exaggerated ? ' — angles non à l’échelle' : ''}.`
+        : `${model} model${exaggerated ? ' — angles not to scale' : ''}.`;
       p.text(tx, y + h, truncateToWidth(foot, 4.2 * fs, tw), 4.2, { base: 'bottom', italic: true, color: INK_SOFT });
     },
   };
@@ -1366,6 +1511,11 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
       p.line([[x, y + h1], [x + lw, y + h1]], 0.2);
       p.line([[x, y + h1 + h2], [x + lw, y + h1 + h2]], 0.2);
       const titleStyle = { bold: true, align: 'center' as const, base: 'top' as const };
+      // Boîte traduite (annexe A « Grid Reference Box Graphic (Translated) ») : titres « EN / FR »
+      const gr = (en: string, fr: string): string => {
+        const sub = trSub(ctx, fr);
+        return sub ? `${en} / ${sub}` : tr(ctx, en, fr);
+      };
       /** Titre de cellule centré, sur deux lignes au besoin ; renvoie l'ordonnée sous le titre. */
       const cellTitle = (ty: number, txt: string): number => {
         const lines = wrapText(txt, 4.2 * fs, lw - 2 * fs, { bold: true });
@@ -1374,7 +1524,7 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
       };
 
       // 1. Exemple de carré de 1 000 m
-      const sqTop = cellTitle(y + 0.9 * fs, 'EXEMPLE DE CARRÉ DE 1 000 M') + 2 * fs;
+      const sqTop = cellTitle(y + 0.9 * fs, gr('SAMPLE 1,000 METER SQUARE', 'EXEMPLE DE CARRÉ DE 1 000 M')) + 2 * fs;
       const sqSize = Math.max(4 * fs, Math.min(lw * 0.5, y + h1 - sqTop - 4.4 * fs));
       const sqX = x + (lw - sqSize) / 2 - 1.5 * fs;
       const ext = 1.4 * fs;
@@ -1398,7 +1548,7 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
 
       // 2. Identification des carrés de 100 000 m
       const y2 = y + h1;
-      const by = cellTitle(y2 + 0.9 * fs, 'IDENTIFICATION DU CARRÉ DE 100 000 M') + 0.8 * fs;
+      const by = cellTitle(y2 + 0.9 * fs, gr('100,000 M SQUARE IDENTIFICATION', 'IDENTIFICATION DU CARRÉ DE 100 000 M')) + 0.8 * fs;
       const boxW = lw * 0.62;
       const boxH = Math.max(3 * fs, y2 + h2 - by - 3 * fs);
       const bx = x + (lw - boxW) / 2;
@@ -1432,7 +1582,7 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
       // 3. Désignation de la zone
       const y3 = y + h1 + h2;
       const h3 = h - h1 - h2;
-      cellTitle(y3 + 0.9 * fs, 'DÉSIGNATION DE LA ZONE');
+      cellTitle(y3 + 0.9 * fs, gr('GRID ZONE DESIGNATION', 'DÉSIGNATION DE LA ZONE'));
       p.text(x + lw / 2, y3 + h3 / 2 + 1.6 * fs, smp.gzd, 8.5, { align: 'center', base: 'middle', bold: true });
 
       // Colonne droite : mode opératoire
@@ -1440,19 +1590,25 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
       const rw = w - lw - 4 * fs;
       const lh = 4.6 * PT_TO_MM * fs + 0.5 * fs;
       let cy = y + 0.9 * fs;
-      const title = `RÉFÉRENCE À ${unit}`;
-      p.text(rx + rw / 2, cy, title, 5, { align: 'center', base: 'top', bold: true });
-      const tw = p.w(title, 5, { bold: true });
-      p.line([[rx + rw / 2 - tw / 2, cy + 5 * PT_TO_MM * fs + 0.3 * fs], [rx + rw / 2 + tw / 2, cy + 5 * PT_TO_MM * fs + 0.3 * fs]], 0.15);
-      cy += 5 * PT_TO_MM * fs + 1.4 * fs;
-      const write = (s: string, indent = 0) => {
-        for (const l of wrapText(s, 4.6 * fs, rw - indent)) {
-          p.text(rx + indent, cy, l, 4.6, { base: 'top' });
-          cy += lh;
+      const title = tr(ctx, `TO GIVE A STANDARD REFERENCE ON THIS SHEET TO NEAREST ${unit === '10 M' ? '10' : '100'} METERS`, `RÉFÉRENCE À ${unit}`);
+      for (const l of wrapText(title, 5 * fs, rw, { bold: true })) {
+        p.text(rx + rw / 2, cy, l, 5, { align: 'center', base: 'top', bold: true });
+        cy += 5 * PT_TO_MM * fs + 0.4 * fs;
+      }
+      p.line([[rx, cy], [rx + rw, cy]], 0.15);
+      cy += 1 * fs;
+      // Consigne en anglais, puis sa traduction en maigre italique (arrangement B)
+      const write = (en: string, fr: string, indent = 0) => {
+        for (const t of langTexts(ctx, en, fr)) {
+          const o = t.translated ? ({ light: true, italic: true } as const) : {};
+          for (const l of wrapText(t.s, 4.6 * fs, rw - indent, o)) {
+            p.text(rx + indent, cy, l, 4.6, { base: 'top', ...o });
+            cy += lh;
+          }
         }
       };
       const example = (s: string) => {
-        p.text(rx + rw / 2, cy + 0.2 * fs, `Exemple : ${s}`, 5.2, { align: 'center', base: 'top', bold: true });
+        p.text(rx + rw / 2, cy + 0.2 * fs, `${tr(ctx, 'Example', 'Exemple')}${trSub(ctx, ' / Exemple') ?? ''} : ${s}`.replace(' : ', tr(ctx, ': ', ' : ')), 5.2, { align: 'center', base: 'top', bold: true });
         cy += 5.2 * PT_TO_MM * fs + 1.2 * fs;
       };
       const rule = () => {
@@ -1460,16 +1616,28 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
         cy += 1 * fs;
       };
       const tenths = precision === 4 ? 'centièmes' : 'dixièmes';
+      const tenthsEn = precision === 4 ? 'hundredths' : 'tenths';
       p.text(rx, cy, '1.', 4.6, { base: 'top' });
-      write(`Lire le nombre principal de la ligne VERTICALE à gauche du point et estimer les ${tenths} jusqu’au point.`, 2.6 * fs);
+      write(
+        `Read large numbers labeling the VERTICAL grid line left of point and estimate ${tenthsEn} from grid line to point.`,
+        `Lire le nombre principal de la ligne VERTICALE à gauche du point et estimer les ${tenths} jusqu’au point.`,
+        2.6 * fs,
+      );
       p.text(rx, cy, '2.', 4.6, { base: 'top' });
-      write(`Lire le nombre principal de la ligne HORIZONTALE au-dessous du point et estimer les ${tenths} jusqu’au point.`, 2.6 * fs);
+      write(
+        `Read large numbers labeling the HORIZONTAL grid line below point and estimate ${tenthsEn} from grid line to point.`,
+        `Lire le nombre principal de la ligne HORIZONTALE au-dessous du point et estimer les ${tenths} jusqu’au point.`,
+        2.6 * fs,
+      );
       example(`${smp.e}${smp.n}`);
       rule();
-      write('Au-delà d’une limite de carré de 100 000 m, préfixer l’identification du carré dans lequel se trouve le point.');
+      write(
+        'If reporting beyond the 100,000 m square, prefix the 100,000 m square identification.',
+        'Au-delà d’une limite de carré de 100 000 m, préfixer l’identification du carré dans lequel se trouve le point.',
+      );
       example(`${smp.sq}${smp.e}${smp.n}`);
       rule();
-      write('Hors de la zone de désignation, préfixer la désignation de zone.');
+      write('If reporting beyond the grid zone, prefix the grid zone designation.', 'Hors de la zone de désignation, préfixer la désignation de zone.');
       example(`${smp.gzd}${smp.sq}${smp.e}${smp.n}`);
     },
   };
@@ -1519,14 +1687,16 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext, withDatum: boolean):
         drawDatumNote(p, x, y + h, w);
         h -= datumNoteHeight(fs);
       }
-      let cy = blockTitle(p, x, y, w, 'GUIDE DES PENTES');
-      p.text(x + 1 * fs, cy, 'POURCENTAGE', 3.8, { base: 'top' });
-      p.text(x + w - 1 * fs, cy, 'DEGRÉ', 3.8, { base: 'top', align: 'right' });
+      // Hauteur du guide bornée (AC annexe B.8) : la bande haute ne l'étire pas
+      h = Math.min(h, 80 * fs);
+      let cy = blockTitle(p, x, y, w, tr(ctx, 'SLOPE GUIDE', 'GUIDE DES PENTES'), trSub(ctx, 'GUIDE DES PENTES'));
+      p.text(x + 1 * fs, cy, tr(ctx, 'PERCENTAGE', 'POURCENTAGE'), 3.8, { base: 'top' });
+      p.text(x + w - 1 * fs, cy, tr(ctx, 'DEGREE', 'DEGRÉ'), 3.8, { base: 'top', align: 'right' });
       cy += 3.8 * PT_TO_MM * fs + 1.6 * fs;
       const gx = x + 7 * fs;
       const yb = y + h - 7.6 * fs;
       if (tooWide || yb - cy < 8 * fs) {
-        p.text(x + w / 2, cy + 2 * fs, 'Non représentable à cette échelle', 4.6, { align: 'center', base: 'top', italic: true });
+        p.text(x + w / 2, cy + 2 * fs, tr(ctx, 'Not representable at this scale', 'Non représentable à cette échelle'), 4.6, { align: 'center', base: 'top', italic: true });
         return;
       }
       const rowY = (i: number) => yb - (i * (yb - cy)) / (rows.length - 1);
@@ -1546,8 +1716,8 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext, withDatum: boolean):
       p.text(gx, lblY, 'A', 4.4, { align: 'center', base: 'top', bold: true });
       p.text(gx + graphW / 5, lblY, 'B', 4.4, { align: 'center', base: 'top', bold: true });
       p.text(gx + graphW, lblY, 'C', 4.4, { align: 'center', base: 'top', bold: true });
-      p.text(x, y + h - 2.6 * fs, 'AB : écart horizontal entre deux courbes', 3.8, { base: 'bottom' });
-      p.text(x, y + h, 'AC : écart horizontal entre deux courbes maîtresses', 3.8, { base: 'bottom' });
+      p.text(x, y + h - 2.6 * fs, tr(ctx, 'AB-HORIZONTAL DISTANCE BETWEEN CONTOURS', 'AB : écart horizontal entre deux courbes'), 3.8, { base: 'bottom' });
+      p.text(x, y + h, tr(ctx, 'AC-HORIZONTAL DISTANCE BETWEEN INDEX CONTOURS', 'AC : écart horizontal entre deux courbes maîtresses'), 3.8, { base: 'bottom' });
     },
   };
 }
@@ -1666,7 +1836,7 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     dropRank: 5,
     width: 54 * fs,
     draw: (x, y, w, h) => {
-      const cy = blockTitle(p, x, y, w, 'GUIDE DES ALTITUDES');
+      const cy = blockTitle(p, x, y, w, tr(ctx, 'ELEVATION GUIDE', 'GUIDE DES ALTITUDES'), trSub(ctx, 'GUIDE DES ALTITUDES'));
       // Index des teintes à gauche du schéma (DTM50 § 3.3.6.3.2.3)
       const idxW = 11 * fs;
       const { bx, by, bw, bh } = miniBox(ctx, x + idxW + 4.6 * fs, cy, w - idxW - 5.6 * fs, h - (cy - y) - 3.6 * fs);
@@ -1674,7 +1844,7 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       if (!g) {
         p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
         if (ctx.data && !ctx.data.loading?.elevation) {
-          p.text(bx + bw / 2, by + bh / 2, 'Altitudes indisponibles', 4.6, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+          p.text(bx + bw / 2, by + bh / 2, tr(ctx, 'Elevation data unavailable', 'Altitudes indisponibles'), 4.6, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
         } else {
           drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
         }
@@ -1931,10 +2101,10 @@ function clipSegment(a: MmPt, b: MmPt, x0: number, y0: number, x1: number, y1: n
   ];
 }
 
-const BOUNDARY_STYLE: Record<number, { lw: number; dash: number[]; label: string }> = {
-  2: { lw: 0.55, dash: [1.8, 0.5, 0.4, 0.5], label: 'Frontière d’État' },
-  4: { lw: 0.35, dash: [1.4, 0.6], label: 'Limite de région / province' },
-  6: { lw: 0.25, dash: [0.5, 0.5], label: 'Limite de département / district' },
+const BOUNDARY_STYLE: Record<number, { lw: number; dash: number[]; label: string; en: string }> = {
+  2: { lw: 0.55, dash: [1.8, 0.5, 0.4, 0.5], label: 'Frontière d’État', en: 'International boundary' },
+  4: { lw: 0.35, dash: [1.4, 0.6], label: 'Limite de région / province', en: 'First-order administrative boundary' },
+  6: { lw: 0.25, dash: [0.5, 0.5], label: 'Limite de département / district', en: 'Second-order administrative boundary' },
 };
 
 function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
@@ -1945,11 +2115,11 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     dropRank: 7,
     width: 34 * fs,
     draw: (x, y, w, h) => {
-      const cy = blockTitle(p, x, y, w, 'LIMITES');
+      const cy = blockTitle(p, x, y, w, tr(ctx, 'BOUNDARIES', 'LIMITES'), trSub(ctx, 'LIMITES'));
       const list = ctx.data?.boundaries ?? null;
       // Note de non-garantie sous le schéma (DTM50 § 3.4.1.1)
       // Annexe A : 6 pt medium, casse normale, sous le schéma
-      const discLines = wrapText(BOUNDARY_DISCLAIMER, S(6) * fs, w, { medium: true });
+      const discLines = boundaryDisclaimer(ctx).flatMap((t) => wrapText(t, S(6) * fs, w, { medium: true }));
       const discLh = S(6) * PT_TO_MM * fs + 0.4 * fs;
       const discH = discLines.length * discLh + 0.8 * fs;
       discLines.forEach((l, i) => {
@@ -1962,7 +2132,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       if (!list) {
         if (ctx.data && !ctx.data.loading?.boundaries) {
           p.text(bx + bw / 2, by + bh / 2 - 1 * fs, 'Service ADMIN EXPRESS (IGN)', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
-          p.text(bx + bw / 2, by + bh / 2 + 1.2 * fs, 'indisponible — nouvel essai auto.', 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
+          p.text(bx + bw / 2, by + bh / 2 + 1.2 * fs, tr(ctx, 'unavailable — retrying automatically', 'indisponible — nouvel essai auto.'), 4.2, { align: 'center', base: 'middle', italic: true, color: INK_SOFT });
         } else {
           drawLoadingIndicator(p, bx + bw / 2, by + bh / 2, 'Actualisation', ctx.loadingPhase ?? 0);
         }
@@ -2114,7 +2284,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         if (!levels.has(lvl)) continue;
         const st = BOUNDARY_STYLE[lvl];
         p.prims.push({ k: 'path', pts: [[x + 1 * fs, ly + lh / 2], [x + 6 * fs, ly + lh / 2]], stroke: INK, lw: st.lw * fs, dash: st.dash.map((d) => d * fs) });
-        p.text(x + 7 * fs, ly, truncateToWidth(st.label, 4 * fs, w - 7 * fs), 4, { base: 'top' });
+        p.text(x + 7 * fs, ly, truncateToWidth(tr(ctx, st.en, st.label), 4 * fs, w - 7 * fs), 4, { base: 'top' });
         ly += lh;
       }
       for (let k = 0; k < named.length && ly + lh <= y + h + 0.5 * fs; k++) {
@@ -2136,8 +2306,17 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     dropRank: 7,
     width: 30 * fs,
     draw: (x, y, w, h) => {
-      const cy = blockTitle(p, x, y, w, 'ASSEMBLAGE');
-      const cell = Math.min((w - 2 * fs) / 3, (h - (cy - y) - 1 * fs) / 3);
+      const cy = blockTitle(p, x, y, w, tr(ctx, 'ADJOINING SHEETS', 'ASSEMBLAGE'), trSub(ctx, 'FEUILLES ADJACENTES'));
+      // Note sous le schéma (annexe A « Adjoining Sheets Diagram ») : 5 pt, casse normale
+      const idxNote = langTexts(
+        ctx,
+        'For index purposes only - not necessarily an indication of published maps.',
+        'Pour repérage seulement - n’indique pas nécessairement des cartes publiées.',
+      ).flatMap((t) => wrapText(t.s, 4.4 * fs, w));
+      const noteLh = 4.4 * PT_TO_MM * fs + 0.3 * fs;
+      const noteH = idxNote.length * noteLh + 0.8 * fs;
+      idxNote.forEach((l, i) => p.text(x + w / 2, y + h - (idxNote.length - i) * noteLh, l, 4.4, { align: 'center', base: 'top', italic: true }));
+      const cell = Math.min((w - 2 * fs) / 3, (h - (cy - y) - 1 * fs - noteH) / 3);
       const gx = x + (w - cell * 3) / 2;
 
       // Hydrographie et frontières sur l'emprise des 9 feuilles (DTM50 § 3.3.6.1.1), généralisées
@@ -2215,35 +2394,151 @@ function stackBlocks(id: string, blocks: MarginBlock[], dropRank: number, weight
 
 // ----- Notes et sources --------------------------------------------------------
 
-const BOUNDARY_DISCLAIMER = 'La représentation des limites ne fait pas nécessairement autorité.';
+const BOUNDARY_DISCLAIMER_EN = 'Boundary representation is not necessarily authoritative.';
+const BOUNDARY_DISCLAIMER_FR = 'La représentation des limites ne fait pas nécessairement autorité.';
+
+/** Avertissement sur les limites (AC § 3.4.1.1) dans la ou les langues de l'habillage. */
+function boundaryDisclaimer(ctx: MarginaliaContext): string[] {
+  return langTexts(ctx, BOUNDARY_DISCLAIMER_EN, BOUNDARY_DISCLAIMER_FR).map((t) => t.s);
+}
 
 function notesParagraphs(ctx: MarginaliaContext): string[] {
   const cfg = ctx.config;
   const paras: string[] = [];
   if (cfg.milNotes.trim()) paras.push(cfg.milNotes.trim());
   if (cfg.mapCredits.trim()) paras.push(cfg.mapCredits.trim());
-  paras.push(`Fond cartographique : ${ctx.basemapCredits}.`);
+  paras.push(`${tr(ctx, 'Base map data', 'Fond cartographique')} : ${ctx.basemapCredits}.`.replace(' : ', tr(ctx, ': ', ' : ')));
   // Sous le schéma des limites quand il est affiché (DTM50 § 3.4.1.1), sinon dans les notes
-  if (!cfg.milBlocks.boundaries) paras.push(BOUNDARY_DISCLAIMER);
+  if (!cfg.milBlocks.boundaries) paras.push(...boundaryDisclaimer(ctx));
   return paras;
+}
+
+/**
+ * Notes standard obligatoires (AC § 3.7.1 et annexe A « Miscellaneous Notes Box ») : 6 pt
+ * medium en capitales, traduction en 6 pt maigre. Écartement normal des voies en France :
+ * 1,435 m (voie normale).
+ */
+const STANDARD_NOTES: Array<[string, string]> = [
+  ['A LANE ON THIS MAP IS CONSIDERED TO BE AT LEAST 2.5 METERS (8.2 FEET) WIDE.', 'UNE VOIE DE CIRCULATION EST CONSIDÉRÉE SUR CETTE CARTE COMME LARGE D’AU MOINS 2,5 MÈTRES (8,2 PIEDS).'],
+  ['ROAD CLASSIFICATION SHOULD BE REFERRED TO WITH CAUTION.', 'LA CLASSIFICATION DES ROUTES EST À UTILISER AVEC PRUDENCE.'],
+  ['SEE LEGEND FOR LINEAR MEASUREMENTS ALONG SOME SYMBOLS.', 'VOIR LA LÉGENDE POUR LES MESURES LINÉAIRES LE LONG DE CERTAINS SYMBOLES.'],
+  ['ONLY FORDS ALONG ROADS CROSSING PERENNIAL DRAINAGE ARE SHOWN.', 'SEULS LES GUÉS DES ROUTES FRANCHISSANT DES COURS D’EAU PERMANENTS SONT REPRÉSENTÉS.'],
+  ['ONLY THROUGH ROUTES ARE CLASSIFIED IN BUILT-UP AREAS.', 'DANS LES ZONES BÂTIES, SEULS LES ITINÉRAIRES DE TRANSIT SONT CLASSÉS.'],
+  ['CAUTION: NOT ALL COMMUNICATION AND POWER DISTRIBUTION LINES ARE SHOWN.', 'ATTENTION : LES LIGNES DE TÉLÉCOMMUNICATION ET DE DISTRIBUTION ÉLECTRIQUE NE SONT PAS TOUTES REPRÉSENTÉES.'],
+  ['THE NORMAL RAILWAY GAUGE IS 1.435 METERS (4\' 8½").', 'L’ÉCARTEMENT NORMAL DES VOIES FERRÉES EST DE 1,435 MÈTRE (4\' 8½").'],
+  ['TO CONVERT METERS TO FEET USE THIS FACTOR: 1 METER = 3.28 FEET.', 'POUR CONVERTIR LES MÈTRES EN PIEDS, UTILISER CE FACTEUR : 1 MÈTRE = 3,28 PIEDS.'],
+];
+
+/** Lignes des notes standard, langue par langue (l'anglais d'abord). */
+function standardNoteLines(ctx: MarginaliaContext): Array<{ s: string; translated: boolean }> {
+  const out: Array<{ s: string; translated: boolean }> = [];
+  const lang = ctx.config.milLanguage;
+  if (lang !== 'fr') for (const [en] of STANDARD_NOTES) out.push({ s: en, translated: false });
+  if (lang !== 'en') for (const [, fr] of STANDARD_NOTES) out.push({ s: fr, translated: lang === 'en-fr' });
+  return out;
 }
 
 function makeNotesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   return {
     id: 'notes',
-    dropRank: 9,
-    width: 44 * fs,
+    dropRank: 3,
+    width: 50 * fs,
     draw: (x, y, w, h) => {
       let cy = blockTitle(p, x, y, w, 'NOTES');
-      const lh = 5 * PT_TO_MM * fs + 0.7 * fs;
-      for (const para of notesParagraphs(ctx)) {
-        for (const l of wrapText(para, 5 * fs, w)) {
+      const PT = S(6);
+      const lh = PT * PT_TO_MM * fs + 0.45 * fs;
+      let prevTranslated = false;
+      for (const n of standardNoteLines(ctx)) {
+        if (n.translated && !prevTranslated) cy += 0.9 * fs;
+        prevTranslated = n.translated;
+        const o = n.translated ? ({ light: true } as const) : ({ medium: true } as const);
+        for (const l of wrapText(n.s, PT * fs, w, o)) {
           if (cy + lh > y + h) return;
-          p.text(x, cy, l, 5, { base: 'top' });
+          p.text(x, cy, l, PT, { ...o, base: 'top' });
           cy += lh;
         }
+      }
+      cy += 1.2 * fs;
+      const lh5 = 5 * PT_TO_MM * fs + 0.7 * fs;
+      for (const para of notesParagraphs(ctx)) {
+        for (const l of wrapText(para, 5 * fs, w)) {
+          if (cy + lh5 > y + h) return;
+          p.text(x, cy, l, 5, { base: 'top' });
+          cy += lh5;
+        }
         cy += 0.6 * fs;
+      }
+    },
+  };
+}
+
+// ----- Boîte des codes-barres (AC § 3.1.5) et note lumière rouge (AC § 3.8.1) -----
+
+/** Module étroit des codes-barres Code 39 (mm). */
+const BAR_X_MM = 0.19;
+const BAR_H_MM = 5;
+
+function drawBarcode(p: Painter, text: string, cx: number, y: number): number {
+  const { bars, width } = code39Bars(text, BAR_X_MM);
+  const x0 = cx - width / 2;
+  for (const b of bars) p.rect(x0 + b.x, y, b.w, BAR_H_MM, { fill: INK, lw: 0 });
+  return BAR_H_MM;
+}
+
+function makeBarcodeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
+  const fs = p.fs;
+  const cfg = ctx.config;
+  const nsn = cfg.milNsn.replace(/\D/g, '');
+  const ed = parseEdition(cfg.milEdition);
+  const rn = referenceNumber(cfg.milSeries, sheetNumberOf(ctx));
+  const nsnW = nsn ? code39Bars(nsn, BAR_X_MM).width : 0;
+  const red = langTexts(ctx, 'CAUTION: VERIFY RED-LIGHT READABILITY', 'ATTENTION : VÉRIFIER LA LISIBILITÉ EN LUMIÈRE ROUGE');
+  const redW = Math.max(...red.map((r) => p.w(r.s, S(8), r.translated ? { medium: true } : { bold: true })));
+  return {
+    id: 'barcode',
+    dropRank: 2,
+    width: Math.max(34 * fs, nsnW + 4 * fs, redW),
+    draw: (x, y, w, h) => {
+      const cx = x + w / 2;
+      const pad = 1.5 * fs;
+      const lh6 = S(6) * PT_TO_MM * fs;
+      const lh9 = S(9) * PT_TO_MM * fs;
+      // Boîte calée en bas à droite de la marge (AC § 3.1.5, annexe B), notes au-dessus
+      const nsnH = nsn ? BAR_H_MM + 0.6 * fs + lh9 + 1.2 * fs : 0;
+      const rowH = Math.max(lh6 + 0.5 * fs + lh9, ed ? BAR_H_MM + 0.5 * fs + lh9 + 0.4 * fs : 0);
+      const boxH = 2 * pad + nsnH + rowH;
+      const top = y + h - boxH;
+      const redH = red.length * (S(8) * PT_TO_MM * fs + 0.5 * fs);
+      let ry0 = Math.max(y, top - 2 * fs - redH);
+      // Note lumière rouge (annexe A : 8 pt gras, Dk-Brown 1815 ; traduction en medium)
+      for (const r of red) {
+        p.text(cx, ry0, r.s, S(8), { base: 'top', align: 'center', color: DK_BROWN, ...(r.translated ? { medium: true } : { bold: true }) });
+        ry0 += S(8) * PT_TO_MM * fs + 0.5 * fs;
+      }
+
+      // Boîte : NSN (code-barres + « NSN … » 9 pt medium), REF. NO. et ED. NO.
+      p.rect(x, top, w, boxH, { stroke: INK, lw: 0.2 });
+      let cy = top + pad;
+      if (nsn) {
+        cy += drawBarcode(p, nsn, cx, cy) + 0.6 * fs;
+        p.text(cx, cy, `NSN ${nsn}`, S(9), { medium: true, align: 'center', base: 'top' });
+        cy += lh9 + 1.2 * fs;
+      }
+      const half = (w - 2 * pad) / 2;
+      // Gauche : REF. NO. (6 pt) puis le numéro (9 pt)
+      p.text(x + pad, cy, 'REF. NO.', S(6), { medium: true, base: 'top' });
+      p.text(x + pad, cy + lh6 + 0.5 * fs, rn ?? '—', S(9), { medium: true, base: 'top' });
+      // Droite : code-barres de l'édition, « ED. NO. » et le numéro sur 3 chiffres
+      if (ed) {
+        const ex = x + pad + half * 1.5;
+        const ry = cy + drawBarcode(p, ed.number, ex, cy) + 0.5 * fs;
+        const lab = 'ED. NO. ';
+        const lw = p.w(lab, S(6), { medium: true });
+        const nw = p.w(ed.number, S(9), { medium: true });
+        const sx = ex - (lw + nw) / 2;
+        p.text(sx, ry + lh9, lab, S(6), { medium: true, base: 'alphabetic' });
+        p.text(sx + lw, ry + lh9, ed.number, S(9), { medium: true, base: 'alphabetic' });
       }
     },
   };
@@ -2283,16 +2578,44 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   if (cfg.milBlocks.adjoiningSheets) small.push(makeAdjoiningBlock(p, ctx));
 
   let notesDropped = false;
-  const candidates: Array<MarginBlock | null> = [
-    makeLegendBlock(p, ctx, () => notesDropped),
-    makeScaleBlock(p, ctx),
-    cfg.milBlocks.declination ? makeDeclinationBlock(p, ctx) : null,
-    cfg.milBlocks.gridReference ? makeGridRefBlock(p, ctx) : null,
-    cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx, cfg.milBlocks.geodetic) : null,
-    cfg.milBlocks.elevationGuide ? makeElevationBlock(p, ctx) : null,
-    small.length > 1 ? stackBlocks('stack', small, 7, [2, 1]) : (small[0] ?? null),
-    cfg.milBlocks.notes ? makeNotesBlock(p, ctx) : null,
-  ];
+  const legend = makeLegendBlock(p, ctx, () => notesDropped);
+  const scale = makeScaleBlock(p, ctx);
+  const decl = cfg.milBlocks.declination ? makeDeclinationBlock(p, ctx) : null;
+  const gridRef = cfg.milBlocks.gridReference ? makeGridRefBlock(p, ctx) : null;
+  const slope = cfg.milBlocks.slopeGuide ? makeSlopeBlock(p, ctx, cfg.milBlocks.geodetic) : null;
+  const elevation = cfg.milBlocks.elevationGuide ? makeElevationBlock(p, ctx) : null;
+  const notes = cfg.milBlocks.notes ? makeNotesBlock(p, ctx) : null;
+  const barcode = makeBarcodeBlock(p, ctx);
+  const present = (bs: Array<MarginBlock | null>) => bs.filter((b): b is MarginBlock => b !== null);
+
+  // Bande haute (format papier DPS § 7.2.4) : colonnes superposées comme dans la feuille de
+  // style de l'AC (annexe B) ; sinon une seule rangée de blocs.
+  const tall = bandH >= 120 * fs;
+  let candidates: Array<MarginBlock | null>;
+  if (tall) {
+    const gd = present([gridRef, decl]);
+    const right = present([small.length > 1 ? stackBlocks('limits', small, 7, [1.2, 1]) : (small[0] ?? null), elevation, barcode]);
+    candidates = [
+      legend,
+      notes,
+      scale,
+      gd.length > 1 ? stackBlocks('gridref-decl', gd, 4, [1, 1.1]) : (gd[0] ?? null),
+      slope,
+      right.length > 1 ? stackBlocks('right', right, 2, right.map((b) => (b === barcode ? 0.75 : b === elevation ? 0.9 : 1.5))) : (right[0] ?? null),
+    ];
+  } else {
+    candidates = [
+      legend,
+      scale,
+      decl,
+      gridRef,
+      slope,
+      elevation,
+      small.length > 1 ? stackBlocks('stack', small, 7, [2, 1]) : (small[0] ?? null),
+      notes,
+      barcode,
+    ];
+  }
   let blocks = candidates.filter((b): b is MarginBlock => b !== null);
   const minGap = 3 * fs;
   const avail = W;

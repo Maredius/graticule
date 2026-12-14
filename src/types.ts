@@ -86,6 +86,10 @@ export interface PrintLayoutConfig {
   milSheetNumber: string;
   milSeries: string;
   milEdition: string;
+  /** NATO Stock Number (13 chiffres), facultatif : code-barres et « NSN … » (AC § 3.1.5.1). */
+  milNsn: string;
+  /** Langues de l'habillage : anglais seul, anglais + français (arrangement B), français seul (non conforme). */
+  milLanguage: 'en' | 'en-fr' | 'fr';
   milClassification: string;
   /** Équidistance des courbes de niveau en mètres (0 = non renseignée). */
   milContourInterval: number;

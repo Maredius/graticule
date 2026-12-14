@@ -98,6 +98,8 @@ export class PrintLayoutController {
     milSheetNumber: '',
     milSeries: '',
     milEdition: '1-GRT',
+    milNsn: '',
+    milLanguage: 'en-fr',
     milClassification: 'NON PROTÉGÉ',
     milContourInterval: 10,
     milVerticalDatum: 'NGF-IGN69',
@@ -627,6 +629,13 @@ export class PrintLayoutController {
     bindText('mil-country', (v) => (this.config.milCountry = v));
     bindText('mil-series', (v) => (this.config.milSeries = v));
     bindText('mil-edition', (v) => (this.config.milEdition = v));
+    bindText('mil-nsn', (v) => (this.config.milNsn = v));
+    const selLang = document.getElementById('mil-language') as HTMLSelectElement | null;
+    selLang?.addEventListener('change', () => {
+      const v = selLang.value;
+      this.config.milLanguage = v === 'en' || v === 'fr' ? v : 'en-fr';
+      this.renderOverlayCanvas();
+    });
     bindText('mil-classification', (v) => (this.config.milClassification = v));
     bindText('mil-info-date', (v) => (this.config.milInfoDate = v));
     bindText('mil-vdatum', (v) => (this.config.milVerticalDatum = v));
@@ -759,6 +768,8 @@ export class PrintLayoutController {
     setVal('mil-country', c.milCountry);
     setVal('mil-series', c.milSeries);
     setVal('mil-edition', c.milEdition);
+    setVal('mil-nsn', c.milNsn);
+    setVal('mil-language', c.milLanguage);
     setVal('mil-classification', c.milClassification);
     setVal('mil-info-date', c.milInfoDate);
     setVal('mil-vdatum', c.milVerticalDatum);

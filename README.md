@@ -118,7 +118,7 @@ La feuille reproduit la présentation des cartes topographiques OTAN / NGA. Le d
 | **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante (cerclée d'un trait épais), avec frontières et hydrographie principale. |
 | **Notes** | Avertissements libres et sources. |
 
-L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement, en français. La bande inférieure des feuilles DTM mesure environ 10,5 cm pour les accueillir. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
+L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement (feuille de style de l'annexe B). **L'anglais est obligatoire** (DPS § 3.10, AC § 2.2) : par défaut les textes sont en anglais, suivis de leur traduction française (arrangement B) ; le panneau *Bandeau & mentions* permet l'anglais seul, ou le français seul (non conforme). La marge comprend les notes standard obligatoires (AC § 3.7.1), la note « CAUTION: VERIFY RED-LIGHT READABILITY » (§ 3.8.1), la note de préparation du fichier (§ 3.1.7.3) et la boîte des codes-barres (§ 3.1.5) : REF. NO. calculé d'après la série et la feuille (DPS § 3.14.5), ED. NO. sur 3 chiffres avec son code-barres, et code-barres NSN si un NSN est saisi (Code 39, symbologie du STANAG 4329). Le tout est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
 
 
 Chaque élément peut être désactivé (panneau *Éléments d'habillage*).
@@ -155,7 +155,7 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 
 ## Export PDF
 
-- Dimensions exactes du papier calculées d'après la feuille DTM, à **150, 200 ou 300 DPI**.
+- Format papier de la DPS (§ 7.2.4) : **570 × 750 mm**, agrandi seulement si la feuille ne tient pas, à **150, 200 ou 300 DPI**.
 - Nom de fichier explicite : série, numéro de feuille, titre, date, heure et résolution (ex. `DTM50_2221-3_Bourges_2026-12-13_165712_300dpi.pdf`).
 - **Fond adapté à l'échelle** : chargé au niveau où un pixel mesure environ 0,28 mm sur le papier, puis dessiné directement à la résolution d'export (textes nets).
 - **Tuiles fiabilisées** : chaque tuile est relancée jusqu'à trois fois (10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. Une tuile toujours indisponible laisse une zone blanche (jamais une tuile d'un autre niveau) et l'alerte de fin d'export indique combien de tuiles manquent. Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon après 30 s sans tuile reçue, 3 min au plus).

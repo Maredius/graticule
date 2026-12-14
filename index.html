@@ -250,6 +250,18 @@
                       <input type="text" id="mil-edition" class="ui-input sig-input-sm" maxlength="20" placeholder="Ex. 1-GRT">
                     </div>
                     <div class="sig-field">
+                      <label class="sig-label" for="mil-nsn">Code-barres NSN (facultatif)</label>
+                      <input type="text" id="mil-nsn" class="ui-input sig-input-sm" maxlength="17" inputmode="numeric" placeholder="13 chiffres, vide = aucun">
+                    </div>
+                    <div class="sig-field">
+                      <label class="sig-label" for="mil-language">Langues de l’habillage</label>
+                      <select id="mil-language" class="ui-select sig-select-sm">
+                        <option value="en-fr">Anglais + français</option>
+                        <option value="en">Anglais seul</option>
+                        <option value="fr">Français seul (non conforme)</option>
+                      </select>
+                    </div>
+                    <div class="sig-field">
                       <label class="sig-label" for="mil-info-date">Informations à jour de</label>
                       <input type="text" id="mil-info-date" class="ui-input sig-input-sm" maxlength="30">
                     </div>
