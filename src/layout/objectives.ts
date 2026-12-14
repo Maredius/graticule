@@ -11,7 +11,7 @@
  *   centre est à moins de `REACH_M` du réseau parcouru ; la plus proche en distance parcourue.
  *   Pas d'objectif si la localité atteinte est à cheval sur le cadre (§ 3.9.4.4).
  * - Au plus 6 objectifs par bord (§ 3.9.4.6), les voies ferrées d'abord ; deux axes voisins
- *   menant au même lieu n'ont qu'un objectif (§ 3.9.5.2).
+ *   menant au même lieu n'ont qu'un objectif (§ 3.9.5.2), avec une flèche par axe.
  */
 
 export type NetworkKind = 'rail' | 'road';
@@ -42,6 +42,11 @@ export interface Objective {
   toward: [number, number];
   name: string;
   km: number;
+  /**
+   * Autres axes voisins menant au même lieu (§ 3.9.5.2) : une flèche chacun, une seule
+   * écriture pour tous.
+   */
+  also?: Array<{ lon: number; lat: number; toward: [number, number] }>;
 }
 
 export interface SheetBox {
@@ -57,6 +62,12 @@ const MAX_TRACE_M = 40_000;
 const MAX_PER_EDGE = 6;
 /** Deux sorties plus proches que ceci (m) sur un même bord sont un seul axe (chaussées, voies). */
 const SAME_AXIS_M = 600;
+/**
+ * Deux axes distincts vers le même lieu, sortant à moins de ceci (m) l'un de l'autre sur un même
+ * bord avec des distances voisines (écart relatif ≤ `COMMON_KM_RATIO`), ont un objectif commun.
+ */
+const COMMON_M = 3000;
+const COMMON_KM_RATIO = 0.25;
 
 const R = 6371008.8;
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -257,10 +268,26 @@ export function computeObjectives(lines: NetworkLine[], places: Place[], s: Shee
   out.sort((a, b) => a.rank - b.rank || a.km - b.km);
   const kept: Array<Objective & { rank: number }> = [];
   for (const o of out) {
+    // Chaussées séparées d'un même axe : même rang, même destination, sorties à moins de 1,8 km
     const dup = kept.some(
-      (k) => k.edge === o.edge && distM([k.lon, k.lat], [o.lon, o.lat]) < (k.name === o.name ? 3 * SAME_AXIS_M : SAME_AXIS_M),
+      (k) =>
+        k.edge === o.edge &&
+        distM([k.lon, k.lat], [o.lon, o.lat]) < (k.name === o.name && k.rank === o.rank ? 3 * SAME_AXIS_M : SAME_AXIS_M),
     );
     if (dup) continue;
+    // Objectif commun (§ 3.9.5.2) : flèche en plus sur l'objectif déjà retenu
+    const common = kept.find(
+      (k) =>
+        k.edge === o.edge &&
+        k.name === o.name &&
+        distM([k.lon, k.lat], [o.lon, o.lat]) < COMMON_M &&
+        Math.abs(k.km - o.km) <= COMMON_KM_RATIO * Math.min(k.km, o.km),
+    );
+    if (common) {
+      (common.also ??= []).push({ lon: o.lon, lat: o.lat, toward: o.toward });
+      common.km = Math.min(common.km, o.km);
+      continue;
+    }
     if (kept.filter((k) => k.edge === o.edge).length >= MAX_PER_EDGE) continue;
     kept.push(o);
   }

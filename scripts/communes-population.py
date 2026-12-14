@@ -11,15 +11,15 @@ ce fichier la donne, avec le centre de chaque commune pour lever les homonymies.
 
 Sources :
 - API Découpage administratif (https://geo.api.gouv.fr) : communes actuelles, population
-  municipale de l'INSEE et centre ;
+  municipale de l'INSEE et position de la mairie (à défaut, centre de la commune) ;
 - même API, types `commune-deleguee` et `commune-associee` : communes déléguées et associées
   des communes nouvelles, qui n'ont plus de population propre. Le Plan IGN écrit le nom de leur
   bourg (Caumont-l'Éventé, dans Caumont-sur-Aure).
 `--from` lit des réponses déjà téléchargées au lieu d'interroger ces sources.
 
 Une commune déléguée n'a pas de population propre : celle qui est chef-lieu prend la population
-de la commune nouvelle (son bourg en est le principal), les autres sont au 5e rang. Faute de
-centre, elles prennent celui de la commune nouvelle.
+de la commune nouvelle (son bourg en est le principal) et la position de sa mairie, les autres
+sont au 5e rang et gardent leur propre centre (celui de la commune nouvelle à défaut).
 
 Sortie (par défaut public/dtm50/communes-population.json) :
     {"source": "...", "date": "AAAA-MM-JJ", "fields": [...],
@@ -33,8 +33,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
-API_URL = "https://geo.api.gouv.fr/communes?fields=nom,code,population,centre&format=json"
-DECOUPAGE_URL = "https://geo.api.gouv.fr/communes?type=commune-deleguee,commune-associee&fields=nom,code,chefLieu,type&format=json"
+API_URL = "https://geo.api.gouv.fr/communes?fields=nom,code,population,centre,mairie&format=json"
+DECOUPAGE_URL = "https://geo.api.gouv.fr/communes?type=commune-deleguee,commune-associee&fields=nom,code,chefLieu,type,centre&format=json"
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "public" / "dtm50" / "communes-population.json"
 # Garde-fou : une réponse tronquée ne doit pas remplacer le fichier.
 MIN_COMMUNES = 30_000
@@ -52,7 +52,9 @@ def convert(communes: list, decoupage: list) -> dict:
     for c in communes:
         name = (c.get("nom") or "").strip()
         pop = c.get("population")
-        centre = (c.get("centre") or {}).get("coordinates")
+        # Position du bourg : la mairie principale (AC § 3.9.4.3 mesure jusqu'à la localité),
+        # à défaut le centre géométrique de la commune, qui peut en être à plusieurs km.
+        centre = (c.get("mairie") or {}).get("coordinates") or (c.get("centre") or {}).get("coordinates")
         if not name or not isinstance(pop, int) or not centre or len(centre) < 2:
             continue
         lon, lat = round(float(centre[0]), 4), round(float(centre[1]), 4)
@@ -70,6 +72,10 @@ def convert(communes: list, decoupage: list) -> dict:
             continue
         lon, lat, pop = parent
         chief = c.get("code") == c.get("chefLieu")
+        own = (c.get("centre") or {}).get("coordinates")
+        if not chief and own and len(own) >= 2:
+            # Pas de mairie pour une commune déléguée : son propre centre plutôt que le bourg principal
+            lon, lat = round(float(own[0]), 4), round(float(own[1]), 4)
         rows.append([name, lon, lat, pop if chief else 0, 1 if chief else 2])
         delegated += 1
     if delegated < 1_000:

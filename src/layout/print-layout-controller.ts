@@ -628,7 +628,13 @@ export class PrintLayoutController {
     bindText('layout-map-issuer', (v) => (this.config.mapIssuer = v));
     bindText('layout-map-credits', (v) => (this.config.mapCredits = v));
     bindText('mil-country', (v) => (this.config.milCountry = v));
-    bindText('mil-series', (v) => (this.config.milSeries = v));
+    const seriesHint = () =>
+      document.getElementById('mil-series-hint')?.classList.toggle('is-warning', !this.config.milSeries.trim());
+    bindText('mil-series', (v) => {
+      this.config.milSeries = v;
+      seriesHint();
+    });
+    seriesHint();
     bindText('mil-edition', (v) => (this.config.milEdition = v));
     bindText('mil-nsn', (v) => (this.config.milNsn = v));
     const selLang = document.getElementById('mil-language') as HTMLSelectElement | null;
@@ -768,6 +774,7 @@ export class PrintLayoutController {
     setVal('layout-map-credits', c.mapCredits);
     setVal('mil-country', c.milCountry);
     setVal('mil-series', c.milSeries);
+    document.getElementById('mil-series-hint')?.classList.toggle('is-warning', !c.milSeries.trim());
     setVal('mil-edition', c.milEdition);
     setVal('mil-nsn', c.milNsn);
     setVal('mil-language', c.milLanguage);

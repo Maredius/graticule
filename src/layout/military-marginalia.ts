@@ -751,17 +751,35 @@ function drawObjectives(p: Painter, ctx: MarginaliaContext): EdgeSpans {
   const B = T + sheet.mapHeightMm;
   const sorted = [...list].sort((a, b) => a.km - b.km);
   for (const o of sorted) {
-    const at = ctx.lonLatToSheetMm(o.lon, o.lat);
-    const nx = ctx.lonLatToSheetMm(o.toward[0], o.toward[1]);
-    if (!at || !nx) continue;
     const out: MmPt = o.edge === 'N' ? [0, -1] : o.edge === 'S' ? [0, 1] : o.edge === 'W' ? [-1, 0] : [1, 0];
-    // Point de sortie ramené sur le filet rectangulaire de la carte
-    const pt: MmPt = o.edge === 'N' ? [at[0], T] : o.edge === 'S' ? [at[0], B] : o.edge === 'W' ? [L, at[1]] : [Rr, at[1]];
-    const along = o.edge === 'N' || o.edge === 'S' ? pt[0] : pt[1];
+    const horiz = o.edge === 'N' || o.edge === 'S';
+    // Une flèche par axe (§ 3.9.5.2 : objectif commun à plusieurs axes voisins)
+    const arrows: Array<{ pt: MmPt; d: MmPt }> = [];
+    for (const a of [{ lon: o.lon, lat: o.lat, toward: o.toward }, ...(o.also ?? [])]) {
+      const at = ctx.lonLatToSheetMm(a.lon, a.lat);
+      const nx = ctx.lonLatToSheetMm(a.toward[0], a.toward[1]);
+      if (!at || !nx) continue;
+      // Point de sortie ramené sur le filet rectangulaire de la carte
+      const pt: MmPt = o.edge === 'N' ? [at[0], T] : o.edge === 'S' ? [at[0], B] : o.edge === 'W' ? [L, at[1]] : [Rr, at[1]];
+      // Direction de l'axe, toujours sortante
+      let d: MmPt = [nx[0] - at[0], nx[1] - at[1]];
+      const n = Math.hypot(d[0], d[1]) || 1;
+      d = [d[0] / n, d[1] / n];
+      const dot = d[0] * out[0] + d[1] * out[1];
+      if (dot < 0.5) {
+        d = [d[0] + out[0] * (0.5 - dot) * 2, d[1] + out[1] * (0.5 - dot) * 2];
+        const m = Math.hypot(d[0], d[1]);
+        d = [d[0] / m, d[1] / m];
+      }
+      arrows.push({ pt, d });
+    }
+    if (!arrows.length) continue;
+    const alongs = arrows.map((a) => (horiz ? a.pt[0] : a.pt[1]));
+    const along = (Math.min(...alongs) + Math.max(...alongs)) / 2;
     const label = `${o.name.toUpperCase()} ${formatObjectiveKm(o.km)}`;
     const half = p.w(label, PT, { medium: true }) / 2 + 1.5 * fs;
-    const lo = o.edge === 'N' || o.edge === 'S' ? L : T;
-    const hi = o.edge === 'N' || o.edge === 'S' ? Rr : B;
+    const lo = horiz ? L : T;
+    const hi = horiz ? Rr : B;
     // L'écriture peut glisser le long du bord (au plus 12 mm) pour éviter un autre objectif
     const free = (c: number) =>
       c - half >= lo && c + half <= hi && !placed[o.edge].some(([a, b]) => c + half > a && c - half < b);
@@ -774,28 +792,20 @@ function drawObjectives(p: Painter, ctx: MarginaliaContext): EdgeSpans {
       if (cands.length) lab = cands[0];
     }
     if (Number.isNaN(lab)) continue;
-    placed[o.edge].push([lab - half, lab + half]);
+    placed[o.edge].push([Math.min(lab - half, ...alongs), Math.max(lab + half, ...alongs)]);
 
-    // Flèche : direction de l'axe, toujours sortante
-    let d: MmPt = [nx[0] - at[0], nx[1] - at[1]];
-    const n = Math.hypot(d[0], d[1]) || 1;
-    d = [d[0] / n, d[1] / n];
-    const dot = d[0] * out[0] + d[1] * out[1];
-    if (dot < 0.5) {
-      d = [d[0] + out[0] * (0.5 - dot) * 2, d[1] + out[1] * (0.5 - dot) * 2];
-      const m = Math.hypot(d[0], d[1]);
-      d = [d[0] / m, d[1] / m];
-    }
     const len = 4.2 * fs;
-    const tip: MmPt = [pt[0] + d[0] * len, pt[1] + d[1] * len];
-    p.line([pt, tip], 0.15);
     const hw = 0.45 * fs;
     const hl = 1.1 * fs;
-    const base: MmPt = [tip[0] - d[0] * hl, tip[1] - d[1] * hl];
-    p.poly(
-      [tip, [base[0] - d[1] * hw, base[1] + d[0] * hw], [base[0] + d[1] * hw, base[1] - d[0] * hw]],
-      { fill: INK, lw: 0 },
-    );
+    for (const { pt, d } of arrows) {
+      const tip: MmPt = [pt[0] + d[0] * len, pt[1] + d[1] * len];
+      p.line([pt, tip], 0.15);
+      const base: MmPt = [tip[0] - d[0] * hl, tip[1] - d[1] * hl];
+      p.poly(
+        [tip, [base[0] - d[1] * hw, base[1] + d[0] * hw], [base[0] + d[1] * hw, base[1] - d[0] * hw]],
+        { fill: INK, lw: 0 },
+      );
+    }
     // Écriture à 7 mm du filet, parallèle au bord
     const off = 7 * fs;
     if (o.edge === 'N') p.text(lab, T - off, label, PT, { medium: true, align: 'center', base: 'alphabetic' });
@@ -1412,7 +1422,7 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
       // pour qu'aucune étiquette n'atteigne la colonne de texte.
       const dw = 32 * fs;
       const angles = [aGrid, aMag].filter((v) => v !== 0);
-      const valueW = Math.max(p.w('00°00\'', 4.4), p.w('000 ‰', 4.4)) + 1.8 * fs;
+      const valueW = Math.max(p.w('00°00\'', 4.4), p.w('000 MILS', 4.4)) + 1.8 * fs;
       const nameW = p.w('Nm', 5.6, { bold: true }) + 1.4 * fs;
       const ngW = p.w('NG', 5, { bold: true }) + 2.4 * fs;
       const sinSide = (side: number) =>
@@ -1437,7 +1447,7 @@ function makeDeclinationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock |
         p.line([mid, [lx - side * 0.3 * fs, mid[1]]], 0.12, INK_SOFT);
         const align = side > 0 ? 'left' : 'right';
         p.text(lx, mid[1] - 0.15 * fs, formatAngleShort(deg), 4.4, { align, base: 'bottom', halo });
-        p.text(lx, mid[1] + 0.15 * fs, `${toMils(deg)} ‰`, 4.4, { align, base: 'top', halo });
+        p.text(lx, mid[1] + 0.15 * fs, `${toMils(deg)} MILS`, 4.4, { align, base: 'top', halo });
       };
       const ngSide = sinL === 0 ? -1 : sinR === 0 ? 1 : 0;
 
@@ -2807,16 +2817,21 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   let candidates: Array<MarginBlock | null>;
   if (tall) {
     const gd = present([gridRef, decl]);
-    const right = present([small.length > 1 ? stackBlocks('limits', small, 7, [1.2, 1]) : (small[0] ?? null), elevation, barcode]);
+    // Schéma des limites sous les échelles, où il a la place d'être lisible (AC annexe B :
+    // environ 40 mm de haut, noms des zones inscrits) ; assemblage dans la colonne de droite.
+    const boundaries = cfg.milBlocks.boundaries ? small[0] : null;
+    const adjoining = cfg.milBlocks.adjoiningSheets ? small[small.length - 1] : null;
+    const scaleCol = boundaries ? stackBlocks('scale-limits', [scale, boundaries], 0, [1.6, 1]) : scale;
+    const right = present([adjoining, elevation, barcode]);
     // Glossaire sous la légende (colonne de gauche, AC annexe B), notes seules à côté
     const glossary = makeGlossaryBlock(p, ctx);
     candidates = [
       glossary ? stackBlocks('legend', [legend, glossary], 1, [1.5, 1]) : legend,
       notes,
-      scale,
+      scaleCol,
       gd.length > 1 ? stackBlocks('gridref-decl', gd, 4, [1, 1.1]) : (gd[0] ?? null),
       slope,
-      right.length > 1 ? stackBlocks('right', right, 2, right.map((b) => (b === barcode ? 0.75 : b === elevation ? 0.9 : 1.5))) : (right[0] ?? null),
+      right.length > 1 ? stackBlocks('right', right, 2, right.map((b) => (b === barcode ? 0.75 : b === elevation ? 1.2 : 0.9))) : (right[0] ?? null),
     ];
   } else {
     candidates = [
