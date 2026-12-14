@@ -328,7 +328,7 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   currentMapTopMm = mapTopMm;
 
   // `compress: false` empêche jsPDF de relancer pako.deflate sur les flux JPEG déjà compressés DCTDecode
-  // Le format MTM est calculé : l'orientation suit les dimensions réelles de la feuille.
+  // Le format DTM est calculé : l'orientation suit les dimensions réelles de la feuille.
   const doc = new jsPDF({
     orientation: widthMm > heightMm ? 'landscape' : widthMm < heightMm ? 'portrait' : orientation,
     unit: 'mm',

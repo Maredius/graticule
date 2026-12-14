@@ -9,8 +9,8 @@ function geomOf(arg: SheetGeometryArg | undefined): SheetGeometry {
   return arg ?? {};
 }
 
-/** Coefficient typographique des feuilles calées sur une coupure MTM (format calculé). */
-export const MTM_FORMAT_SCALE = 1.1;
+/** Coefficient typographique des feuilles calées sur une coupure DTM (format calculé). */
+export const DTM_FORMAT_SCALE = 1.1;
 
 /** Dimensions ISO 216 [petit côté, grand côté] en millimètres */
 const PAPER_ISO_MM: Record<PaperFormat, readonly [number, number]> = {
@@ -87,8 +87,8 @@ export function getPaperSizeMm(
  * large bande inférieure d'habillage (échelles, déclinaison, carroyage, légende…).
  */
 const MILITARY_MARGINS_MM = { top: 21, right: 14, bottom: 60, left: 14 } as const;
-/** Bande inférieure plus haute pour les feuilles MTM (format libre, habillage complet). */
-const MTM_BOTTOM_MM = 96;
+/** Bande inférieure plus haute pour les feuilles DTM (format libre, habillage complet). */
+const DTM_BOTTOM_MM = 96;
 
 export function getSheetMarginsMm(
   format: PaperFormat,
@@ -98,11 +98,11 @@ export function getSheetMarginsMm(
   const g = geomOf(template);
   const r = (v: number) => Math.round(v * 10) / 10;
   if (g.frameMm) {
-    const fs = MTM_FORMAT_SCALE;
+    const fs = DTM_FORMAT_SCALE;
     return {
       top: r(MILITARY_MARGINS_MM.top * fs),
       right: r(MILITARY_MARGINS_MM.right * fs),
-      bottom: r(MTM_BOTTOM_MM * fs),
+      bottom: r(DTM_BOTTOM_MM * fs),
       left: r(MILITARY_MARGINS_MM.left * fs),
     };
   }
@@ -136,12 +136,12 @@ export function getPrintableSheetMetricsMm(
   let mapHeightMm: number;
   let formatScale: number;
   if (g.frameMm) {
-    // Feuille MTM : le cadre utile est imposé par la coupure, le papier en découle.
+    // Feuille DTM : le cadre utile est imposé par la coupure, le papier en découle.
     mapWidthMm = Math.round(g.frameMm.w * 10) / 10;
     mapHeightMm = Math.round(g.frameMm.h * 10) / 10;
     widthMm = Math.round((mapWidthMm + m.left + m.right) * 10) / 10;
     heightMm = Math.round((mapHeightMm + m.top + m.bottom) * 10) / 10;
-    formatScale = MTM_FORMAT_SCALE;
+    formatScale = DTM_FORMAT_SCALE;
   } else {
     ({ widthMm, heightMm } = getPaperSizeMm(format, orientation));
     mapWidthMm = Math.round((widthMm - m.left - m.right) * 10) / 10;

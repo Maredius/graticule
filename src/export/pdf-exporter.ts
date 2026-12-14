@@ -16,7 +16,7 @@ import {
 } from '../layout/grid-engine.ts';
 import { buildMilitaryMarginalia, createSheetTransforms } from '../layout/military-marginalia.ts';
 import { loadMarginFonts, marginFontsForPdf } from '../layout/margin-fonts.ts';
-import type { MtmSheet } from '../layout/mtm-index.ts';
+import type { DtmSheet } from '../layout/sheet-index.ts';
 import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
 import { type LayoutProjection, resolveLayoutProjection } from '../map/projection.ts';
 import type {
@@ -52,11 +52,11 @@ export const MAX_EXPORT_TILES_WARNING = 2000;
 
 export interface PdfExportOptions {
   config: PrintLayoutConfig;
-  /** Géométrie de feuille (cadre utile imposé par la coupure MTM). */
+  /** Géométrie de feuille (cadre utile imposé par la coupure DTM). */
   geometry: SheetGeometry;
-  /** Feuille MTM sur laquelle la carte est calée. */
-  mtm: { sheet: MtmSheet; adjoining: string[] };
-  /** Projection de la feuille (Mercator transverse locale de la coupure MTM). */
+  /** Feuille DTM sur laquelle la carte est calée. */
+  dtm: { sheet: DtmSheet; adjoining: string[] };
+  /** Projection de la feuille (Mercator transverse locale de la coupure DTM). */
   projection?: LayoutProjection;
   sheetCenter3857: [number, number];
   abortSignal?: AbortSignal;
@@ -345,7 +345,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const {
     config,
     geometry,
-    mtm,
+    dtm,
     projection: projectionOverride,
     sheetCenter3857,
     abortSignal,
@@ -715,14 +715,14 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           },
           ...transforms,
           projection: { isUtm: projection.isUtm, zone: projection.zone, hemisphere: projection.hemisphere },
-          mtm,
+          dtm,
           data: marginData,
           basemapCredits: basemapCredits(),
           date: now,
         });
 
   const workerPayload: PdfWorkerPayload = {
-    title: [series, mtm.sheet.number, config.mapTitle.trim()].filter(Boolean).join(' '),
+    title: [series, dtm.sheet.number, config.mapTitle.trim()].filter(Boolean).join(' '),
     format: config.format,
     orientation: config.orientation,
     scaleDenominator: safeScale,
@@ -784,7 +784,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
     .map((v) => String(v).padStart(2, '0'))
     .join('');
-  const fileName = `${series}_${slugifyFilenamePart(mtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
+  const fileName = `${series}_${slugifyFilenamePart(dtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
 
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(pdfBlob);

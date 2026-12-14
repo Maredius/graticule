@@ -149,7 +149,7 @@ function updateStatusBar(): void {
     ? 'Cliquez dans la feuille pour cibler l’extrait 5 × 5 cm de la loupe 1:1'
     : printLayout.isExtentLocked
     ? 'Feuille fixée : naviguez librement pour vérifier la carte, puis exportez en PDF'
-    : 'Déplacez la carte : la feuille MTM qui contient le centre se cale automatiquement';
+    : 'Déplacez la carte : la feuille DTM qui contient le centre se cale automatiquement';
 }
 
 map.on('pointermove', (evt) => {

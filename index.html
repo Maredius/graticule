@@ -107,7 +107,7 @@
         <footer id="status-bar" aria-live="polite">
           <div class="sig-status__left">
             <span id="status-help" class="sig-status__help">
-              Déplacez la carte : la feuille MTM qui contient le centre se cale automatiquement
+              Déplacez la carte : la feuille DTM qui contient le centre se cale automatiquement
             </span>
           </div>
 
@@ -150,7 +150,7 @@
 
           <div class="sig-right-body">
             <div class="ui-accordion-group sig-accordions-group">
-              <!-- 1. Série, coupure MTM et emprise -->
+              <!-- 1. Série, coupure DTM et emprise -->
               <section class="ui-accordion sig-accordion">
                 <h3 class="ui-accordion__title">
                   <button
@@ -172,7 +172,7 @@
                     </div>
                   </div>
                   <p id="layout-dtm50-hint" class="sig-lock-hint ui-mt-1" hidden></p>
-                  <div id="mil-mtm-info" class="sig-locked-coords ui-mt-2" hidden></div>
+                  <div id="mil-dtm-info" class="sig-locked-coords ui-mt-2" hidden></div>
 
                   <div class="sig-metrics-grid sig-metrics-grid--2x2 ui-mt-2">
                     <div class="sig-metric-card">
@@ -319,41 +319,34 @@
                 </div>
               </section>
 
-              <!-- 4. Coupure MTM (réglages avancés) -->
+              <!-- 4. Coupure DTM (réglages avancés) -->
               <section class="ui-accordion sig-accordion">
                 <h3 class="ui-accordion__title">
                   <button
                     type="button"
                     class="ui-accordion__btn sig-accordion__btn"
                     aria-expanded="false"
-                    aria-controls="acc-layout-mtm"
+                    aria-controls="acc-layout-dtm"
                   >
                     <span class="ui-icon-grid-line ui-icon--sm sig-acc-icon" aria-hidden="true"></span>
-                    <span>Coupure MTM (avancé)</span>
+                    <span>Coupure DTM (avancé)</span>
                   </button>
                 </h3>
-                <div class="ui-accordion__collapse sig-accordion__panel" id="acc-layout-mtm" hidden>
+                <div class="ui-accordion__collapse sig-accordion__panel" id="acc-layout-dtm" hidden>
                   <div class="sig-form-grid-2">
                     <div class="sig-field">
-                      <label class="sig-label" for="mil-mtm-origin-lon">Origine série — long.</label>
-                      <input type="number" id="mil-mtm-origin-lon" class="ui-input sig-input-sm" step="6" min="-180" max="174">
+                      <label class="sig-label" for="mil-dtm-origin-lon">Origine série — long.</label>
+                      <input type="number" id="mil-dtm-origin-lon" class="ui-input sig-input-sm" step="6" min="-180" max="174">
                     </div>
                     <div class="sig-field">
-                      <label class="sig-label" for="mil-mtm-origin-lat">Origine série — lat.</label>
-                      <input type="number" id="mil-mtm-origin-lat" class="ui-input sig-input-sm" step="0.5" min="-84" max="84">
+                      <label class="sig-label" for="mil-dtm-origin-lat">Origine série — lat.</label>
+                      <input type="number" id="mil-dtm-origin-lat" class="ui-input sig-input-sm" step="0.5" min="-84" max="84">
                     </div>
                   </div>
-                  <div class="sig-field ui-mt-2">
-                    <label class="sig-label" for="mil-mtm-quarter">Numérotation des quarts 1:50 000</label>
-                    <select id="mil-mtm-quarter" class="ui-select sig-select-sm">
-                      <option value="arabic">3015-1 … 3015-4 (MTM / DTM50)</option>
-                      <option value="roman">3015 I … 3015 IV (AMS)</option>
-                    </select>
-                  </div>
                   <p class="sig-lock-hint ui-mt-1">
-                    Découpage DGIWG : 15′ en latitude au 1:50 000 (30′ au 1:100 000), largeur selon la bande.
+                    Découpage DTM50 (DPS § 3.14.2) : 15′ en latitude au 1:50 000 (30′ au 1:100 000), largeur selon la bande.
                     La feuille 1:100 000 « 1010 » a pour coin sud-ouest l’origine de la série
-                    (multiple de 6° en longitude, de 30′ en latitude). Le format papier découle de la coupure.
+                    (multiple de 6° en longitude, de 30′ en latitude). Quarts 1:50 000 numérotés -1 à -4 dans le sens horaire depuis le nord-est. Le format papier découle de la coupure.
                   </p>
                 </div>
               </section>
@@ -504,7 +497,7 @@
           </h2>
           <ol class="sig-help-steps">
             <li>Choisissez la série : DTM50 (1:50 000) ou DTM100 (1:100 000).</li>
-            <li>Déplacez la carte : la feuille de la coupure MTM qui contient le centre de l’écran se cale automatiquement.</li>
+            <li>Déplacez la carte : la feuille de la coupure DTM qui contient le centre de l’écran se cale automatiquement.</li>
             <li>Fixez la feuille, vérifiez le rendu avec la loupe 1:1, puis exportez en PDF.</li>
           </ol>
           <div class="sig-shortcuts-grid">

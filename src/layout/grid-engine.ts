@@ -1109,7 +1109,7 @@ export function drawCoordinateGridOnCanvas(
 
 /**
  * Quadrillage UTM (MGRS / UTM) du fuseau `gridCode` tracé dans une projection d'affichage
- * différente (Mercator transverse locale d'une feuille MTM) : les lignes, densifiées, y
+ * différente (Mercator transverse locale d'une feuille DTM) : les lignes, densifiées, y
  * apparaissent légèrement inclinées de la convergence des méridiens. Les étiquettes de bord
  * sont dessinées par l'habillage (au droit du filet géographique) : aucune graduation ici.
  */

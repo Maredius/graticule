@@ -1,6 +1,6 @@
 # Graticule
 
-**Générateur de cartes topographiques militaires DTM50 / DTM100** dans le navigateur, à partir des seules **données souveraines françaises** (IGN, INSEE, SIA). L'application produit des feuilles au **1:50 000** et au **1:100 000** sur la coupure MGCP Topographic Map (MTM), avec la symbologie du catalogue DGIWG DTM50, le quadrillage UTM / MGRS et un habillage complet, exportées en PDF haute résolution.
+**Générateur de cartes topographiques militaires DTM50 / DTM100** dans le navigateur, à partir des seules **données souveraines françaises** (IGN, INSEE, SIA). L'application produit des feuilles au **1:50 000** et au **1:100 000** sur la coupure DTM (DPS DTM50 § 3.14.2), avec la symbologie du catalogue DGIWG DTM50, le quadrillage UTM / MGRS et un habillage complet, exportées en PDF haute résolution.
 
 👉 **[app.graticule.fr](https://app.graticule.fr)**
 
@@ -26,7 +26,7 @@ L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de car
 ## Prise en main
 
 1. Choisissez la **série** dans le panneau de droite : **DTM50** (1:50 000) ou **DTM100** (1:100 000).
-2. **Déplacez la carte** : la feuille MTM qui contient le centre de l'écran se cale automatiquement ; son numéro, ses feuilles adjacentes et son nom (par défaut la commune la plus peuplée de la feuille, d'après l'INSEE) sont calculés.
+2. **Déplacez la carte** : la feuille DTM qui contient le centre de l'écran se cale automatiquement ; son numéro, ses feuilles adjacentes et son nom (par défaut la commune la plus peuplée de la feuille, d'après l'INSEE) sont calculés.
 3. **Fixez la feuille** (cadenas, touche `L`) pour naviguer librement sans la perdre ; `F` recadre la vue sur la feuille.
 4. Complétez au besoin le **bandeau et les mentions** (titre, éditeur, édition, classification, notes) et choisissez les **éléments d'habillage**.
 5. Vérifiez le rendu avec la **loupe 1:1** (extrait 5 × 5 cm à la taille réelle du papier), puis **exportez en PDF**.
@@ -118,12 +118,12 @@ La feuille reproduit la présentation des cartes topographiques OTAN / NGA. Le d
 | **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante (cerclée d'un trait épais), avec frontières et hydrographie principale. |
 | **Notes** | Avertissements libres et sources. |
 
-L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement, en français. La bande inférieure des feuilles MTM mesure environ 10,5 cm pour les accueillir. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
+L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement, en français. La bande inférieure des feuilles DTM mesure environ 10,5 cm pour les accueillir. Il est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
 
 
 Chaque élément peut être désactivé (panneau *Éléments d'habillage*).
 
-### Coupure MGCP Topographic Map (MTM)
+### Coupure DTM (DPS DTM50 § 3.14.2)
 
 La feuille suit exactement le découpage défini par la spécification DGIWG DTM50 :
 
@@ -134,12 +134,12 @@ La feuille suit exactement le découpage défini par la spécification DGIWG DTM
   | Largeur | 15′ | 18′ | 20′ | 22′30″ | 30′ | 36′ |
 
 - une feuille **1:100 000** regroupe quatre feuilles 1:50 000 ;
-- le numéro `CCRR` donne la colonne et la rangée de la feuille 1:100 000. Les quarts au 1:50 000 sont numérotés `-1` à `-4` dans le sens horaire à partir du nord-est (ou `I` à `IV`, notation AMS) ;
+- le numéro `CCRR` donne la colonne et la rangée de la feuille 1:100 000. Les quarts au 1:50 000 sont numérotés `-1` à `-4` dans le sens horaire à partir du nord-est ;
 - l'**origine de la série** (coin sud-ouest de la feuille `1010`) est paramétrable. La valeur par défaut (6° O / 41° N) est arbitraire : pour retrouver les numéros d'une série existante, saisissez son origine officielle.
 
 Le format papier est calculé d'après la feuille, les feuilles adjacentes sont déterminées automatiquement et les coupures voisines sont tracées autour de la feuille dans l'aperçu. Changer de série recadre sur la feuille 1:50 000 ou 1:100 000 qui contient le point d'ancrage, feuille fixée comprise.
 
-Chaque feuille MTM est affichée dans une **projection de Mercator transverse centrée sur son propre méridien**. Le cadre géographique reste droit (nord en haut) et c'est le quadrillage UTM qui apparaît légèrement incliné de la convergence des méridiens, comme sur les cartes NGA.
+Chaque feuille DTM est affichée dans une **projection de Mercator transverse centrée sur son propre méridien**. Le cadre géographique reste droit (nord en haut) et c'est le quadrillage UTM qui apparaît légèrement incliné de la convergence des méridiens, comme sur les cartes NGA.
 
 ### Données d'habillage
 
@@ -155,7 +155,7 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 
 ## Export PDF
 
-- Dimensions exactes du papier calculées d'après la feuille MTM, à **150, 200 ou 300 DPI**.
+- Dimensions exactes du papier calculées d'après la feuille DTM, à **150, 200 ou 300 DPI**.
 - Nom de fichier explicite : série, numéro de feuille, titre, date, heure et résolution (ex. `DTM50_2221-3_Bourges_2026-12-13_165712_300dpi.pdf`).
 - **Fond adapté à l'échelle** : chargé au niveau où un pixel mesure environ 0,28 mm sur le papier, puis dessiné directement à la résolution d'export (textes nets).
 - **Tuiles fiabilisées** : chaque tuile est relancée jusqu'à trois fois (10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. Une tuile toujours indisponible laisse une zone blanche (jamais une tuile d'un autre niveau) et l'alerte de fin d'export indique combien de tuiles manquent. Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon après 30 s sans tuile reçue, 3 min au plus).
@@ -183,7 +183,7 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
 ## Limites connues
 
 - **Pas de sauvegarde** : seuls le thème clair / sombre est mémorisé ; les réglages de la feuille sont perdus au rechargement.
-- **Origine des séries MTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
+- **Origine des séries DTM** : la valeur par défaut est arbitraire ; les numéros de feuille ne correspondent à une série réelle qu'avec l'origine officielle de cette série.
 - **DTM100** : la feuille au 1:100 000 utilise la symbologie DTM50 en vue d'ensemble (symboles à la taille papier, détails masqués), pas une symbologie DTM100 propre.
 - **Services de la Géoplateforme** : si un service reste indisponible, l'encart concerné l'indique ; attendez que les données s'affichent dans l'aperçu avant d'exporter.
 - **Fond DTM50** : écarts connus au catalogue :
@@ -258,13 +258,13 @@ src/
 │   ├── color.ts                  Conversions de couleurs
 │   └── geometry-utils.ts         Distances et coordonnées du curseur
 ├── layout/
-│   ├── print-layout-controller.ts  Feuille : calage MTM, panneau, aperçu, loupe, export
+│   ├── print-layout-controller.ts  Feuille : calage DTM, panneau, aperçu, loupe, export
 │   ├── paper-math.ts             Papier, cadre utile, échelle, emprise terrain
 │   ├── sheet-mask.ts             Masque hors feuille et repères de coupe
 │   ├── grid-engine.ts            Quadrillage UTM / MGRS
 │   ├── military-marginalia.ts    Habillage (primitives en mm, peinture Canvas)
 │   ├── margin-fonts.ts           Police étroite de l'habillage (aperçu et PDF)
-│   ├── mtm-index.ts              Coupure MGCP Topographic Map
+│   ├── sheet-index.ts            Coupure DTM (DPS § 3.14.2)
 │   └── margin-data.ts            Altitudes (RGE ALTI) et limites (ADMIN EXPRESS), caches
 └── export/
     ├── pdf-exporter.ts           Préparation de l'export (thread principal)
@@ -278,9 +278,9 @@ scripts/                          Obstacles du SIA, populations INSEE, tuiles RP
 
 ### Principes d'architecture
 
-- **Une seule géométrie de feuille.** `paper-math.ts` calcule le papier, les marges et le cadre utile d'après la coupure MTM ; l'aperçu et l'export en dépendent tous les deux.
+- **Une seule géométrie de feuille.** `paper-math.ts` calcule le papier, les marges et le cadre utile d'après la coupure DTM ; l'aperçu et l'export en dépendent tous les deux.
 - **Habillage en primitives.** `military-marginalia.ts` produit une liste de traits, aplats et textes en millimètres, peinte par Canvas 2D à l'écran et par jsPDF (`pdf-marginalia.ts`) à l'export.
-- **Projection de la feuille.** Chaque feuille MTM est affichée dans une Mercator transverse centrée sur son méridien ; le quadrillage UTM y est tracé avec sa convergence.
+- **Projection de la feuille.** Chaque feuille DTM est affichée dans une Mercator transverse centrée sur son méridien ; le quadrillage UTM y est tracé avec sa convergence.
 - **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites, affichées au fur et à mesure ; l'export les attend dans un délai borné.
 
 ---

@@ -13,8 +13,8 @@ import { fromLonLat, toLonLat } from 'ol/proj.js';
 
 import type { PrintLayoutConfig } from '../types.ts';
 import { DTM50 } from '../map/dtm50/palette.ts';
-import { MTM_FORMAT_SCALE, formatScaleDenominator } from './paper-math.ts';
-import type { MtmSheet } from './mtm-index.ts';
+import { DTM_FORMAT_SCALE, formatScaleDenominator } from './paper-math.ts';
+import type { DtmSheet } from './sheet-index.ts';
 import type { MarginData } from './margin-data.ts';
 import { MARGIN_FONT_FAMILY } from './margin-fonts.ts';
 
@@ -182,8 +182,8 @@ export interface MarginaliaContext {
   /** Inverse : coordonnées du quadrillage (E, N) → point de la feuille (mm). */
   projectedToSheetMm: (e: number, n: number) => MmPt;
   projection: { isUtm: boolean; zone: number | null; hemisphere: 'N' | 'S' | null };
-  /** Feuille MTM sur laquelle la mise en page est calée (sinon cadre rectangulaire libre). */
-  mtm: { sheet: MtmSheet; adjoining: string[] } | null;
+  /** Feuille DTM sur laquelle la mise en page est calée (sinon cadre rectangulaire libre). */
+  dtm: { sheet: DtmSheet; adjoining: string[] } | null;
   /** Données d'altitude et de limites ; `null` tant que le chargement est en cours. */
   data: MarginData | null;
   /** Phase de l'animation d'actualisation (points défilants) pendant le chargement. */
@@ -238,7 +238,7 @@ export function createSheetTransforms(
 }
 
 function sheetNumberOf(ctx: MarginaliaContext): string {
-  return ctx.mtm?.sheet.number ?? ctx.config.milSheetNumber.trim();
+  return ctx.dtm?.sheet.number ?? ctx.config.milSheetNumber.trim();
 }
 
 const INK = '#1a1a1a';
@@ -254,10 +254,10 @@ const DEG = Math.PI / 180;
 
 /**
  * Corps prescrit par la DTM50 (annexe A), en points, ramené au repère des primitives : les
- * corps y sont multipliés par `formatScale`, qui vaut MTM_FORMAT_SCALE sur une feuille MTM.
- * Sur une feuille MTM, le texte imprimé a donc exactement le corps de la norme.
+ * corps y sont multipliés par `formatScale`, qui vaut DTM_FORMAT_SCALE sur une feuille DTM.
+ * Sur une feuille DTM, le texte imprimé a donc exactement le corps de la norme.
  */
-const S = (pt: number): number => pt / MTM_FORMAT_SCALE;
+const S = (pt: number): number => pt / DTM_FORMAT_SCALE;
 
 function formatDms(deg: number, posHem: string, negHem: string, withSeconds = false): string {
   const hem = deg < 0 ? negHem : posHem;
@@ -397,13 +397,13 @@ interface NeatEdges {
 
 /**
  * Filet (neatline) : rectangle du cadre utile, ou quadrilatère géographique (méridiens et
- * parallèles) de la coupure MTM. Les bords sont orientés O→E (haut, bas) et N→S (gauche, droite).
+ * parallèles) de la coupure DTM. Les bords sont orientés O→E (haut, bas) et N→S (gauche, droite).
  */
 function neatlineEdges(ctx: MarginaliaContext): NeatEdges {
   const { mapLeftMm: L, mapTopMm: T, mapWidthMm: W, mapHeightMm: H } = ctx.sheet;
   const N = 48;
-  if (ctx.mtm) {
-    const s = ctx.mtm.sheet;
+  if (ctx.dtm) {
+    const s = ctx.dtm.sheet;
     const along = (f: (t: number) => [number, number]) => {
       const out: MmPt[] = [];
       for (let i = 0; i <= N; i++) {
@@ -435,7 +435,7 @@ function neatlineEdges(ctx: MarginaliaContext): NeatEdges {
 
 function drawNeatlineAndMask(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
   const { mapLeftMm: L, mapTopMm: T, mapWidthMm: W, mapHeightMm: H } = ctx.sheet;
-  if (ctx.mtm && e.top.length > 1 && e.bottom.length > 1 && e.left.length > 1 && e.right.length > 1) {
+  if (ctx.dtm && e.top.length > 1 && e.bottom.length > 1 && e.left.length > 1 && e.right.length > 1) {
     // Masque blanc entre le cadre rectangulaire et le quadrilatère géographique de la coupure
     const pad = 0.05;
     const rTL: MmPt = [L - pad, T - pad];
@@ -475,9 +475,9 @@ function drawGraticuleTicks(p: Painter, ctx: MarginaliaContext, e: NeatEdges): v
     const span = Math.abs(samples[samples.length - 1].v - samples[0].v);
     if (span <= 0) continue;
     const degPerMm = span / lenMm;
-    // Coupure MTM (DTM50 § 3.3.1.5.1) : graduations à la minute, valeurs toutes les 5′ au
+    // Coupure DTM (DTM50 § 3.3.1.5.1) : graduations à la minute, valeurs toutes les 5′ au
     // 1:50 000 et toutes les 10′ au 1:100 000. Cadre libre : pas adapté à la longueur du bord.
-    const dtm = Boolean(ctx.mtm);
+    const dtm = Boolean(ctx.dtm);
     const tickStep = dtm ? 1 / 60 : (ANGLE_STEPS_DEG.find((s) => s / degPerMm >= 5.5 * fs) ?? 10);
     const labelStep = dtm
       ? (ctx.config.scaleDenominator >= 100000 ? 10 : 5) / 60
@@ -534,7 +534,7 @@ function drawCornerCoordinates(p: Painter, ctx: MarginaliaContext, e: NeatEdges)
     { pt: e.bottom[0], h: 'l', v: 'b', ll: null },
     { pt: e.bottom[e.bottom.length - 1], h: 'r', v: 'b', ll: null },
   ];
-  const s = ctx.mtm?.sheet;
+  const s = ctx.dtm?.sheet;
   for (const c of corners) {
     if (!c.pt) continue;
     c.ll = s
@@ -564,7 +564,7 @@ function gridKmParts(meters: number): { prefix: string; main: string } {
 }
 
 /**
- * Étiquettes du quadrillage UTM au droit du filet géographique (feuilles MTM), façon NGA :
+ * Étiquettes du quadrillage UTM au droit du filet géographique (feuilles DTM), façon NGA :
  * deux chiffres principaux, valeur complète (exposant + « 000m E./N. ») sur la première ligne.
  */
 function drawGridNeatLabels(p: Painter, ctx: MarginaliaContext, e: NeatEdges, stepM = 1000): void {
@@ -638,7 +638,7 @@ function secondLengths(lat: number): { lat: number; lon: number } {
  * seconde de latitude (côtés est et ouest, texte vertical) et de longitude (nord et sud).
  */
 function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
-  const s = ctx.mtm?.sheet;
+  const s = ctx.dtm?.sheet;
   if (!s || e.left.length < 2 || e.top.length < 2) return;
   const fs = p.fs;
   // Annexe A : 6 pt maigre italique, casse normale
@@ -2130,7 +2130,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
 function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const fs = p.fs;
   const cfg = ctx.config;
-  const adjoining = ctx.mtm?.adjoining ?? cfg.milAdjoining;
+  const adjoining = ctx.dtm?.adjoining ?? cfg.milAdjoining;
   return {
     id: 'adjoining',
     dropRank: 7,
@@ -2141,12 +2141,12 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const gx = x + (w - cell * 3) / 2;
 
       // Hydrographie et frontières sur l'emprise des 9 feuilles (DTM50 § 3.3.6.1.1), généralisées
-      const mtm = ctx.mtm?.sheet;
-      if (mtm) {
-        const dLon = mtm.east - mtm.west;
-        const dLat = mtm.north - mtm.south;
-        const west = mtm.west - dLon;
-        const north = mtm.north + dLat;
+      const dtm = ctx.dtm?.sheet;
+      if (dtm) {
+        const dLon = dtm.east - dtm.west;
+        const dLat = dtm.north - dtm.south;
+        const west = dtm.west - dLon;
+        const north = dtm.north + dLat;
         const toCell = (lon: number, lat: number): MmPt => [gx + ((lon - west) / (3 * dLon)) * 3 * cell, cy + ((north - lat) / (3 * dLat)) * 3 * cell];
         const box = { bx: gx, by: cy, bw: 3 * cell, bh: 3 * cell };
         // Seuls les plus grands cours d'eau de la zone (au moins 40 % du plus long, et 20 km),
@@ -2262,13 +2262,13 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   const L = sheet.mapLeftMm;
   const W = sheet.mapWidthMm;
 
-  // Filet (rectangle ou quadrilatère géographique MTM) et masque hors coupure
+  // Filet (rectangle ou quadrilatère géographique DTM) et masque hors coupure
   const edges = neatlineEdges(ctx);
   drawNeatlineAndMask(p, ctx, edges);
   if (cfg.milBlocks.graticuleTicks) drawGraticuleTicks(p, ctx, edges);
-  if (ctx.mtm && ctx.projection.isUtm) drawGridNeatLabels(p, ctx, edges, 1000);
+  if (ctx.dtm && ctx.projection.isUtm) drawGridNeatLabels(p, ctx, edges, 1000);
   if (cfg.milBlocks.cornerCoords) drawCornerCoordinates(p, ctx, edges);
-  if (ctx.mtm && ctx.projection.isUtm) drawEquivalencyNotes(p, ctx, edges);
+  if (ctx.dtm && ctx.projection.isUtm) drawEquivalencyNotes(p, ctx, edges);
   drawHeader(p, ctx);
   drawFooter(p, ctx);
 

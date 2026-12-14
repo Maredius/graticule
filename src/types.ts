@@ -12,12 +12,12 @@ export type PaperOrientation = 'landscape' | 'portrait';
 
 export type GridType = 'mgrs' | 'utm' | 'wgs84';
 
-/** Échelles de la série : DTM50 (1:50 000) et DTM100 (1:100 000), coupure MGCP (MTM). */
+/** Échelles de la série : DTM50 (1:50 000) et DTM100 (1:100 000), coupure DTM. */
 export type MapScale = 50000 | 100000;
 
 /**
  * Géométrie de feuille transmise aux calculs papier : dimensions du cadre utile imposées par la
- * coupure MTM (le format papier en découle). Sans cadre (calcul en cours), feuille A3 paysage.
+ * coupure DTM (le format papier en découle). Sans cadre (calcul en cours), feuille A3 paysage.
  */
 export interface SheetGeometry {
   frameMm?: { w: number; h: number } | null;
@@ -57,7 +57,7 @@ export type GridLineStyle = 'solid' | 'dash';
 export type PdfExportDpi = 150 | 200 | 300;
 
 export interface PrintLayoutConfig {
-  /** Repli de calcul tant que la coupure MTM n'est pas connue. */
+  /** Repli de calcul tant que la coupure DTM n'est pas connue. */
   format: PaperFormat;
   orientation: PaperOrientation;
   scaleDenominator: MapScale;
@@ -82,7 +82,7 @@ export interface PrintLayoutConfig {
   mapTitle: string;
   mapCredits: string;
   milCountry: string;
-  /** Numéro de la feuille MTM (calculé d'après la coupure). */
+  /** Numéro de la feuille DTM (calculé d'après la coupure). */
   milSheetNumber: string;
   milSeries: string;
   milEdition: string;
@@ -96,9 +96,8 @@ export interface PrintLayoutConfig {
   milNotes: string;
   milBlocks: MilitaryMarginBlocks;
   /** Origine de la série : coin sud-ouest de la feuille 1:100 000 « 1010 ». */
-  milMtmOriginLon: number;
-  milMtmOriginLat: number;
-  milMtmQuarterStyle: 'arabic' | 'roman';
+  milDtmOriginLon: number;
+  milDtmOriginLat: number;
 
   // Loupe 1:1 (extrait réel 5 cm x 5 cm du PDF final)
   loupeEnabled: boolean;
