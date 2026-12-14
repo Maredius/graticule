@@ -23,6 +23,7 @@ import type Polygon from 'ol/geom/Polygon.js';
 import type MultiPolygon from 'ol/geom/MultiPolygon.js';
 import { toLonLat, fromLonLat } from 'ol/proj.js';
 import { PLAN_IGN_TILES_URL } from '../map/basemaps.ts';
+import type { NetworkLine } from './objectives.ts';
 import { GEOPF_WFS_URL } from '../map/dtm50/wfs.ts';
 
 export interface ElevationGrid {
@@ -44,6 +45,8 @@ export interface HydroData {
   coast: Array<Array<[number, number]>>;
   /** Limites d'État sur la zone de l'assemblage. */
   frontiers: Array<Array<[number, number]>>;
+  /** Grands axes et voies ferrées autour de la feuille (objectifs, AC § 3.9). */
+  network?: NetworkLine[];
 }
 
 export interface BoundaryFeature {
@@ -76,6 +79,13 @@ export interface MarginData {
   hydro?: HydroData | null;
   /** Parties encore en cours de chargement (indicateur animé au lieu de « indisponible »). */
   loading?: { elevation?: boolean; boundaries?: boolean; hydro?: boolean };
+}
+
+/** Parties demandées : relief, limites (et hydrographie), réseau des objectifs (Plan IGN). */
+export interface MarginWant {
+  elevation: boolean;
+  boundaries: boolean;
+  network?: boolean;
 }
 
 export interface LonLatBox {
@@ -256,7 +266,19 @@ export async function loadElevationGrid(
 // ---------------------------------------------------------------------------
 
 const WEB_MERCATOR_HALF = 20037508.342789244;
-const PLAN_IGN_LAYERS = ['limite_lin', 'hydro_reseau', 'hydro_reseau_sup', 'hydro_surf'];
+const PLAN_IGN_LAYERS = [
+  'limite_lin',
+  'hydro_reseau',
+  'hydro_reseau_sup',
+  'hydro_surf',
+  // Réseau des objectifs en bord de cadre (AC § 3.9)
+  'routier_route',
+  'routier_route_sou',
+  'routier_route_sup',
+  'ferre',
+  'ferre_sou',
+  'ferre_sup',
+];
 const planIgnFormat = new MVT({ layers: PLAN_IGN_LAYERS });
 const planIgnTileCache = new Map<string, Promise<RenderFeature[] | null>>();
 const PLAN_IGN_TILE_CACHE_MAX = 200;
@@ -329,6 +351,8 @@ function renderFeatureLines(f: RenderFeature): Array<Array<[number, number]>> {
 }
 
 interface PlanIgnContext {
+  /** Grands axes routiers et voies ferrées (objectifs en bord de cadre, AC § 3.9). */
+  network: NetworkLine[];
   frontiers: Array<Array<[number, number]>>;
   coast: Array<Array<[number, number]>>;
   rivers: Array<{ km: number; line: Array<[number, number]> }>;
@@ -348,6 +372,19 @@ function ringAreaKm2(ring: Array<[number, number]>): number {
   return Math.abs(a) / 2;
 }
 
+/**
+ * Rang d'un tronçon pour les objectifs (AC § 3.9.4.1) : voies ferrées exploitées, autoroutes,
+ * routes à plusieurs voies ou numérotées (principales, régionales) ; `null` sinon.
+ */
+function networkRank(kind: 'rail' | 'road', base: string): number | null {
+  if (kind === 'rail') return /^VF_[1-4]$|^VF_FERRO_ROUTIER$/.test(base) ? 0 : null;
+  if (base.startsWith('AUTOROU_')) return 0;
+  if (base.startsWith('BRET_AUTO_') || /_4$/.test(base)) return 1;
+  if (/^PRINCIPALE_[1-3]$/.test(base) || base === 'BRET_PRINCIPALE') return 2;
+  if (/^REGIONALE_[1-3]$/.test(base) || base === 'BRET_REGIONALE' || /^LOCALE_[23]$/.test(base)) return 3;
+  return null;
+}
+
 async function loadPlanIgnContext(box: LonLatBox, signal?: AbortSignal): Promise<PlanIgnContext | null> {
   const range = planIgnTileRange(box);
   if (!range) return null;
@@ -357,7 +394,7 @@ async function loadPlanIgnContext(box: LonLatBox, signal?: AbortSignal): Promise
   }
   const tiles = await Promise.all(jobs);
   if (tiles.every((t) => t === null)) return null;
-  const ctx: PlanIgnContext = { frontiers: [], coast: [], rivers: [], water: [] };
+  const ctx: PlanIgnContext = { network: [], frontiers: [], coast: [], rivers: [], water: [] };
   for (const features of tiles) {
     for (const f of features ?? []) {
       const layer = String(f.get('layer') ?? '');
@@ -368,6 +405,13 @@ async function loadPlanIgnContext(box: LonLatBox, signal?: AbortSignal): Promise
       } else if (layer === 'hydro_reseau' || layer === 'hydro_reseau_sup') {
         const km = RIVER_CLASS_KM[symbo];
         if (km) for (const line of renderFeatureLines(f)) ctx.rivers.push({ km, line });
+      } else if (/^routier_route(_sou|_sup)?$/.test(layer) || /^ferre(_sou|_sup)?$/.test(layer)) {
+        const base = String(f.get('symbo') ?? '').replace(/_(SOU|SUP)$/, '');
+        const rank = networkRank(layer.startsWith('ferre') ? 'rail' : 'road', base);
+        if (rank !== null) {
+          const kind = layer.startsWith('ferre') ? 'rail' : 'road';
+          for (const line of renderFeatureLines(f)) ctx.network.push({ kind, rank, line });
+        }
       } else if (layer === 'hydro_surf' && symbo === 'SURFACE_D_EAU') {
         for (const ring of renderFeatureLines(f)) if (ring.length > 3 && ringAreaKm2(ring) >= 0.5) ctx.water.push(ring);
       }
@@ -515,13 +559,15 @@ export async function loadAdminBoundaries(
  * de chaque côté), lues dans les tuiles vectorielles Plan IGN.
  */
 export async function loadHydroContext(box: LonLatBox, signal?: AbortSignal): Promise<HydroData | null> {
-  const hit = hydroCache.find((c) => covers(c.box, box));
-  if (hit) return hit.data;
   const pad = Math.max(box.east - box.west, box.north - box.south) * 1.05;
+  // Réutilisable si le réseau couvre encore une demi-feuille autour (destinations au-delà du cadre)
+  const need = { west: box.west - pad / 2, east: box.east + pad / 2, south: box.south - pad / 2, north: box.north + pad / 2 };
+  const hit = hydroCache.find((c) => covers(c.box, need));
+  if (hit) return hit.data;
   const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
   const plan = await loadPlanIgnContext(padded, signal);
   if (!plan) return null;
-  const hydro: HydroData = { rivers: plan.rivers, water: plan.water, coast: plan.coast, frontiers: plan.frontiers };
+  const hydro: HydroData = { rivers: plan.rivers, water: plan.water, coast: plan.coast, frontiers: plan.frontiers, network: plan.network };
   hydroCache.unshift({ box: padded, data: hydro });
   hydroCache.length = Math.min(hydroCache.length, 6);
   return hydro;
@@ -686,7 +732,7 @@ function isLoading(state: PartState<unknown> | undefined): boolean {
  */
 export function getCachedMarginData(
   key: string,
-  want: { elevation: boolean; boundaries: boolean } = { elevation: true, boundaries: true },
+  want: MarginWant = { elevation: true, boundaries: true },
 ): MarginData {
   const e = getPart<ElevationGrid>('elevation', key);
   const b = getPart<BoundaryValue>('boundaries', key);
@@ -698,7 +744,7 @@ export function getCachedMarginData(
     loading: {
       elevation: want.elevation && isLoading(e),
       boundaries: want.boundaries && isLoading(b),
-      hydro: want.boundaries && isLoading(getPart('hydro', key)),
+      hydro: (want.boundaries || Boolean(want.network)) && isLoading(getPart('hydro', key)),
     },
   };
 }
@@ -757,7 +803,7 @@ export function ensureMarginData(
   key: string,
   sample: (u: number, v: number) => [number, number] | null,
   box: LonLatBox,
-  want: { elevation: boolean; boundaries: boolean },
+  want: MarginWant,
   aspect: number,
   onUpdate?: (data: MarginData) => void,
 ): Promise<MarginData> {
@@ -779,7 +825,7 @@ export function ensureMarginData(
     );
   }
   // Hydrographie et frontières de l'assemblage : en parallèle, sans retarder les limites
-  if (want.boundaries && needsLoad(getPart('hydro', key))) {
+  if ((want.boundaries || want.network) && needsLoad(getPart('hydro', key))) {
     runPart<HydroData>('hydro', key, () => loadHydroContext(box));
   }
   return new Promise((resolve) => {
@@ -787,7 +833,8 @@ export function ensureMarginData(
       const data = getCachedMarginData(key, want);
       onUpdate?.(data);
       const settled = (!want.elevation || !getPart('elevation', key)?.running) &&
-        (!want.boundaries || (!getPart('boundaries', key)?.running && !getPart('hydro', key)?.running));
+        (!want.boundaries || !getPart('boundaries', key)?.running) &&
+        (!(want.boundaries || want.network) || !getPart('hydro', key)?.running);
       if (!settled) return;
       const list = (waiters.get(key) ?? []).filter((fn) => fn !== check);
       if (list.length) waiters.set(key, list);
@@ -800,7 +847,7 @@ export function ensureMarginData(
 }
 
 /** Clé de cache des données d'une emprise (identique à l'écran et à l'export). */
-export function marginDataKey(extent: number[], projCode: string, want: { elevation: boolean; boundaries: boolean }): string {
+export function marginDataKey(extent: number[], projCode: string, want: MarginWant): string {
   void want; // le relief et les limites ont chacun leur cache sous la même clé d'emprise
   return [projCode, ...extent.map((v) => Math.round(v / 10))].join('|');
 }

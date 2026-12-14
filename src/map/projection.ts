@@ -17,7 +17,7 @@ export interface LayoutProjection {
   hemisphere: 'N' | 'S' | null;
   isUtm: boolean;
   /**
-   * Projection transverse de Mercator locale centrée sur le méridien d'une feuille MTM :
+   * Projection transverse de Mercator locale centrée sur le méridien d'une feuille DTM :
    * le filet géographique reste droit et le quadrillage UTM (`gridCode`) y apparaît incliné
    * de la convergence des méridiens, comme sur les cartes NGA / MGCP.
    */
@@ -87,7 +87,7 @@ function ensureProjectionRegistered(code: string): void {
 
   register(scopedProj4 as unknown as typeof proj4);
   // Conversions directes avec les projections déjà enregistrées (fuseaux UTM, Mercator
-  // transverses locales des feuilles MTM) : changer de feuille ou de fuseau reprojette la vue
+  // transverses locales des feuilles DTM) : changer de feuille ou de fuseau reprojette la vue
   // et les entités sans passer par une transformation manquante.
   for (const other of registeredCodes) {
     if (other === code) continue;
@@ -137,7 +137,7 @@ export function resolveLayoutProjection(
 
 /**
  * Projection transverse de Mercator centrée sur `lon0` (facteur 0,9996, WGS 84) pour une feuille
- * MTM, le quadrillage restant celui du fuseau UTM du centre de la feuille.
+ * DTM, le quadrillage restant celui du fuseau UTM du centre de la feuille.
  */
 export function resolveLocalTmProjection(lon0: number, lat0: number): LayoutProjection {
   const zone = utmZoneForLonLat(lon0, lat0);
@@ -145,7 +145,7 @@ export function resolveLocalTmProjection(lon0: number, lat0: number): LayoutProj
   const gridCode = utmEpsgCode(zone, hemisphere);
   ensureProjectionRegistered(gridCode);
   const lonKey = (Math.round(lon0 * 1e4) / 1e4).toFixed(4);
-  const code = `MTM-TM:${lonKey}`;
+  const code = `DTM-TM:${lonKey}`;
   const def = `+proj=tmerc +lat_0=0 +lon_0=${lonKey} +k=0.9996 +x_0=500000 +y_0=${hemisphere === 'S' ? 10000000 : 0} +datum=WGS84 +units=m +no_defs`;
   if (!proj4.defs(code)) proj4.defs(code, def);
   ensureProjectionRegistered(code);

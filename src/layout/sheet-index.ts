@@ -1,5 +1,5 @@
 /**
- * Découpage des feuilles MGCP Topographic Map (MTM) aux échelles 1:50 000 et 1:100 000,
+ * Découpage des feuilles DTM aux échelles 1:50 000 et 1:100 000,
  * d'après la spécification DGIWG DTM50 (STD-252-1, § 3.14.2) :
  *
  * - une feuille 1:50 000 couvre 15' en latitude et, en longitude, une largeur fonction de la
@@ -15,16 +15,15 @@
  * que les colonnes restent jointives quelle que soit la largeur de bande.
  */
 
-export type MtmScale = 50000 | 100000;
-export type MtmQuarterStyle = 'arabic' | 'roman';
+export type DtmScale = 50000 | 100000;
 
-export interface MtmSeriesOrigin {
+export interface DtmSeriesOrigin {
   lon: number;
   lat: number;
 }
 
-export interface MtmSheet {
-  scale: MtmScale;
+export interface DtmSheet {
+  scale: DtmScale;
   /** Numéro complet, ex. « 3015-1 » (1:50 000) ou « 3015 » (1:100 000). */
   number: string;
   /** Numéro de la feuille 1:100 000 englobante (CCRR). */
@@ -49,7 +48,7 @@ const BANDS: Array<[number, number]> = [
 ];
 
 /** Largeur E-O (minutes) d'une feuille 1:50 000 pour la latitude donnée (bande DTM50). */
-export function mtm50kWidthMinutes(lat: number): number {
+export function dtm50kWidthMinutes(lat: number): number {
   const a = Math.abs(lat);
   for (const [limit, w] of BANDS) {
     if (a < limit) return w;
@@ -58,32 +57,29 @@ export function mtm50kWidthMinutes(lat: number): number {
   return 45;
 }
 
-function quantizeOrigin(o: MtmSeriesOrigin): MtmSeriesOrigin {
+function quantizeOrigin(o: DtmSeriesOrigin): DtmSeriesOrigin {
   return {
     lon: Math.floor(o.lon / 6) * 6,
     lat: Math.floor(o.lat * 2) / 2,
   };
 }
 
-const ROMAN = ['', 'I', 'II', 'III', 'IV'];
-
 function pad2(n: number): string {
   return n >= 0 && n < 10 ? `0${n}` : String(n);
 }
 
-/** Feuille MTM contenant le point (lon, lat) à l'échelle demandée. */
-export function mtmSheetAt(
+/** Feuille DTM contenant le point (lon, lat) à l'échelle demandée. */
+export function dtmSheetAt(
   lon: number,
   lat: number,
-  scale: MtmScale,
-  origin: MtmSeriesOrigin,
-  quarterStyle: MtmQuarterStyle = 'arabic',
-): MtmSheet {
+  scale: DtmScale,
+  origin: DtmSeriesOrigin,
+): DtmSheet {
   const o = quantizeOrigin(origin);
   const r = Math.floor((lat - o.lat) / 0.5);
   const south100 = o.lat + r * 0.5;
   const midLat100 = south100 + 0.25;
-  const w50 = mtm50kWidthMinutes(midLat100) / 60;
+  const w50 = dtm50kWidthMinutes(midLat100) / 60;
   const w100 = w50 * 2;
   const c = Math.floor((lon - o.lon) / w100);
   const west100 = o.lon + c * w100;
@@ -109,8 +105,7 @@ export function mtmSheetAt(
   const quarter = (isNorth ? (isEast ? 1 : 4) : isEast ? 2 : 3) as 1 | 2 | 3 | 4;
   const west = isEast ? west100 + w50 : west100;
   const south = isNorth ? south100 + 0.25 : south100;
-  const number =
-    quarterStyle === 'roman' ? `${number100k} ${ROMAN[quarter]}` : `${number100k}-${quarter}`;
+  const number = `${number100k}-${quarter}`;
   return {
     scale,
     number,
@@ -129,10 +124,9 @@ export function mtmSheetAt(
  * Feuilles adjacentes dans l'ordre NO, N, NE, O, E, SO, S, SE (numéros). Les voisines nord et sud
  * sont prises au droit du centre ; un changement de bande de latitude est donc géré naturellement.
  */
-export function mtmAdjoining(
-  sheet: MtmSheet,
-  origin: MtmSeriesOrigin,
-  quarterStyle: MtmQuarterStyle = 'arabic',
+export function dtmAdjoining(
+  sheet: DtmSheet,
+  origin: DtmSeriesOrigin,
 ): string[] {
   const cLon = (sheet.west + sheet.east) / 2;
   const cLat = (sheet.south + sheet.north) / 2;
@@ -140,28 +134,27 @@ export function mtmAdjoining(
   const at = (dx: number, dy: number) => {
     const lat = cLat + dy * dLat;
     // Largeur de la rangée voisine (peut différer en changement de bande)
-    const w = sheet.scale === 100000 ? (2 * mtm50kWidthMinutes(lat)) / 60 : mtm50kWidthMinutes(lat) / 60;
+    const w = sheet.scale === 100000 ? (2 * dtm50kWidthMinutes(lat)) / 60 : dtm50kWidthMinutes(lat) / 60;
     const lon = cLon + dx * Math.max(w, sheet.east - sheet.west) * 0.999;
-    return mtmSheetAt(lon, lat, sheet.scale, origin, quarterStyle).number;
+    return dtmSheetAt(lon, lat, sheet.scale, origin).number;
   };
   return [at(-1, 1), at(0, 1), at(1, 1), at(-1, 0), at(1, 0), at(-1, -1), at(0, -1), at(1, -1)];
 }
 
-/** Lignes de coupure (méridiens et parallèles) des feuilles MTM recoupant une emprise lon/lat. */
-export function mtmIndexLines(
+/** Lignes de coupure (méridiens et parallèles) des feuilles DTM recoupant une emprise lon/lat. */
+export function dtmIndexLines(
   bbox: { west: number; south: number; east: number; north: number },
-  scale: MtmScale,
-  origin: MtmSeriesOrigin,
-  quarterStyle: MtmQuarterStyle = 'arabic',
+  scale: DtmScale,
+  origin: DtmSeriesOrigin,
   maxSheets = 64,
-): MtmSheet[] {
-  const out: MtmSheet[] = [];
+): DtmSheet[] {
+  const out: DtmSheet[] = [];
   const seen = new Set<string>();
   const dLat = scale === 100000 ? 0.5 : 0.25;
   for (let lat = Math.floor(bbox.south / dLat) * dLat + dLat / 2; lat < bbox.north + dLat; lat += dLat) {
-    const w = (scale === 100000 ? 2 : 1) * (mtm50kWidthMinutes(lat) / 60);
+    const w = (scale === 100000 ? 2 : 1) * (dtm50kWidthMinutes(lat) / 60);
     for (let lon = bbox.west - w; lon < bbox.east + w; lon += w / 2) {
-      const s = mtmSheetAt(lon, lat, scale, origin, quarterStyle);
+      const s = dtmSheetAt(lon, lat, scale, origin);
       if (s.east < bbox.west || s.west > bbox.east || s.north < bbox.south || s.south > bbox.north) continue;
       if (seen.has(s.number)) continue;
       seen.add(s.number);
