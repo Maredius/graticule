@@ -2249,7 +2249,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   return {
     id: 'boundaries',
     dropRank: 7,
-    width: 34 * fs,
+    width: 38 * fs,
     draw: (x, y, w, h) => {
       const cy = blockTitle(p, x, y, w, tr(ctx, 'BOUNDARIES', 'LIMITES'), trSub(ctx, 'LIMITES'));
       const list = ctx.data?.boundaries ?? null;
@@ -2508,6 +2508,24 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
 }
 
 /** Empile verticalement plusieurs petits blocs dans une même colonne. */
+/** Blocs côte à côte, la largeur répartie selon leurs largeurs propres. */
+function rowBlocks(id: string, blocks: MarginBlock[], dropRank: number, gap = 4): MarginBlock {
+  const sum = blocks.reduce((a, b) => a + b.width, 0);
+  return {
+    id,
+    dropRank,
+    width: sum + gap * (blocks.length - 1),
+    draw: (x, y, w, h) => {
+      const k = (w - gap * (blocks.length - 1)) / sum;
+      let cx = x;
+      for (const b of blocks) {
+        b.draw(cx, y, b.width * k, h);
+        cx += b.width * k + gap;
+      }
+    },
+  };
+}
+
 function stackBlocks(id: string, blocks: MarginBlock[], dropRank: number, weights?: number[]): MarginBlock {
   return {
     id,
@@ -2816,22 +2834,21 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   const tall = bandH >= 120 * fs;
   let candidates: Array<MarginBlock | null>;
   if (tall) {
+    // Feuille de style de l'AC, annexe B (arrangement B), de gauche à droite : légende (et
+    // glossaire) ; échelles, notes d'altitude et cartouche géodésique, centrés sous la carte
+    // (§ 3.3.2.1) ; notes ; référence de carroyage et déclinaison ; guide des pentes et WGS 84 ;
+    // limites et assemblage côte à côte, guide des altitudes, codes-barres.
     const gd = present([gridRef, decl]);
-    // Schéma des limites sous les échelles, où il a la place d'être lisible (AC annexe B :
-    // environ 40 mm de haut, noms des zones inscrits) ; assemblage dans la colonne de droite.
-    const boundaries = cfg.milBlocks.boundaries ? small[0] : null;
-    const adjoining = cfg.milBlocks.adjoiningSheets ? small[small.length - 1] : null;
-    const scaleCol = boundaries ? stackBlocks('scale-limits', [scale, boundaries], 0, [1.6, 1]) : scale;
-    const right = present([adjoining, elevation, barcode]);
-    // Glossaire sous la légende (colonne de gauche, AC annexe B), notes seules à côté
     const glossary = makeGlossaryBlock(p, ctx);
+    const index = small.length > 1 ? rowBlocks('limits', small, 7, 3 * fs) : (small[0] ?? null);
+    const right = present([index, elevation, barcode]);
     candidates = [
-      glossary ? stackBlocks('legend', [legend, glossary], 1, [1.5, 1]) : legend,
+      glossary ? rowBlocks('legend', [legend, glossary], 1, 5 * fs) : legend,
+      scale,
       notes,
-      scaleCol,
       gd.length > 1 ? stackBlocks('gridref-decl', gd, 4, [1, 1.1]) : (gd[0] ?? null),
       slope,
-      right.length > 1 ? stackBlocks('right', right, 2, right.map((b) => (b === barcode ? 0.75 : b === elevation ? 1.2 : 0.9))) : (right[0] ?? null),
+      right.length > 1 ? stackBlocks('right', right, 2, right.map((b) => (b === barcode ? 0.7 : b === elevation ? 1.2 : 1))) : (right[0] ?? null),
     ];
   } else {
     candidates = [
@@ -2864,7 +2881,8 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
     // est trop chargée, ses premiers blocs passent à gauche de l'échelle.
     const sideWidth = (bs: MarginBlock[]) => bs.reduce((s2, b) => s2 + b.width, 0) + minGap * bs.length;
     const half = avail / 2 - scaleBlock.width / 2;
-    const left = blocks.filter((b) => b.id === 'legend' || b.id === 'notes');
+    // Bande haute (annexe B) : seule la légende à gauche des échelles, les notes à droite
+    const left = blocks.filter((b) => b.id === 'legend' || (!tall && b.id === 'notes'));
     const right = blocks.filter((b) => b !== scaleBlock && !left.includes(b));
     const imbalance = () => Math.abs(Math.max(sideWidth(left), Math.min(half, avail - sideWidth(right) - scaleBlock.width)) - half);
     while (right.length > 1 && sideWidth(right) > half) {
