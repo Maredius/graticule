@@ -187,7 +187,7 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
 - **DTM100** : la feuille au 1:100 000 utilise la symbologie DTM50 en vue d'ensemble (symboles à la taille papier, détails masqués), pas une symbologie DTM100 propre.
 - **Services de la Géoplateforme** : si un service reste indisponible, l'encart concerné l'indique ; attendez que les données s'affichent dans l'aperçu avant d'exporter.
 - **Fond DTM50** : écarts connus au catalogue :
-  - pas de glossaire des abréviations ; la légende de la marge ne reprend que les principaux symboles ;
+  - glossaire standard des termes génériques français (AC § 3.6.1), non filtré d'après les noms présents sur la feuille ; la légende de la marge ne reprend que les principaux symboles ;
   - haies : pas d'éclaircissement des haies parallèles trop proches (SPO_065) ; une haie qui entre dans une zone bâtie y est masquée, pas supprimée en entier ;
   - cultures : le RPG ne couvre que les parcelles déclarées à la PAC, et ne dit ni l'irrigation permanente (PO_7005) ni les terrasses ; une parcelle est écrite d'après sa propre surface, sans la fusionner d'abord avec ses voisines ;
   - pas de déplacement des symboles (une croix d'église peut chevaucher une rue) ni des cotes (une cote qui gêne une écriture est effacée) ;

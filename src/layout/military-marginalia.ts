@@ -2473,6 +2473,92 @@ function makeNotesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   };
 }
 
+// ----- Glossaire (AC § 3.6) ----------------------------------------------------------
+
+/**
+ * Glossaire standard des termes génériques français (AC § 3.6.1 : un glossaire commun à la
+ * série est admis, tous ses termes n'apparaissant pas forcément sur chaque feuille). Tout
+ * écoulement naturel se traduit par « river » (§ 3.6.1.3). Ordre alphabétique (§ 3.6.2).
+ */
+const GLOSSARY_FR_EN: Array<[string, string]> = [
+  ['Abbaye', 'abbey'],
+  ['Aérodrome', 'airfield'],
+  ['Bois', 'woods'],
+  ['Butte', 'hill'],
+  ['Canal', 'canal'],
+  ['Carrière', 'quarry'],
+  ['Chapelle', 'chapel'],
+  ['Château', 'castle'],
+  ['Cimetière', 'cemetery'],
+  ['Col', 'pass'],
+  ['Côte', 'hill, slope'],
+  ['Croix', 'cross'],
+  ['Église', 'church'],
+  ['Étang', 'pond'],
+  ['Ferme', 'farm'],
+  ['Fontaine', 'spring'],
+  ['Forêt', 'forest'],
+  ['Gare', 'railway station'],
+  ['Grange', 'barn'],
+  ['Lac', 'lake'],
+  ['Marais', 'marsh'],
+  ['Mare', 'pond'],
+  ['Mont, Montagne', 'mountain'],
+  ['Moulin', 'mill'],
+  ['Plaine', 'plain'],
+  ['Plateau', 'plateau'],
+  ['Pointe', 'point'],
+  ['Pont', 'bridge'],
+  ['Puy', 'hill'],
+  ['Ravin', 'ravine'],
+  ['Rivière', 'river'],
+  ['Rocher, Roche', 'rock'],
+  ['Ruisseau', 'river'],
+  ['Source', 'spring'],
+  ['Tour', 'tower'],
+  ['Usine', 'factory'],
+  ['Val, Vallée', 'valley'],
+];
+
+/** Tri « selon les règles anglaises » (AC § 3.6.2) : accents ignorés. */
+const glossaryKey = (t: string): string => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function makeGlossaryBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | null {
+  // Feuille tout en français : pas de terme étranger à traduire
+  if (ctx.config.milLanguage === 'fr') return null;
+  const fs = p.fs;
+  const terms = [...GLOSSARY_FR_EN].sort((a, b) => glossaryKey(a[0]).localeCompare(glossaryKey(b[0])));
+  return {
+    id: 'glossary',
+    dropRank: 5,
+    width: 50 * fs,
+    draw: (x, y, w, h) => {
+      let cy = blockTitle(p, x, y, w, 'GLOSSARY', trSub(ctx, 'GLOSSAIRE'));
+      // Annexe A « Glossary » : 6 pt, terme en medium, traduction en maigre, points de conduite
+      const PT = S(6);
+      const lh = PT * PT_TO_MM * fs + 0.45 * fs;
+      const gap = 3 * fs;
+      const colW = (w - gap) / 2;
+      const rows = Math.ceil(terms.length / 2);
+      const maxRows = Math.max(0, Math.floor((y + h - cy) / lh));
+      const dotW = p.w('.', PT, { light: true });
+      terms.slice(0, Math.min(terms.length, maxRows * 2)).forEach(([fr, en], i) => {
+        const col = i < Math.min(rows, maxRows) ? 0 : 1;
+        const row = col === 0 ? i : i - Math.min(rows, maxRows);
+        if (row >= maxRows) return;
+        const tx = x + col * (colW + gap);
+        const ty = cy + row * lh;
+        const fw = p.w(fr, PT, { medium: true });
+        const ew = p.w(en, PT, { light: true });
+        p.text(tx, ty, fr, PT, { medium: true, base: 'top' });
+        p.text(tx + colW, ty, en, PT, { light: true, base: 'top', align: 'right' });
+        const n = Math.floor((colW - fw - ew - 1.2 * fs) / dotW);
+        if (n > 0) p.text(tx + fw + 0.6 * fs, ty, '.'.repeat(n), PT, { light: true, base: 'top' });
+      });
+    },
+  };
+}
+
 // ----- Boîte des codes-barres (AC § 3.1.5) et note lumière rouge (AC § 3.8.1) -----
 
 /** Module étroit des codes-barres Code 39 (mm). */
@@ -2595,8 +2681,10 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   if (tall) {
     const gd = present([gridRef, decl]);
     const right = present([small.length > 1 ? stackBlocks('limits', small, 7, [1.2, 1]) : (small[0] ?? null), elevation, barcode]);
+    // Glossaire sous la légende (colonne de gauche, AC annexe B), notes seules à côté
+    const glossary = makeGlossaryBlock(p, ctx);
     candidates = [
-      legend,
+      glossary ? stackBlocks('legend', [legend, glossary], 1, [1.5, 1]) : legend,
       notes,
       scale,
       gd.length > 1 ? stackBlocks('gridref-decl', gd, 4, [1, 1.1]) : (gd[0] ?? null),
