@@ -117,6 +117,7 @@ La feuille reproduit la présentation des cartes topographiques OTAN / NGA. Le d
 | **Schéma des limites** | Limite d'État (Plan IGN), régions et départements (ADMIN EXPRESS), avec le nom de chaque département inscrit en son centre, l'hydrographie principale (grands cours d'eau, plans d'eau étendus, trait de côte) et la note de non-garantie des limites en dessous. |
 | **Assemblage** | Les 8 feuilles adjacentes autour de la feuille courante (cerclée d'un trait épais), avec frontières et hydrographie principale. |
 | **Notes** | Avertissements libres et sources. |
+| **Objectifs** | En bord de cadre (AC § 3.9) : pour chaque autoroute, route principale ou régionale et voie ferrée qui sort de la feuille, flèche dans l'axe et « NOM 12 km. » à 7 mm du filet (5 pt). La destination est la première commune d'au moins 500 habitants atteinte en suivant le réseau hors de la feuille (40 km au plus), la distance est mesurée le long du réseau ; au plus 6 objectifs par bord, voies ferrées d'abord. Les notes d'équivalence glissent le long du bord pour leur laisser la place. |
 
 L'habillage suit le catalogue d'annotation de la norme DGIWG 252-3 (DTM50) pour ses textes, leurs corps (annexe A : nom de feuille en 24 pt, bandeaux en 16 pt, titres de blocs en 9 pt…) et leur placement (feuille de style de l'annexe B). **L'anglais est obligatoire** (DPS § 3.10, AC § 2.2) : par défaut les textes sont en anglais, suivis de leur traduction française (arrangement B) ; le panneau *Bandeau & mentions* permet l'anglais seul, ou le français seul (non conforme). La marge comprend les notes standard obligatoires (AC § 3.7.1), la note « CAUTION: VERIFY RED-LIGHT READABILITY » (§ 3.8.1), la note de préparation du fichier (§ 3.1.7.3) et la boîte des codes-barres (§ 3.1.5) : REF. NO. calculé d'après la série et la feuille (DPS § 3.14.5), ED. NO. sur 3 chiffres avec son code-barres, et code-barres NSN si un NSN est saisi (Code 39, symbologie du STANAG 4329). Le tout est composé dans une linéale étroite (Roboto Condensed, licence SIL OFL), proche de la Zurich Condensed prescrite, incorporée au PDF.
 
@@ -148,6 +149,7 @@ Le guide des altitudes et le schéma des limites s'appuient sur des données de 
 - **altitudes** : MNT RGE ALTI® en une seule requête (WMS raster `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` au format BIL 32 bits), avec repli sur le service de calcul altimétrique ;
 - **limites** : départements et régions d'ADMIN EXPRESS (WFS), limite d'État du Plan IGN ; chaque zone est nommée par le département qui la contient ;
 - **hydrographie des schémas** (limites, assemblage) : cours d'eau principaux, plans d'eau, trait de côte et frontières lus dans les tuiles vectorielles Plan IGN.
+- **objectifs** : routes et voies ferrées lues dans les mêmes tuiles Plan IGN, communes et populations de geo.api.gouv.fr.
 
 Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actualisation » pendant le chargement), ont chacune leur **cache**, et en cas d'échec un **nouvel essai automatique** a lieu après 15 s, 30 s, 60 s puis 120 s. À l'export, elles sont chargées **dès le début**, en parallèle du fond, et attendues jusqu'à 40 s : passé ce délai, le PDF contient ce qui est arrivé.
 
@@ -195,6 +197,7 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
   - symbole des rues repris de la figure 1 du catalogue, faute de l'annexe A ; règles détaillées par objet (annexes A et J) non vérifiées ;
   - un nom de cours d'eau ou une cote dont l'emplacement retenu est occupé par une autre écriture n'est pas reporté ailleurs avant 150 mm (120 mm pour les cotes) ;
   - noms de lieux : pas de position de repli quand la position préférée est occupée (figure 21), pas de lettres espacées pour l'habitat dispersé (§ 3.6.3) ;
+  - objectifs (AC § 3.9) : mis au point sur des tuiles de synthèse, les valeurs réelles de la symbologie Plan IGN aux niveaux 10–11 restent à vérifier ; destination choisie d'après la population, pas d'après l'importance routière ; pas d'objectifs pour les chemins ni les routes locales ;
   - obstacles : la liste du SIA ne couvre ni les abords des aérodromes ni les ouvrages de 46 à 50 m, et la règle de non-regroupement près des aérodromes n'est pas appliquée.
 
 ---
@@ -265,7 +268,8 @@ src/
 │   ├── military-marginalia.ts    Habillage (primitives en mm, peinture Canvas)
 │   ├── margin-fonts.ts           Police étroite de l'habillage (aperçu et PDF)
 │   ├── sheet-index.ts            Coupure DTM (DPS § 3.14.2)
-│   └── margin-data.ts            Altitudes (RGE ALTI) et limites (ADMIN EXPRESS), caches
+│   ├── objectives.ts             Objectifs routiers et ferroviaires en bord de cadre
+│   └── margin-data.ts            Altitudes (RGE ALTI), limites (ADMIN EXPRESS), réseau, caches
 └── export/
     ├── pdf-exporter.ts           Préparation de l'export (thread principal)
     ├── pdf-worker.ts             Assemblage jsPDF (Web Worker)

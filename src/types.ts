@@ -37,6 +37,8 @@ export interface MilitaryMarginBlocks {
   notes: boolean;
   elevationGuide: boolean;
   boundaries: boolean;
+  /** Objectifs routiers et ferroviaires en bord de cadre (AC § 3.9). */
+  objectives: boolean;
 }
 
 export type GridStepChoice =

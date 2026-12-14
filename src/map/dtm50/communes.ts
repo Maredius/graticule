@@ -129,6 +129,19 @@ export function largestCommuneIn(west: number, south: number, east: number, nort
   return best ? best.name : null;
 }
 
+/** Communes actuelles dont le centre est dans l'emprise et la population au moins `minPop`. */
+export function communesIn(
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+  minPop = 0,
+): Array<{ name: string; lon: number; lat: number; population: number }> {
+  return currentCommunes.filter(
+    (c) => c.population >= minPop && c.lon >= west && c.lon <= east && c.lat >= south && c.lat <= north,
+  );
+}
+
 /** Charge (une fois) les populations ; jamais en échec (classement de l'IGN si indisponible). */
 export function loadCommunePopulations(): Promise<void> {
   if (!loading) {

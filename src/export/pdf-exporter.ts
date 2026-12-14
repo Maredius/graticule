@@ -17,7 +17,7 @@ import {
 import { buildMilitaryMarginalia, createSheetTransforms } from '../layout/military-marginalia.ts';
 import { loadMarginFonts, marginFontsForPdf } from '../layout/margin-fonts.ts';
 import type { DtmSheet } from '../layout/sheet-index.ts';
-import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
+import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
 import { type LayoutProjection, resolveLayoutProjection } from '../map/projection.ts';
 import type {
   PdfRasterBlock,
@@ -437,9 +437,13 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const sheetMetricsForMarginalia = { mapLeftMm: marginMm, mapTopMm, mapWidthMm, mapHeightMm };
   const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode, projection.gridCode);
   const marginDataStart = performance.now();
-  let marginDataJob: { job: Promise<MarginData>; key: string; want: { elevation: boolean; boundaries: boolean } } | null = null;
-  if (config.milBlocks.elevationGuide || config.milBlocks.boundaries) {
-    const want = { elevation: config.milBlocks.elevationGuide, boundaries: config.milBlocks.boundaries };
+  let marginDataJob: { job: Promise<MarginData>; key: string; want: MarginWant } | null = null;
+  if (config.milBlocks.elevationGuide || config.milBlocks.boundaries || config.milBlocks.objectives) {
+    const want: MarginWant = {
+      elevation: config.milBlocks.elevationGuide,
+      boundaries: config.milBlocks.boundaries,
+      network: config.milBlocks.objectives,
+    };
     const corners = [
       transforms.sheetMmToLonLat(marginMm, mapTopMm),
       transforms.sheetMmToLonLat(marginMm + mapWidthMm, mapTopMm + mapHeightMm),

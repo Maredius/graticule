@@ -18,6 +18,8 @@ import type { DtmSheet } from './sheet-index.ts';
 import type { MarginData } from './margin-data.ts';
 import { MARGIN_FONT_FAMILY } from './margin-fonts.ts';
 import { code39Bars } from './barcode39.ts';
+import { type NetworkLine, type Objective, computeObjectives, formatObjectiveKm } from './objectives.ts';
+import { communesIn } from '../map/dtm50/communes.ts';
 
 // ============================================================================
 // Primitives
@@ -634,11 +636,34 @@ function secondLengths(lat: number): { lat: number; lon: number } {
   return { lat: mPerDegLat / 3600, lon: mPerDegLon / 3600 };
 }
 
+/** Texte d'une note d'équivalence (annexe A), anglais puis traduction sur la même ligne. */
+function equivalencyText(ctx: MarginaliaContext, kind: 'lat' | 'lon', m: number): string {
+  const en = `One second of ${kind === 'lat' ? 'latitude' : 'longitude'} equals ${m.toFixed(1)}m`;
+  const fr = `Une seconde de ${kind === 'lat' ? 'latitude' : 'longitude'} égale ${m.toFixed(1).replace('.', ',')} m`;
+  const sub = trSub(ctx, fr);
+  return sub ? `${en}   ·   ${sub}` : tr(ctx, en, fr);
+}
+
 /**
  * Notes d'équivalence (DTM50 § 3.3.1.6) sur les quatre côtés du filet : longueur d'une
  * seconde de latitude (côtés est et ouest, texte vertical) et de longitude (nord et sud).
  */
-function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges): void {
+/** Intervalles déjà occupés le long de chaque bord du cadre (mm feuille). */
+type EdgeSpans = Record<'N' | 'S' | 'E' | 'W', Array<[number, number]>>;
+
+/**
+ * Centre le plus proche de `pref` où un texte de demi-longueur `r` ne chevauche aucun
+ * intervalle de `spans` et reste entre `lo` et `hi`.
+ */
+function slideClear(pref: number, r: number, spans: Array<[number, number]>, lo: number, hi: number): number {
+  const ok = (c: number) => c - r >= lo && c + r <= hi && !spans.some(([a, b]) => c + r > a && c - r < b);
+  if (ok(pref)) return pref;
+  const cands = spans.flatMap(([a, b]) => [a - r - 0.5, b + r + 0.5]).filter(ok);
+  cands.sort((x, y) => Math.abs(x - pref) - Math.abs(y - pref));
+  return cands.length ? cands[0] : pref;
+}
+
+function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges, taken?: EdgeSpans): void {
   const s = ctx.dtm?.sheet;
   if (!s || e.left.length < 2 || e.top.length < 2) return;
   const fs = p.fs;
@@ -648,36 +673,137 @@ function drawEquivalencyNotes(p: Painter, ctx: MarginaliaContext, e: NeatEdges):
   const capH = pt * PT_TO_MM * fs * 0.72;
   const midLat = (s.north + s.south) / 2;
   // Annexe A « Latitude / Longitude Equivalency Note » et leur traduction, sur une même ligne
-  const eq = (kind: 'lat' | 'lon', m: number): string => {
-    const en = `One second of ${kind === 'lat' ? 'latitude' : 'longitude'} equals ${m.toFixed(1)}m`;
-    const fr = `Une seconde de ${kind === 'lat' ? 'latitude' : 'longitude'} égale ${m.toFixed(1).replace('.', ',')} m`;
-    const sub = trSub(ctx, fr);
-    return sub ? `${en}   ·   ${sub}` : tr(ctx, en, fr);
-  };
+  const eq = (kind: 'lat' | 'lon', m: number): string => equivalencyText(ctx, kind, m);
   const latTxt = eq('lat', secondLengths(midLat).lat);
   // Largeur occupée par les étiquettes du quadrillage le long des bords est et ouest
   const gridLabW = 2.1 * fs + p.w('00', 7.2, { bold: true });
   const latW = p.w(latTxt, pt, tOpt);
 
+  const sh = ctx.sheet;
+  const yLo = sh.mapTopMm;
+  const yHi = sh.mapTopMm + sh.mapHeightMm;
+  const xLo = sh.mapLeftMm;
+  const xHi = sh.mapLeftMm + sh.mapWidthMm;
+  // Les objectifs (AC § 3.9) passent en premier : la note glisse le long du bord pour les éviter
   const lMid = e.left[Math.floor(e.left.length / 2)];
   const rMid = e.right[Math.floor(e.right.length / 2)];
+  const wy = slideClear(lMid[1], latW / 2 + fs, taken?.W ?? [], yLo, yHi);
+  const ey = slideClear(rMid[1], latW / 2 + fs, taken?.E ?? [], yLo, yHi);
   // Ouest : texte montant, glyphes vers l'extérieur de la feuille
-  p.text(lMid[0] - gridLabW - 1.2 * fs, lMid[1] + latW / 2, latTxt, pt, { ...tOpt, rot: 90 });
+  p.text(lMid[0] - gridLabW - 1.2 * fs, wy + latW / 2, latTxt, pt, { ...tOpt, rot: 90 });
   // Est : texte descendant
-  p.text(rMid[0] + gridLabW + 1.2 * fs, rMid[1] - latW / 2, latTxt, pt, { ...tOpt, rot: -90 });
+  p.text(rMid[0] + gridLabW + 1.2 * fs, ey - latW / 2, latTxt, pt, { ...tOpt, rot: -90 });
 
   const gridLabH = 2 * fs + 7.2 * PT_TO_MM * fs;
   const at = (pts: MmPt[], t: number) => pts[Math.min(pts.length - 1, Math.round(t * (pts.length - 1)))];
   const top = at(e.top, 0.75);
   const topY = Math.min(...e.top.map((q) => q[1])) - gridLabH - 0.8 * fs;
   if (topY - capH > 12.6 * fs) {
-    p.text(top[0], topY, eq('lon', secondLengths(s.north).lon), pt, { ...tOpt, align: 'center' });
+    const txt = eq('lon', secondLengths(s.north).lon);
+    const x = slideClear(top[0], p.w(txt, pt, tOpt) / 2 + fs, taken?.N ?? [], xLo, xHi);
+    p.text(x, topY, txt, pt, { ...tOpt, align: 'center' });
   }
   const bottom = at(e.bottom, 0.75);
   const botY = Math.max(...e.bottom.map((q) => q[1])) + gridLabH + 0.8 * fs + capH;
   if (botY < ctx.sheet.mapTopMm + ctx.sheet.mapHeightMm + 10 * fs) {
-    p.text(bottom[0], botY, eq('lon', secondLengths(s.south).lon), pt, { ...tOpt, align: 'center' });
+    const txt = eq('lon', secondLengths(s.south).lon);
+    const x = slideClear(bottom[0], p.w(txt, pt, tOpt) / 2 + fs, taken?.S ?? [], xLo, xHi);
+    p.text(x, botY, txt, pt, { ...tOpt, align: 'center' });
   }
+}
+
+// ----- Objectifs routiers et ferroviaires (AC § 3.9) ----------------------------
+
+const objectivesMemo = new WeakMap<NetworkLine[], Map<string, Objective[]>>();
+
+function objectivesOf(ctx: MarginaliaContext): Objective[] {
+  const network = ctx.data?.hydro?.network;
+  const s = ctx.dtm?.sheet;
+  if (!network || !s) return [];
+  const key = `${s.west},${s.east},${s.south},${s.north}`;
+  let byKey = objectivesMemo.get(network);
+  if (!byKey) objectivesMemo.set(network, (byKey = new Map()));
+  let list = byKey.get(key);
+  if (!list) {
+    const dx = s.east - s.west;
+    const dy = s.north - s.south;
+    const places = communesIn(s.west - 1.5 * dx, s.south - 1.5 * dy, s.east + 1.5 * dx, s.north + 1.5 * dy);
+    list = computeObjectives(network, places, s);
+    byKey.set(key, list);
+  }
+  return list;
+}
+
+/**
+ * Objectifs en bord de cadre (AC § 3.9.5, annexe B) : flèche prolongeant l'axe au-delà du
+ * filet et « NOM 12 km. » à 7 mm du filet, type 24 (5 pt medium).
+ */
+function drawObjectives(p: Painter, ctx: MarginaliaContext): EdgeSpans {
+  const placed: EdgeSpans = { N: [], S: [], E: [], W: [] };
+  const list = objectivesOf(ctx);
+  if (!list.length) return placed;
+  const fs = p.fs;
+  const PT = 5;
+  const sheet = ctx.sheet;
+  const L = sheet.mapLeftMm;
+  const T = sheet.mapTopMm;
+  const Rr = L + sheet.mapWidthMm;
+  const B = T + sheet.mapHeightMm;
+  const sorted = [...list].sort((a, b) => a.km - b.km);
+  for (const o of sorted) {
+    const at = ctx.lonLatToSheetMm(o.lon, o.lat);
+    const nx = ctx.lonLatToSheetMm(o.toward[0], o.toward[1]);
+    if (!at || !nx) continue;
+    const out: MmPt = o.edge === 'N' ? [0, -1] : o.edge === 'S' ? [0, 1] : o.edge === 'W' ? [-1, 0] : [1, 0];
+    // Point de sortie ramené sur le filet rectangulaire de la carte
+    const pt: MmPt = o.edge === 'N' ? [at[0], T] : o.edge === 'S' ? [at[0], B] : o.edge === 'W' ? [L, at[1]] : [Rr, at[1]];
+    const along = o.edge === 'N' || o.edge === 'S' ? pt[0] : pt[1];
+    const label = `${o.name.toUpperCase()} ${formatObjectiveKm(o.km)}`;
+    const half = p.w(label, PT, { medium: true }) / 2 + 1.5 * fs;
+    const lo = o.edge === 'N' || o.edge === 'S' ? L : T;
+    const hi = o.edge === 'N' || o.edge === 'S' ? Rr : B;
+    // L'écriture peut glisser le long du bord (au plus 12 mm) pour éviter un autre objectif
+    const free = (c: number) =>
+      c - half >= lo && c + half <= hi && !placed[o.edge].some(([a, b]) => c + half > a && c - half < b);
+    let lab = Number.NaN;
+    if (free(along)) lab = along;
+    else {
+      const edgesOf = placed[o.edge].flatMap(([a, b]) => [a - half - 0.01, b + half + 0.01]);
+      const cands = edgesOf.filter((c) => Math.abs(c - along) <= 12 * fs && free(c));
+      cands.sort((a, b) => Math.abs(a - along) - Math.abs(b - along));
+      if (cands.length) lab = cands[0];
+    }
+    if (Number.isNaN(lab)) continue;
+    placed[o.edge].push([lab - half, lab + half]);
+
+    // Flèche : direction de l'axe, toujours sortante
+    let d: MmPt = [nx[0] - at[0], nx[1] - at[1]];
+    const n = Math.hypot(d[0], d[1]) || 1;
+    d = [d[0] / n, d[1] / n];
+    const dot = d[0] * out[0] + d[1] * out[1];
+    if (dot < 0.5) {
+      d = [d[0] + out[0] * (0.5 - dot) * 2, d[1] + out[1] * (0.5 - dot) * 2];
+      const m = Math.hypot(d[0], d[1]);
+      d = [d[0] / m, d[1] / m];
+    }
+    const len = 4.2 * fs;
+    const tip: MmPt = [pt[0] + d[0] * len, pt[1] + d[1] * len];
+    p.line([pt, tip], 0.15);
+    const hw = 0.45 * fs;
+    const hl = 1.1 * fs;
+    const base: MmPt = [tip[0] - d[0] * hl, tip[1] - d[1] * hl];
+    p.poly(
+      [tip, [base[0] - d[1] * hw, base[1] + d[0] * hw], [base[0] + d[1] * hw, base[1] - d[0] * hw]],
+      { fill: INK, lw: 0 },
+    );
+    // Écriture à 7 mm du filet, parallèle au bord
+    const off = 7 * fs;
+    if (o.edge === 'N') p.text(lab, T - off, label, PT, { medium: true, align: 'center', base: 'alphabetic' });
+    else if (o.edge === 'S') p.text(lab, B + off, label, PT, { medium: true, align: 'center', base: 'top' });
+    else if (o.edge === 'W') p.text(L - off, lab + half - 1.5 * fs, label, PT, { medium: true, base: 'alphabetic', rot: 90 });
+    else p.text(Rr + off, lab - half + 1.5 * fs, label, PT, { medium: true, base: 'alphabetic', rot: -90 });
+  }
+  return placed;
 }
 
 // ============================================================================
@@ -2649,7 +2775,8 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
   if (cfg.milBlocks.graticuleTicks) drawGraticuleTicks(p, ctx, edges);
   if (ctx.dtm && ctx.projection.isUtm) drawGridNeatLabels(p, ctx, edges, 1000);
   if (cfg.milBlocks.cornerCoords) drawCornerCoordinates(p, ctx, edges);
-  if (ctx.dtm && ctx.projection.isUtm) drawEquivalencyNotes(p, ctx, edges);
+  const taken = cfg.milBlocks.objectives ? drawObjectives(p, ctx) : undefined;
+  if (ctx.dtm && ctx.projection.isUtm) drawEquivalencyNotes(p, ctx, edges, taken);
   drawHeader(p, ctx);
   drawFooter(p, ctx);
 

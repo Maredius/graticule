@@ -7,7 +7,7 @@ import { fromLonLat, getPointResolution, toLonLat, transform as transformCoords 
 
 import type { MapScale, PdfExportDpi, PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import { type DtmSheet, dtmAdjoining, dtmIndexLines, dtmSheetAt } from './sheet-index.ts';
-import { type MarginData, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
+import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
 import { loadMarginFonts } from './margin-fonts.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from '../map/dtm50/palette.ts';
 import { basemapCredits, createDtm50Basemap } from '../map/basemaps.ts';
@@ -119,6 +119,7 @@ export class PrintLayoutController {
       notes: true,
       elevationGuide: true,
       boundaries: true,
+      objectives: true,
     },
     milDtmOriginLon: -6,
     milDtmOriginLat: 41,
@@ -1095,7 +1096,7 @@ export class PrintLayoutController {
     dataKey: string,
     transforms: ReturnType<typeof createSheetTransforms>,
     metrics: { mapLeftMm: number; mapTopMm: number; mapWidthMm: number; mapHeightMm: number },
-    want: { elevation: boolean; boundaries: boolean },
+    want: MarginWant,
   ): void {
     if (this.pendingMarginDataKey === dataKey) return;
     this.pendingMarginDataKey = dataKey;
@@ -1165,9 +1166,13 @@ export class PrintLayoutController {
     if (this.cachedMarginalia && this.cachedMarginaliaKey === key) return this.cachedMarginalia;
 
     const transforms = createSheetTransforms(sheetExtent, metrics, projection.code, projection.gridCode);
-    const want = { elevation: this.config.milBlocks.elevationGuide, boundaries: this.config.milBlocks.boundaries };
+    const want: MarginWant = {
+      elevation: this.config.milBlocks.elevationGuide,
+      boundaries: this.config.milBlocks.boundaries,
+      network: this.config.milBlocks.objectives,
+    };
     let data: MarginData | null = { elevation: null, boundaries: null };
-    if (want.elevation || want.boundaries) {
+    if (want.elevation || want.boundaries || want.network) {
       const dataKey = marginDataKey(sheetExtent, projection.code, want);
       data = getCachedMarginData(dataKey, want);
       if (data.loading?.elevation || data.loading?.boundaries || data.loading?.hydro) {
