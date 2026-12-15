@@ -16,7 +16,7 @@ function toWinAnsi(s: string): string {
 const CONDENSED = 'GratCondensed';
 const CONDENSED_MEDIUM = 'GratCondensedMedium';
 const CONDENSED_LIGHT = 'GratCondensedLight';
-type FontFiles = Partial<Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic' | 'lightitalic', string>>;
+type FontFiles = Partial<Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic' | 'light' | 'lightitalic' | 'mediumitalic', string>>;
 
 /** Incorpore la police étroite de l'habillage ; renvoie vrai si elle est utilisable. */
 function registerCondensed(doc: jsPDF, fonts: FontFiles | null): boolean {
@@ -29,13 +29,17 @@ function registerCondensed(doc: jsPDF, fonts: FontFiles | null): boolean {
       doc.addFileToVFS(file, data);
       doc.addFont(file, CONDENSED, style);
     }
-    if (fonts.lightitalic) {
-      doc.addFileToVFS('GratCondensed-lightitalic.ttf', fonts.lightitalic);
-      doc.addFont('GratCondensed-lightitalic.ttf', CONDENSED_LIGHT, 'italic');
-    }
-    if (fonts.medium) {
-      doc.addFileToVFS('GratCondensed-medium.ttf', fonts.medium);
-      doc.addFont('GratCondensed-medium.ttf', CONDENSED_MEDIUM, 'normal');
+    const extra: Array<[keyof FontFiles, string, string]> = [
+      ['light', CONDENSED_LIGHT, 'normal'],
+      ['lightitalic', CONDENSED_LIGHT, 'italic'],
+      ['medium', CONDENSED_MEDIUM, 'normal'],
+      ['mediumitalic', CONDENSED_MEDIUM, 'italic'],
+    ];
+    for (const [key, family, style] of extra) {
+      const data = fonts[key];
+      if (!data) continue;
+      doc.addFileToVFS(`GratCondensed-${key}.ttf`, data);
+      doc.addFont(`GratCondensed-${key}.ttf`, family, style);
     }
     return true;
   } catch {
@@ -73,6 +77,9 @@ export function paintMarginaliaOnPdf(
       doc.setLineDashPattern(pr.dash ?? [], 0);
       setAlpha(pr.fa ?? 1, pr.sa ?? 1);
       doc.lines(deltas, sx, sy, [1, 1], style, Boolean(pr.closed));
+    } else if (pr.k === 'image') {
+      setAlpha(1, 1);
+      doc.addImage(pr.src, 'PNG', pr.x, pr.y, pr.w, pr.h, pr.key, 'FAST');
     } else if (pr.k === 'circle') {
       const style = pr.fill && pr.stroke ? 'FD' : pr.fill ? 'F' : 'S';
       if (pr.fill) doc.setFillColor(pr.fill);
@@ -84,13 +91,13 @@ export function paintMarginaliaOnPdf(
       setAlpha(pr.fa ?? 1, pr.sa ?? 1);
       doc.circle(pr.cx, pr.cy, pr.r, style);
     } else {
-      const medium = condensed && pr.medium && !pr.bold && !pr.italic && Boolean(fonts?.medium);
-      const light = condensed && pr.light && pr.italic && !pr.bold && Boolean(fonts?.lightitalic);
+      // Graisses maigre et medium, droites ou italiques, quand leur fichier est incorporé
+      const medium = condensed && pr.medium && !pr.bold && Boolean(pr.italic ? fonts?.mediumitalic : fonts?.medium);
+      const light = condensed && pr.light && !pr.bold && Boolean(pr.italic ? fonts?.lightitalic : fonts?.light);
       const family =
         pr.font === 'serif' ? 'times' : light ? CONDENSED_LIGHT : medium ? CONDENSED_MEDIUM : condensed ? CONDENSED : 'helvetica';
-      const style = medium
-        ? 'normal'
-        : light ? 'italic'
+      const style = medium || light
+        ? pr.italic ? 'italic' : 'normal'
         : pr.bold && pr.italic ? 'bolditalic' : pr.bold ? 'bold' : pr.italic ? 'italic' : 'normal';
       doc.setFont(family, style);
       doc.setFontSize(pr.pt);
