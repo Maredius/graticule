@@ -55,3 +55,51 @@ export function featureLength(feature: FeatureLike): number {
   if (type === 'MultiLineString') return (geometry as MultiLineString).getLineStrings().reduce((a, l) => a + l.getLength(), 0);
   return 0;
 }
+
+/** Périmètre d'une surface, trous compris (0 pour un autre type). */
+export function featurePerimeter(feature: FeatureLike): number {
+  if (feature instanceof RenderFeature) {
+    if (feature.getType() !== 'Polygon') return 0;
+    const { flat, ends, stride } = flatEnds(feature);
+    let total = 0;
+    let offset = 0;
+    for (const end of ends) {
+      total += lineStringLength(flat, offset, end, stride);
+      // Anneau fermé : dernier sommet relié au premier s'il n'est pas répété.
+      const n = end - offset;
+      if (n >= 2 * stride) {
+        const dx = flat[offset] - flat[end - stride];
+        const dy = flat[offset + 1] - flat[end - stride + 1];
+        total += Math.hypot(dx, dy);
+      }
+      offset = end;
+    }
+    return total;
+  }
+  const geometry = feature.getGeometry();
+  const type = geometry?.getType();
+  const rings =
+    type === 'Polygon'
+      ? (geometry as Polygon).getLinearRings()
+      : type === 'MultiPolygon'
+        ? (geometry as MultiPolygon).getPolygons().flatMap((p) => p.getLinearRings())
+        : [];
+  return rings.reduce((a, r) => {
+    const c = r.getCoordinates();
+    let l = 0;
+    for (let i = 1; i < c.length; i++) l += Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]);
+    return a + l;
+  }, 0);
+}
+
+/**
+ * Vrai pour une bande étroite et allongée : largeur moyenne (2 × surface / périmètre) sous
+ * `maxWidth` et forme allongée (périmètre² / surface au-dessus de 30 ; 16 pour un carré,
+ * 25 pour un rectangle de 1 sur 4).
+ */
+export function isNarrowStrip(feature: FeatureLike, maxWidth: number): boolean {
+  const a = featureArea(feature);
+  const p = featurePerimeter(feature);
+  if (a <= 0 || p <= 0) return false;
+  return (2 * a) / p < maxWidth && (p * p) / a > 30;
+}
