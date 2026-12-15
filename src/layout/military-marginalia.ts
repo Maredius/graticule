@@ -1239,14 +1239,16 @@ function legendMarker(text: string, national: boolean): LegendItem['draw'] {
 
 /**
  * Points cotés : le plus haut de la feuille (valeur réelle, AC § 3.5.1.4 ; annexe D : 10 pt
- * gras) puis un point courant (8 pt), alignés à droite de la case.
+ * gras) puis un point courant (8 pt, altitude moyenne de la feuille), alignés à droite.
  */
 function legendSpots(): LegendItem['draw'] {
   return (p, x, y, w, h, ctx) => {
-    const max = ctx.data?.elevation?.max;
+    const el = ctx.data?.elevation;
+    const real = el && Number.isFinite(el.max) && Number.isFinite(el.min);
+    // Point courant : une altitude moyenne de la feuille, toujours sous la plus haute.
     const parts = [
-      { v: Number.isFinite(max) ? String(Math.round(max as number)) : '0000', pt: 10, bold: true },
-      { v: '412', pt: 8, bold: false },
+      { v: real ? String(Math.round(el.max)) : '0000', pt: 10, bold: true },
+      { v: real ? String(Math.round((el.min + el.max) / 2)) : '210', pt: 8, bold: false },
     ];
     const pw = PICTOS.spot.w * p.fs;
     const gap = 0.6 * p.fs;
