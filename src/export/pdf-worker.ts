@@ -327,7 +327,7 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   } = payload;
   currentMapTopMm = mapTopMm;
 
-  // `compress: false` empêche jsPDF de relancer pako.deflate sur les flux JPEG déjà compressés DCTDecode
+  // `compress: false` : flux de page non compressés (les images ont leur propre filtre).
   // Le format DTM est calculé : l'orientation suit les dimensions réelles de la feuille.
   const doc = new jsPDF({
     orientation: widthMm > heightMm ? 'landscape' : widthMm < heightMm ? 'portrait' : orientation,
@@ -347,9 +347,11 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   doc.rect(0, 0, widthMm, heightMm, 'F');
   const tFonts = performance.now();
 
-  // 2. Mosaïque 300 DPI du fond cartographique uniquement (flux JPEG purs `/DCTDecode`)
+  // 2. Mosaïque du fond cartographique. PNG (sans perte) : décodé par jsPDF puis recompressé
+  // en `/FlateDecode` avec prédicteur PNG (niveau moyen). JPEG : flux `/DCTDecode` tel quel.
   for (const b of blocks) {
-    doc.addImage(b.jpegBytes, 'JPEG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'NONE');
+    if (b.format === 'PNG') doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'MEDIUM');
+    else doc.addImage(b.bytes, 'JPEG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'NONE');
   }
   const tImages = performance.now();
 
