@@ -259,7 +259,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       scaleDenominator,
       loupe: options.loupe,
       role,
-      buildingsBelow: role === 'mainBelow' || role === 'mainAbove' ? buildingsActive : undefined,
+      buildingsBelow: role === 'mainSurfaces' || role === 'mainBelow' || role === 'mainAbove' ? buildingsActive : undefined,
     });
   const buildingsLayer = (role: Dtm50StyleRole, background?: string | ((resolution: number) => string)) =>
     new VectorTileLayer({
@@ -375,12 +375,14 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const layers = [
     cropTiles,
     cropWfs,
-    hedgeTiles,
-    hedgeWfs,
     // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés (par les
     // cultures, en dessous, quand elles le sont).
     buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff')),
-    mainLayer('mainBelow', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff')),
+    mainLayer('mainSurfaces', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff')),
+    // Haies au-dessus des bois et des sols du Plan IGN, sous l'eau, les courbes et le reste.
+    hedgeTiles,
+    hedgeWfs,
+    mainLayer('mainBelow'),
     buildingsLayer('buildings'),
     htaTiles,
     mainLayer('mainAbove'),
