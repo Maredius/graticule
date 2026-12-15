@@ -1190,6 +1190,8 @@ interface LabelDef {
   color: string;
   upper?: boolean;
   weight?: number;
+  /** Italique (annexe D : noms d'eau, cotes de courbes…). */
+  italic?: boolean;
   maxScale: number;
   minScale?: number;
   placement?: 'point' | 'line';
@@ -1224,9 +1226,9 @@ const isTownLabel = (def: LabelDef) => (def.z ?? 0) >= townZ(5);
 
 const LOCALITY: Record<string, LabelDef> = {};
 const defLoc = (keys: string[], def: LabelDef) => keys.forEach((k) => (LOCALITY[k] = def));
-defLoc(['TYPO_A_1', 'BAT_COMMUNE_1', 'BAT_COMMUNE_1_T', 'commune 1'], { size: 14, color: DTM50.black, upper: true, maxScale: 6_000_000, z: townZ(1) });
-defLoc(['TYPO_A_2', 'BAT_COMMUNE_2', 'BAT_COMMUNE_2_T', 'BAT_COMMUNE-2', 'commune 2'], { size: 10, color: DTM50.black, upper: true, maxScale: 2_500_000, z: townZ(2) });
-defLoc(['TYPO_A_3', 'BAT_COMMUNE_3', 'BAT_COMMUNE_3_T', 'commune 3'], { size: 10, color: DTM50.black, maxScale: 1_000_000, z: townZ(3) });
+defLoc(['TYPO_A_1', 'BAT_COMMUNE_1', 'BAT_COMMUNE_1_T', 'commune 1'], { size: 14, color: DTM50.black, upper: true, weight: 700, maxScale: 6_000_000, z: townZ(1) });
+defLoc(['TYPO_A_2', 'BAT_COMMUNE_2', 'BAT_COMMUNE_2_T', 'BAT_COMMUNE-2', 'commune 2'], { size: 10, color: DTM50.black, upper: true, weight: 700, maxScale: 2_500_000, z: townZ(2) });
+defLoc(['TYPO_A_3', 'BAT_COMMUNE_3', 'BAT_COMMUNE_3_T', 'commune 3'], { size: 10, color: DTM50.black, weight: 700, maxScale: 1_000_000, z: townZ(3) });
 defLoc(['TYPO_A_4', 'BAT_COMMUNE_4', 'BAT_COMMUNE_4_T'], { size: 10, color: DTM50.black, maxScale: 400_000, z: townZ(4) });
 defLoc(
   [
@@ -1245,9 +1247,20 @@ defLoc(
   ],
   { size: 8, color: DTM50.black, maxScale: 150_000, z: townZ(5) },
 );
-defLoc(['TYPO_A_7', 'TYPO_A_8', 'TYPO_A_9', 'TYPO_A_10', 'BAT_HAMEAU', 'BAT_HAMEAU_T', 'TYPO_E_GE'], {
-  size: 6.5,
+// Hameaux : petits lieux habités figurés par des bâtiments, écrits dans le style du 5e rang
+// (PC § 3.6.2 : « Built-Up Area 5th class » pour les petits villages en bâtiments isolés).
+defLoc(['TYPO_A_7', 'TYPO_A_8', 'BAT_HAMEAU', 'BAT_HAMEAU_T'], {
+  size: 8,
   color: DTM50.black,
+  maxScale: 75_000,
+  z: LABEL_Z.hamlet,
+});
+// Écarts et fermes (lieux-dits habités des plus bas niveaux de l'IGN) : caractéristique 113,
+// 6 pt maigre, casse normale (PC § 3.6.3.1).
+defLoc(['TYPO_A_9', 'TYPO_A_10', 'TYPO_E_GE'], {
+  size: 6,
+  color: DTM50.black,
+  weight: 300,
   maxScale: 75_000,
   z: LABEL_Z.hamlet,
 });
@@ -1258,25 +1271,25 @@ const TOWN_BY_RANK: LabelDef[] = ['TYPO_A_1', 'TYPO_A_2', 'TYPO_A_3', 'TYPO_A_4'
 const WATER = DTM50.dkBlue662;
 const HYDRO_LINE: Record<string, LabelDef> = {};
 const defHl = (keys: string[], def: LabelDef) => keys.forEach((k) => (HYDRO_LINE[k] = def));
-defHl(['OCEAN_MER'], { size: 14, color: WATER, upper: true, maxScale: 6_000_000, placement: 'line' });
-defHl(['HYD-LIN-1', 'HYD_LIN_1', 'TYPO_D_1', 'TYPO_D_2', 'TYPO_D_LIN_1', 'TYPO_D_3_T', 'TYPO_D_4_T'], { size: 9, color: WATER, maxScale: 2_000_000, placement: 'line' });
-defHl(['HYD_SURF_1', 'HYD_SURF_1_T'], { size: 10, color: WATER, upper: true, maxScale: 2_000_000, placement: 'line' });
-defHl(['HYD_LIN_2', 'TYPO_D_4', 'TYPO_D_LIN_2'], { size: 8, color: WATER, maxScale: 600_000, placement: 'line' });
-defHl(['HYD_SURF_2', 'HYD_SURF_2_T'], { size: 9, color: WATER, upper: true, maxScale: 600_000, placement: 'line' });
-defHl(['HYD_LIN_3', 'HYD_LIN_4', 'HYD_LIN_5', 'TYPO_D_LIN_3', 'TYPO_D_LIN_4', 'TYPO_D_5', 'TYPO_D_7'], { size: 7, color: WATER, maxScale: 150_000, placement: 'line' });
-defHl(['HYD_SURF_3', 'HYD_SURF_3_T', 'HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T'], { size: 7, color: WATER, upper: true, maxScale: 150_000, placement: 'line' });
-defHl(['TYPO_D_6', 'TYPO_D_8', 'TYPO_D_9', 'TYPO_D_10'], { size: 6.5, color: WATER, maxScale: 75_000, placement: 'line' });
-defHl(['ORO_GLACIER_1', 'ORO_GLACIER_2'], { size: 8, color: WATER, maxScale: 400_000, placement: 'line' });
+defHl(['OCEAN_MER'], { size: 14, color: WATER, italic: true, upper: true, maxScale: 6_000_000, placement: 'line' });
+defHl(['HYD-LIN-1', 'HYD_LIN_1', 'TYPO_D_1', 'TYPO_D_2', 'TYPO_D_LIN_1', 'TYPO_D_3_T', 'TYPO_D_4_T'], { size: 9, color: WATER, italic: true, maxScale: 2_000_000, placement: 'line' });
+defHl(['HYD_SURF_1', 'HYD_SURF_1_T'], { size: 10, color: WATER, italic: true, upper: true, maxScale: 2_000_000, placement: 'line' });
+defHl(['HYD_LIN_2', 'TYPO_D_4', 'TYPO_D_LIN_2'], { size: 8, color: WATER, italic: true, maxScale: 600_000, placement: 'line' });
+defHl(['HYD_SURF_2', 'HYD_SURF_2_T'], { size: 9, color: WATER, italic: true, upper: true, maxScale: 600_000, placement: 'line' });
+defHl(['HYD_LIN_3', 'HYD_LIN_4', 'HYD_LIN_5', 'TYPO_D_LIN_3', 'TYPO_D_LIN_4', 'TYPO_D_5', 'TYPO_D_7'], { size: 7, color: WATER, italic: true, maxScale: 150_000, placement: 'line' });
+defHl(['HYD_SURF_3', 'HYD_SURF_3_T', 'HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T'], { size: 7, color: WATER, italic: true, upper: true, maxScale: 150_000, placement: 'line' });
+defHl(['TYPO_D_6', 'TYPO_D_8', 'TYPO_D_9', 'TYPO_D_10'], { size: 6.5, color: WATER, italic: true, maxScale: 75_000, placement: 'line' });
+defHl(['ORO_GLACIER_1', 'ORO_GLACIER_2'], { size: 8, color: WATER, italic: true, maxScale: 400_000, placement: 'line' });
 
 const HYDRO_POINT: Record<string, LabelDef> = {};
 const defHp = (keys: string[], def: LabelDef) => keys.forEach((k) => (HYDRO_POINT[k] = def));
-defHp(['ocean', 'mer', 'grand', 'HYD_SURF_1', 'TYPO_D_1'], { size: 12, color: WATER, upper: true, maxScale: 6_000_000 });
-defHp(['moyen', 'HYD_SURF_2', 'TYPO_D_2'], { size: 10, color: WATER, upper: true, maxScale: 2_000_000 });
-defHp(['TYPO_D_3', 'TYPO_D_4'], { size: 9, color: WATER, upper: true, maxScale: 600_000 });
-defHp(['HYD_SURF_3', 'TYPO_D_5', 'TYPO_D_6', 'TYPO_D_7'], { size: 8, color: WATER, upper: true, maxScale: 250_000 });
-defHp(['HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T', 'SOURCE', 'TYPO_D_8'], { size: 7, color: WATER, maxScale: 110_000 });
-defHp(['TYPO_D_9', 'TYPO_D_10', 'TYPO_E_1_cyan'], { size: 6, color: WATER, maxScale: 60_000 });
-defHp(['ORO_GLACIER_2'], { size: 8, color: WATER, maxScale: 400_000 });
+defHp(['ocean', 'mer', 'grand', 'HYD_SURF_1', 'TYPO_D_1'], { size: 12, color: WATER, italic: true, upper: true, maxScale: 6_000_000 });
+defHp(['moyen', 'HYD_SURF_2', 'TYPO_D_2'], { size: 10, color: WATER, italic: true, upper: true, maxScale: 2_000_000 });
+defHp(['TYPO_D_3', 'TYPO_D_4'], { size: 9, color: WATER, italic: true, upper: true, maxScale: 600_000 });
+defHp(['HYD_SURF_3', 'TYPO_D_5', 'TYPO_D_6', 'TYPO_D_7'], { size: 8, color: WATER, italic: true, upper: true, maxScale: 250_000 });
+defHp(['HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T', 'SOURCE', 'TYPO_D_8'], { size: 7, color: WATER, italic: true, maxScale: 110_000 });
+defHp(['TYPO_D_9', 'TYPO_D_10', 'TYPO_E_1_cyan'], { size: 6, color: WATER, italic: true, maxScale: 60_000 });
+defHp(['ORO_GLACIER_2'], { size: 8, color: WATER, italic: true, maxScale: 400_000 });
 
 const ORO: Record<string, LabelDef> = {};
 const defOro = (keys: string[], def: LabelDef) => keys.forEach((k) => (ORO[k] = def));
@@ -1307,8 +1320,8 @@ defOro(
   ],
   { size: 7, color: DTM50.black, maxScale: 110_000 },
 );
-defOro(['ORO_COURBE', 'ORO_COURBE_ROCHER'], { size: 7, color: DTM50.brown, maxScale: 80_000, wideHalo: true });
-defOro(['ORO_COURBE_GLACIER'], { size: 7, color: WATER, maxScale: 80_000, wideHalo: true });
+defOro(['ORO_COURBE', 'ORO_COURBE_ROCHER'], { size: 7, color: DTM50.brown, italic: true, maxScale: 80_000, wideHalo: true });
+defOro(['ORO_COURBE_GLACIER'], { size: 7, color: WATER, italic: true, maxScale: 80_000, wideHalo: true });
 for (const k of ['Basin', 'Depression', 'Desert', 'Geoarea', 'Gorge', 'Island', 'Island group', 'Isthmus', 'Lake', 'Lowland', 'Pen/cape', 'Plain', 'Plateau', 'Range/mtn', 'Tundra', 'Valley']) {
   ORO[k] = { size: 10, color: DTM50.black, upper: true, maxScale: 12_000_000, minScale: 1_000_000 };
 }
@@ -1320,9 +1333,9 @@ defOcs(['OCS_FORET_2', 'TYPO_F_2', 'TYPO_F_3'], { size: 10, color: DTM50.black, 
 defOcs(['TYPO_F_4', 'TYPO_F_5'], { size: 9, color: DTM50.black, maxScale: 250_000 });
 defOcs(['OCS_FORET_3', 'TYPO_F_6', 'TYPO_F_7', 'TYPO_F_8'], { size: 8, color: DTM50.black, maxScale: 110_000 });
 defOcs(['TYPO_F_9', 'TYPO_F_10'], { size: 7, color: DTM50.black, maxScale: 60_000 });
-defOcs(['TYPO_B_4', 'TYPO_B_5'], { size: 8, color: DTM50.black, upper: true, maxScale: 150_000 });
-defOcs(['TYPO_B_7', 'TYPO_B_8', 'TYPO_B_9'], { size: 7, color: DTM50.black, upper: true, maxScale: 75_000 });
-defOcs(['TYPO_B_10', 'TYPO_B_11'], { size: 6, color: DTM50.black, upper: true, maxScale: 40_000 });
+defOcs(['TYPO_B_4', 'TYPO_B_5'], { size: 8, color: DTM50.black, upper: true, weight: 300, maxScale: 150_000 });
+defOcs(['TYPO_B_7', 'TYPO_B_8', 'TYPO_B_9'], { size: 7, color: DTM50.black, upper: true, weight: 300, maxScale: 75_000 });
+defOcs(['TYPO_B_10', 'TYPO_B_11'], { size: 6, color: DTM50.black, upper: true, weight: 300, maxScale: 40_000 });
 
 const ROUTE_NUMBER: Record<string, LabelDef> = {
   Autoroute: { size: 6.5, color: DTM50.black, weight: 700, maxScale: 2_000_000, marker: 'motorway' },
@@ -1370,7 +1383,7 @@ function labelDef(layer: string, typo: string, symbo: string): LabelDef | null {
 }
 
 function fontFor(def: LabelDef, ctx: Ctx): string {
-  return `${def.weight ?? 400} ${(pt(def.size) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`;
+  return `${def.italic ? 'italic ' : ''}${def.weight ?? 400} ${(pt(def.size) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`;
 }
 
 function textOf(feature: FeatureLike): string {
@@ -1571,7 +1584,8 @@ function contourLabel(ctx: Ctx, feature: FeatureLike, placeLinear: LinearPlacer)
     geometry,
     text: new Text({
       text,
-      font: fontFor({ size: 7, color: DTM50.brown, maxScale: 0 }, ctx),
+      // Annexe D, caractéristique 20 : cote de courbe 7 pt italique, brun 1815
+      font: fontFor({ size: 7, color: DTM50.brown, italic: true, maxScale: 0 }, ctx),
       fill: new Fill({ color: DTM50.brown }),
       stroke: new Stroke({ color: DTM50.paper, width: mm(1.0) * ctx.k }),
       placement: 'line',
@@ -1593,7 +1607,7 @@ function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string): Style[] | nul
         zIndex: LABEL_Z.other,
         text: new Text({
           text,
-          font: fontFor({ size: 7, color: DTM50.black, maxScale: 0 }, ctx),
+          font: fontFor({ size: 8, color: DTM50.black, maxScale: 0 }, ctx),
           fill: new Fill({ color: DTM50.black }),
           stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
           textAlign: 'left',
