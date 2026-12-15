@@ -7,8 +7,10 @@
  * première fois à 1,0 mm de son origine, puis tous les 2,0 mm.
  *
  * Règles du catalogue :
- * - SPO_052 : pas de haie dans une zone bâtie. La couche des haies est dessinée sous la zone
- *   bâtie du Plan IGN, qui la recouvre ; elle l'est aussi sous les forêts et l'eau.
+ * - La couche des haies est dessinée au-dessus des bois et des sols du Plan IGN (qui contiennent
+ *   aussi les haies de la BD TOPO, en surfaces), sous l'eau et le reste du fond. Écart :
+ *   SPO_052 (pas de haie dans une zone bâtie) n'est plus appliqué, la zone bâtie étant dessinée
+ *   avant les bois.
  * - Les tronçons qui se touchent sont raccordés à la fabrication des tuiles (voir
  *   `scripts/agri-tiles.py`) ; seuls les bouts de moins de 0,5 mm sur la carte (25 m au
  *   1:50 000), illisibles, sont écartés. Le catalogue ne fixe pas de longueur minimale.

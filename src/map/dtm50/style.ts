@@ -65,8 +65,11 @@ export interface Dtm50StyleOptions {
  * Le fond est fait de plusieurs couches OpenLayers, dessinées chacune en entier avant la
  * suivante : on intercale ainsi les bâtiments du niveau détaillé dans l'ordre du catalogue.
  * - `main` : toute la carte, dans un seul niveau de tuiles ;
- * - `mainBelow` / `mainAbove` : la carte sous / à partir du rang des bâtiments (surfaces,
- *   courbes et cours d'eau dessous ; réseaux, limites, points et écritures dessus) ;
+ * - `mainSurfaces` : zone bâtie, végétation et sols, sous les haies de la BD HAIE (le Plan IGN
+ *   verse les haies de la BD TOPO dans ses bois, qui recouvraient celles de la BD HAIE) ;
+ * - `mainBelow` / `mainAbove` : la carte sous / à partir du rang des bâtiments (eau, courbes
+ *   et cours d'eau dessous ; réseaux, limites, points et écritures dessus), sans les surfaces
+ *   de `mainSurfaces` quand ce rôle est employé ;
  * - `zones` : zone bâtie du niveau détaillé ;
  * - `buildings` : bâtiments du niveau détaillé (formes et carrés) ;
  * - `buildingSymbols` : pictogrammes des bâtiments (croix des églises, châteaux d'eau…),
@@ -79,6 +82,7 @@ export interface Dtm50StyleOptions {
  */
 export type Dtm50StyleRole =
   | 'main'
+  | 'mainSurfaces'
   | 'mainBelow'
   | 'mainAbove'
   | 'zones'
@@ -93,8 +97,10 @@ function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): 
   const kept = styles.filter((st) => {
     const z = st.getZIndex() ?? Infinity;
     switch (role) {
+      case 'mainSurfaces':
+        return z < Z.sea;
       case 'mainBelow':
-        return z < Z.building;
+        return z >= Z.sea && z < Z.building;
       case 'mainAbove':
         return z >= Z.building;
       case 'buildings':
@@ -1746,11 +1752,11 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     currentResolution = resolution;
     currentK = ctx.k;
     if (layer.startsWith('toponyme_')) {
-      return role === 'mainBelow' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role, resolution) ?? undefined);
+      return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role, resolution) ?? undefined);
     }
     if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
-    if (layer === 'oro_ponc') return role === 'mainBelow' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
+    if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
     // Haies de la BD TOPO : le Plan IGN les verse dans ses zones boisées, en bandes étroites qui
@@ -1766,7 +1772,7 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     }
     // Cotes des courbes maîtresses (§ 2.4.2.1.1, § 3.11) : sur la courbe, en brun, par séries
     // espacées de 100 à 150 mm.
-    if (layer === 'oro_courbe' && role !== 'mainBelow' && isIndexContour(symbo, feature)) {
+    if (layer === 'oro_courbe' && role !== 'mainBelow' && role !== 'mainSurfaces' && isIndexContour(symbo, feature)) {
       const label = contourLabel(ctx, feature, placeLinear);
       if (role === 'mainAbove') return label ? [label] : undefined;
       const lines = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role) ?? [];
