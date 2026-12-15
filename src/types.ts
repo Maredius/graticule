@@ -65,6 +65,8 @@ export interface PrintLayoutConfig {
   scaleDenominator: MapScale;
   /** Résolution (DPI) du rendu raster de l'export PDF (150/200/300). */
   dpi: PdfExportDpi;
+  /** Fond de carte du PDF sans perte (PNG, par défaut) ou compressé en JPEG (fichier léger). */
+  losslessRaster: boolean;
   extentLocked: boolean;
   lockedCenter3857: [number, number] | null;
 

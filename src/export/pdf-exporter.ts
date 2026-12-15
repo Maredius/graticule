@@ -238,15 +238,17 @@ function compositeOlLayersToBlockCanvas(
   outCtx.restore();
 }
 
-async function canvasToJpegBytes(
-  canvas: HTMLCanvasElement,
-  quality = 0.92,
-): Promise<Uint8Array> {
+/**
+ * Encodage d'un bloc du fond. PNG (sans perte, par défaut) : traits fins et écritures restent
+ * nets à l'impression, sans les halos du JPEG ; le canevas est opaque, jsPDF n'ajoute pas de
+ * masque alpha. JPEG (qualité 0,92) : fichier trois à cinq fois plus léger.
+ */
+async function encodeBlock(canvas: HTMLCanvasElement, lossless: boolean): Promise<Uint8Array> {
   const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((b) => resolve(b), 'image/jpeg', quality);
+    canvas.toBlob((b) => resolve(b), lossless ? 'image/png' : 'image/jpeg', lossless ? undefined : 0.92);
   });
   if (!blob) {
-    throw new Error('Échec de l’encodage JPEG du bloc 300 DPI.');
+    throw new Error(`Échec de l’encodage ${lossless ? 'PNG' : 'JPEG'} d’un bloc du fond.`);
   }
   const ab = await blob.arrayBuffer();
   return new Uint8Array(ab);
@@ -303,7 +305,7 @@ function assemblePdfInWorker(
       reject(new Error(err.message || 'Erreur interne du Worker PDF.'));
     };
 
-    const transferList: Transferable[] = payload.blocks.map((b) => b.jpegBytes.buffer);
+    const transferList: Transferable[] = payload.blocks.map((b) => b.bytes.buffer);
     worker.postMessage(payload, transferList);
   });
 }
@@ -654,9 +656,11 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         const upscale = blockPxW / renderW;
         compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, upscale, blockPadCss * upscale);
 
-        const jpegBytes = await canvasToJpegBytes(blockCanvas, 0.92);
+        const lossless = config.losslessRaster !== false;
+        const bytes = await encodeBlock(blockCanvas, lossless);
         blocks.push({
-          jpegBytes,
+          bytes,
+          format: lossless ? 'PNG' : 'JPEG',
           xMm: marginMm + (px0 / totalPxW) * mapWidthMm,
           yMm: mapTopMm + (py0 / totalPxH) * mapHeightMm,
           wMm: ((px1 - px0) / totalPxW) * mapWidthMm,

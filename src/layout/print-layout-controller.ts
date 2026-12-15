@@ -76,6 +76,7 @@ export class PrintLayoutController {
     orientation: 'landscape',
     scaleDenominator: 50000,
     dpi: 300,
+    losslessRaster: true,
     extentLocked: false,
     lockedCenter3857: null,
 
@@ -715,6 +716,13 @@ export class PrintLayoutController {
       }
     });
 
+    // Fond de carte du PDF : sans perte (PNG) ou compressé (JPEG)
+    const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
+    selRaster?.addEventListener('change', () => {
+      this.config.losslessRaster = selRaster.value !== 'jpeg';
+      this.syncControlsFromState();
+    });
+
     // Loupe 1:1
     document.getElementById('btn-loupe-pick')?.addEventListener('click', () => {
       if (this.pickingLoupeTarget) {
@@ -805,6 +813,8 @@ export class PrintLayoutController {
 
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     if (selDpi) selDpi.value = String(c.dpi);
+    const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
+    if (selRaster) selRaster.value = c.losslessRaster ? 'png' : 'jpeg';
 
     const loupeBody = document.getElementById('loupe-body');
     const btnLoupeToggle = document.getElementById('btn-loupe-collapse');
