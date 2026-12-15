@@ -1464,6 +1464,15 @@ const DTM50_LEGEND: LegendSection[] = [
           legendPictos('pylon')(p, x, y, w, h, ctx);
         },
       },
+      {
+        label: 'Ligne de distribution',
+        en: 'Communication/power distribution line',
+        maxScale: 110_000,
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.25, DTM50.blue072);
+          for (const t of [0.3, 0.7]) p.circle(x + w * t, y + h / 2, 0.275, { fill: DTM50.paper, stroke: DTM50.blue072, lw: 0.25 / p.fs });
+        },
+      },
     ],
   },
   {

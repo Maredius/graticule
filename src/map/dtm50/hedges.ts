@@ -9,8 +9,9 @@
  * Règles du catalogue :
  * - SPO_052 : pas de haie dans une zone bâtie. La couche des haies est dessinée sous la zone
  *   bâtie du Plan IGN, qui la recouvre ; elle l'est aussi sous les forêts et l'eau.
- * - Une haie trop courte pour porter un seul composant P00235 (moins de 2 mm sur la carte,
- *   100 m au 1:50 000) n'est pas représentée.
+ * - Les tronçons qui se touchent sont raccordés à la fabrication des tuiles (voir
+ *   `scripts/agri-tiles.py`) ; seuls les bouts de moins de 0,5 mm sur la carte (25 m au
+ *   1:50 000), illisibles, sont écartés. Le catalogue ne fixe pas de longueur minimale.
  */
 
 import type Feature from 'ol/Feature.js';
@@ -32,8 +33,8 @@ export const HEDGES_ATTRIBUTION = '© IGN — BD HAIE';
 /** Échelle au-delà de laquelle les haies ne sont ni chargées ni dessinées. */
 export const HEDGES_MAX_SCALE = 110_000;
 
-/** Longueur minimale d'une haie représentée, sur la carte (un pas du composant P00235). */
-const MIN_LENGTH_MM = 2.0;
+/** Longueur minimale d'une haie représentée, sur la carte (mm). */
+const MIN_LENGTH_MM = 0.5;
 
 /** Source des haies, chargée par dalles de 4 km dans la projection de la vue (voir `wfs.ts`). */
 export function createHedgeSource(onProgress?: (stats: WfsLoadStats) => void): VectorSource<Feature<Geometry>> {

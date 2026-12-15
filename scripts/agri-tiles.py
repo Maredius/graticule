@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Fabrique les tuiles vectorielles des cultures (RPG) et des haies (BD HAIE) du simili DTM50.
+Fabrique les tuiles vectorielles des cultures (RPG), des haies (BD HAIE) et des lignes
+électriques aériennes de distribution (HTA) du simili DTM50.
 
-Sorties : `rpg.pmtiles` et `haies.pmtiles`, lus par `src/map/dtm50/agri-tiles.ts`.
+Sorties : `rpg.pmtiles`, `haies.pmtiles` et `hta.pmtiles`, lus par `src/map/dtm50/agri-tiles.ts`.
 
 1. Les téléchargements de la Géoplateforme (https://data.geopf.fr/telechargement) sont listés
    dans les flux Atom de chaque ressource ; on garde la dernière édition GeoPackage de chaque
@@ -11,12 +12,17 @@ Sorties : `rpg.pmtiles` et `haies.pmtiles`, lus par `src/map/dtm50/agri-tiles.ts
 2. Chaque archive 7z est téléchargée, décompressée, puis convertie en FlatGeobuf WGS 84 avec
    les seuls attributs utiles (ogr2ogr), et effacée aussitôt : le disque ne garde qu'une zone
    à la fois.
+   Les haies sont livrées en tronçons courts (souvent un côté de champ) : ceux qui se touchent
+   sont raccordés (ST_LineMerge, par carreaux de 5 km), pour que le motif P00235 coure sans
+   rupture et qu'aucune haie ne soit écartée comme trop courte.
+   Les lignes HTA viennent de l'export GeoJSON de l'open data des gestionnaires de réseau
+   (Agence ORE, à défaut Enedis), converti de même.
 3. tippecanoe découpe le tout en tuiles des niveaux 11 à 14, sans rien supprimer (pas de limite
    de taille ni de nombre d'objets) et sans simplifier les sommets partagés par deux parcelles
    voisines (pas d'interstice entre elles).
 
 Usage :
-    python3 scripts/agri-tiles.py OUT_DIR [--only rpg|haies] [--zones R75,R84] [--keep]
+    python3 scripts/agri-tiles.py OUT_DIR [--only rpg|haies|hta] [--zones R75,R84] [--keep]
     python3 scripts/agri-tiles.py OUT_DIR --from-files rpg=a.gpkg,b.gpkg haies=c.gpkg
 
 Outils requis : curl, 7z, ogr2ogr / ogrinfo (GDAL), tippecanoe (2.79 ou plus).
@@ -59,8 +65,26 @@ DATASETS = {
         "entry": re.compile(r"HAIE_(\d+)-(\d+)__GPKG_([A-Z0-9]+)_(FXX)_(\d{4}-\d{2}-\d{2})"),
         "layer_hint": "haie",
         "file_hint": "haie",
+        # Raccord des tronçons qui se touchent, par carreaux de 5 km (Lambert-93) : une haie
+        # n'est coupée qu'en limite de carreau. {geom} : colonne géométrique de la couche.
+        "sql_sqlite": (
+            "SELECT ST_LineMerge(ST_Collect({geom})) AS geom FROM \"{layer}\" "
+            "WHERE {geom} IS NOT NULL "
+            "GROUP BY CAST(MbrMinX({geom}) / 5000 AS INTEGER), CAST(MbrMinY({geom}) / 5000 AS INTEGER)"
+        ),
         "sql": None,
         "tippecanoe": ["--layer=haies", "--exclude-all"],
+    },
+    "hta": {
+        # Export GeoJSON (WGS 84) de l'open data, essayé dans l'ordre.
+        "urls": [
+            "https://portail.agenceore.fr/api/explore/v2.1/catalog/datasets/reseau-aerien-moyenne-tension-hta/exports/geojson",
+            "https://opendata.agenceore.fr/api/explore/v2.1/catalog/datasets/reseau-aerien-moyenne-tension-hta/exports/geojson",
+            "https://opendata.enedis.fr/api/explore/v2.1/catalog/datasets/reseau-hta/exports/geojson",
+            "https://data.enedis.fr/api/explore/v2.1/catalog/datasets/reseau-hta/exports/geojson",
+        ],
+        "sql": None,
+        "tippecanoe": ["--layer=hta", "--exclude-all"],
     },
 }
 
@@ -141,11 +165,41 @@ def to_flatgeobuf(name: str, gpkg: Path, out: Path) -> None:
            "-nlt", "PROMOTE_TO_MULTI", "-skipfailures",
            # 0,5 m dans le système de la source : invisible au 1:50 000, allège les fichiers.
            "-simplify", "0.5", "-lco", "SPATIAL_INDEX=NO"]
-    if spec["sql"]:
+    if spec.get("sql_sqlite"):
+        m = re.search(r"^Geometry Column = (\S+)", info, flags=re.M)
+        geom = m.group(1) if m else "geom"
+        cmd += ["-dialect", "SQLite", "-sql", spec["sql_sqlite"].format(layer=layer, geom=geom),
+                "-explodecollections", "-nln", name]
+        cmd[cmd.index("PROMOTE_TO_MULTI")] = "LINESTRING"
+    elif spec["sql"]:
         cmd += ["-dialect", "OGRSQL", "-sql", spec["sql"].format(layer=layer)]
     else:
         cmd += [layer]
     run(cmd)
+    count = subprocess.run(["ogrinfo", "-so", "-ro", "-al", str(out)], capture_output=True, text=True).stdout
+    m = re.search(r"Feature Count: (\d+)", count)
+    log(f"  {out.name} : {m.group(1) if m else '?'} objets")
+
+
+def prepare_download(name: str, work: Path, out: Path) -> None:
+    """Jeu servi en GeoJSON (WGS 84) : premier export qui répond, converti en FlatGeobuf."""
+    dest = work / f"{name}.geojson"
+    for url in DATASETS[name]["urls"]:
+        try:
+            run(["curl", "-fL", "--retry", "3", "--retry-delay", "10", "--retry-all-errors",
+                 "-sS", "-A", "graticule-agri-tiles", "-o", str(dest), url])
+            break
+        except subprocess.CalledProcessError as err:
+            log(f"  échec ({err.returncode}) : {url}")
+    else:
+        sys.exit(f"Aucun export disponible pour {name}.")
+    log(f"  {dest.name} : {dest.stat().st_size / 1e6:.1f} Mo")
+    info = subprocess.run(["ogrinfo", "-so", "-ro", "-al", str(dest)], capture_output=True, text=True).stdout
+    log("  " + " | ".join(line.strip() for line in info.splitlines() if ":" in line)[:800])
+    run(["ogr2ogr", "-f", "FlatGeobuf", str(out), str(dest), "-t_srs", "EPSG:4326",
+         "-nlt", "PROMOTE_TO_MULTI", "-skipfailures", "-lco", "SPATIAL_INDEX=NO",
+         "-where", "OGR_GEOMETRY IN ('LINESTRING', 'MULTILINESTRING')"])
+    dest.unlink()
 
 
 def prepare_zone(name: str, entry: str, work: Path, out: Path) -> None:
@@ -212,7 +266,9 @@ def main() -> None:
         log(f"== {name}")
         fgb_dir = work / f"{name}-fgb"
         fgb_dir.mkdir(exist_ok=True)
-        if name in local:
+        if "urls" in DATASETS[name] and name not in local:
+            prepare_download(name, work, fgb_dir / f"{name}.fgb")
+        elif name in local:
             for i, gpkg in enumerate(local[name]):
                 to_flatgeobuf(name, gpkg, fgb_dir / f"local-{i}.fgb")
         else:

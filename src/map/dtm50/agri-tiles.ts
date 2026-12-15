@@ -1,7 +1,7 @@
 /**
- * Tuiles vectorielles des cultures (RPG) et des haies (BD HAIE), fabriquées avec tippecanoe par
+ * Tuiles vectorielles des cultures (RPG), des haies (BD HAIE) et des lignes électriques HTA, fabriquées avec tippecanoe par
  * le workflow « Build agri tiles » et servies avec le site, en fichiers PMTiles
- * (`tiles/rpg.pmtiles`, `tiles/haies.pmtiles`).
+ * (`tiles/rpg.pmtiles`, `tiles/haies.pmtiles`, `tiles/hta.pmtiles`).
  *
  * Un fichier PMTiles est lu par requêtes HTTP partielles (`Range`) : pas de serveur de tuiles.
  * Les tuiles portent des géométries déjà simplifiées pour chaque niveau et ne contiennent que
@@ -17,18 +17,19 @@ import type OlVectorTile from 'ol/VectorTile.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { WfsLoadStats } from './wfs.ts';
 
-export type AgriTileset = 'rpg' | 'haies';
+export type AgriTileset = 'rpg' | 'haies' | 'hta';
 
 /** Niveaux fabriqués (voir `scripts/agri-tiles.sh`) : 1:110 000 environ jusqu'au plus détaillé. */
 export const AGRI_TILES_MIN_ZOOM = 11;
 export const AGRI_TILES_MAX_ZOOM = 14;
 
 /** Nom de la couche des tuiles (option `--layer` de tippecanoe). */
-const LAYER_NAME: Record<AgriTileset, string> = { rpg: 'rpg', haies: 'haies' };
+const LAYER_NAME: Record<AgriTileset, string> = { rpg: 'rpg', haies: 'haies', hta: 'hta' };
 
 const ATTRIBUTION: Record<AgriTileset, string> = {
   rpg: '© IGN — Registre parcellaire graphique (RPG), ASP',
   haies: '© IGN — BD HAIE',
+  hta: '© Agence ORE, Enedis — réseau aérien HTA',
 };
 
 function tilesetUrl(name: AgriTileset): string {
@@ -82,9 +83,9 @@ export function agriTilesKnown(name: AgriTileset): boolean | undefined {
   return known.get(name);
 }
 
-/** Teste les deux fichiers (avant un export). */
+/** Teste les fichiers (avant un export). */
 export function loadAgriTilesStatus(): Promise<unknown> {
-  return Promise.all([probeAgriTiles('rpg'), probeAgriTiles('haies')]);
+  return Promise.all([probeAgriTiles('rpg'), probeAgriTiles('haies'), probeAgriTiles('hta')]);
 }
 
 export interface AgriTileSourceOptions {
