@@ -834,6 +834,11 @@ function langTexts(ctx: MarginaliaContext, en: string, fr: string): Array<{ s: s
   ];
 }
 
+/** Style des traductions : italique si demandé (l'AC annexe A les prévoit en romain). */
+function trIt(ctx: MarginaliaContext): { italic?: true } {
+  return ctx.config.milTranslatedItalic ? { italic: true } : {};
+}
+
 /** Texte principal : anglais, sauf habillage tout en français. */
 function tr(ctx: MarginaliaContext, en: string, fr: string): string {
   return ctx.config.milLanguage === 'fr' ? fr : en;
@@ -914,7 +919,7 @@ function drawHeader(p: Painter, ctx: MarginaliaContext): void {
     xr -= p.w(val, S(16), { bold: true }) + 1.2 * fs;
     // Libellé 9 pt medium ; sa traduction (annexe A « … Label (Translated) ») juste dessous
     p.text(xr, labTr ? yBase - S(6) * PT_TO_MM * fs : yBase, lab, S(9), { medium: true, align: 'right', base: 'alphabetic' });
-    if (labTr) p.text(xr, yBase + 0.4 * fs, labTr, S(6), { light: true, align: 'right', base: 'alphabetic' });
+    if (labTr) p.text(xr, yBase + 0.4 * fs, labTr, S(6), { light: true, align: 'right', base: 'alphabetic', ...trIt(ctx) });
     xr -= Math.max(p.w(lab, S(9), { medium: true }), labTr ? p.w(labTr, S(6), { light: true }) : 0) + 4 * fs;
   }
 
@@ -984,13 +989,13 @@ interface MarginBlock {
 }
 
 /** Titre de bloc (annexe A : 9 pt gras, en capitales). */
-function blockTitle(p: Painter, x: number, y: number, w: number, s: string, sTr?: string): number {
+function blockTitle(p: Painter, x: number, y: number, w: number, s: string, sTr?: string, italicTr = false): number {
   p.text(x + w / 2, y, s, S(9), { bold: true, align: 'center', base: 'top' });
   let cy = y + S(9) * PT_TO_MM * p.fs;
   // Titre traduit (annexe A « … Title (Translated) ») : 9 pt medium
   if (sTr) {
     cy += 0.4 * p.fs;
-    p.text(x + w / 2, cy, sTr, S(9), { medium: true, align: 'center', base: 'top' });
+    p.text(x + w / 2, cy, sTr, S(9), { medium: true, align: 'center', base: 'top', ...(italicTr ? { italic: true } : {}) });
     cy += S(9) * PT_TO_MM * p.fs;
   }
   return cy + 1.6 * p.fs;
@@ -1037,7 +1042,7 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
       const pubLh = S(8) * PT_TO_MM * fs + 0.5 * fs;
       // Note de publication 8 pt medium ; traduction 8 pt maigre (annexe A « Publication Note »)
       for (const t of langTexts(ctx, pubEn, pubFr)) {
-        const o = t.translated ? ({ light: true } as const) : ({ medium: true } as const);
+        const o = t.translated ? { light: true as const, ...trIt(ctx) } : { medium: true as const };
         for (const l of wrapText(t.s, S(8) * fs, w, o)) {
           p.text(x, cy, l, S(8), { base: 'top', ...o });
           cy += pubLh;
@@ -1049,7 +1054,7 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
       if (info) {
         const curLh = S(7) * PT_TO_MM * fs + 0.5 * fs;
         for (const t of langTexts(ctx, `MAP INFORMATION AS OF ${info.toUpperCase()}`, `INFORMATIONS CARTOGRAPHIQUES À JOUR DE ${info.toUpperCase()}`)) {
-          const o = t.translated ? ({ medium: true } as const) : ({ bold: true } as const);
+          const o = t.translated ? { medium: true as const, ...trIt(ctx) } : { bold: true as const };
           for (const l of wrapText(t.s, S(7) * fs, w, o)) {
             p.text(x, cy, l, S(7), { base: 'top', ...o });
             cy += curLh;
@@ -1065,7 +1070,7 @@ function makeLegendBlock(p: Painter, ctx: MarginaliaContext, inlineNotes: () => 
       cy += 1.2 * fs;
       p.text(x, cy, tr(ctx, 'LEGEND', 'LÉGENDE'), S(9), { bold: true, base: 'top' });
       const legTr = trSub(ctx, 'LÉGENDE');
-      if (legTr) p.text(x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs, cy, legTr, S(9), { medium: true, base: 'top' });
+      if (legTr) p.text(x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs, cy, legTr, S(9), { medium: true, base: 'top', ...trIt(ctx) });
       cy += S(9) * PT_TO_MM * fs + 1.4 * fs;
 
       const rowH = 3.4 * fs;
@@ -1260,7 +1265,7 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       let cy = y + S(9) * PT_TO_MM * fs;
       const scaleSub = trSub(ctx, scaleFr);
       if (scaleSub) {
-        p.text(x + w / 2, cy + 0.4 * fs, scaleSub, S(9), { medium: true, align: 'center', base: 'top' });
+        p.text(x + w / 2, cy + 0.4 * fs, scaleSub, S(9), { medium: true, align: 'center', base: 'top', ...trIt(ctx) });
         cy += S(9) * PT_TO_MM * fs + 0.4 * fs;
       }
       cy += 4.2 * fs;
@@ -1297,13 +1302,13 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       cy += 0.4 * fs;
       // Annexe A : unité des altitudes 10 pt medium brun-rouge, équidistance 9 pt gras noir
       for (const t of langTexts(ctx, 'ELEVATIONS IN METERS', 'ALTITUDES EN MÈTRES')) {
-        p.text(x + w / 2, cy, t.s, S(10), { ...(t.translated ? { light: true } : { medium: true }), align: 'center', base: 'top', color: DK_BROWN });
+        p.text(x + w / 2, cy, t.s, S(10), { ...(t.translated ? { light: true, ...trIt(ctx) } : { medium: true }), align: 'center', base: 'top', color: DK_BROWN });
         cy += S(10) * PT_TO_MM * fs + (t.translated ? 0.9 : 0.4) * fs;
       }
       if (cfg.milContourInterval > 0) {
         const ci = cfg.milContourInterval;
         for (const t of langTexts(ctx, `CONTOUR INTERVAL ${ci} METERS`, `ÉQUIDISTANCE DES COURBES ${ci} MÈTRES`)) {
-          p.text(x + w / 2, cy, t.s, S(9), { ...(t.translated ? { medium: true } : { bold: true }), align: 'center', base: 'top' });
+          p.text(x + w / 2, cy, t.s, S(9), { ...(t.translated ? { medium: true, ...trIt(ctx) } : { bold: true }), align: 'center', base: 'top' });
           cy += S(9) * PT_TO_MM * fs + 0.4 * fs;
         }
         cy += 1.2 * fs;
@@ -1346,6 +1351,7 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       const prepDate = `${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
       const prep = [edi?.agency, prepDate].filter(Boolean).join(' ');
       rows.push([cfg.milLanguage === 'fr' ? 'FICHIER PRÉPARÉ PAR' : 'FILE PREPARED BY', prep]);
+      const nPrimary = rows.length;
       if (cfg.milLanguage === 'en-fr') rows.push(...geoRows(true), ['FICHIER PRÉPARÉ PAR', prep]);
       const PT = S(6);
       const tOpt = { medium: true } as const;
@@ -1359,15 +1365,17 @@ function makeScaleBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       p.rect(bx, cy, bw, bh, { stroke: INK, lw: 0.2 });
       const dotW = p.w('.', PT, tOpt);
       let ry = cy + pad;
-      for (const [lab, val] of rows) {
+      for (const [ri, [lab, val]] of rows.entries()) {
+        // Copie française du cartouche (arrangement B) : style des traductions
+        const o = ri >= nPrimary ? { ...tOpt, ...trIt(ctx) } : tOpt;
         const labW = p.w(lab, PT, tOpt);
         const valTxt = truncateToWidth(val, PT * fs, bw - 2 * pad - labW - minDots, tOpt);
         const valW = p.w(valTxt, PT, tOpt);
-        p.text(bx + pad, ry, lab, PT, { ...tOpt, base: 'top' });
-        p.text(bx + bw - pad, ry, valTxt, PT, { ...tOpt, base: 'top', align: 'right' });
+        p.text(bx + pad, ry, lab, PT, { ...o, base: 'top' });
+        p.text(bx + bw - pad, ry, valTxt, PT, { ...o, base: 'top', align: 'right' });
         const gap = bw - 2 * pad - labW - valW - 1.2 * fs;
         const n = Math.max(0, Math.floor(gap / dotW));
-        if (n > 0) p.text(bx + pad + labW + 0.6 * fs, ry, '.'.repeat(n), PT, { ...tOpt, base: 'top' });
+        if (n > 0) p.text(bx + pad + labW + 0.6 * fs, ry, '.'.repeat(n), PT, { ...o, base: 'top' });
         ry += rowH;
       }
     },
@@ -1736,7 +1744,7 @@ function makeGridRefBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nul
       // Consigne en anglais, puis sa traduction en maigre italique (arrangement B)
       const write = (en: string, fr: string, indent = 0) => {
         for (const t of langTexts(ctx, en, fr)) {
-          const o = t.translated ? ({ light: true, italic: true } as const) : {};
+          const o = t.translated ? { light: true as const, ...trIt(ctx) } : {};
           for (const l of wrapText(t.s, 4.6 * fs, rw - indent, o)) {
             p.text(rx + indent, cy, l, 4.6, { base: 'top', ...o });
             cy += lh;
@@ -1825,7 +1833,7 @@ function makeSlopeBlock(p: Painter, ctx: MarginaliaContext, withDatum: boolean):
       }
       // Hauteur du guide bornée (AC annexe B.8) : la bande haute ne l'étire pas
       h = Math.min(h, 80 * fs);
-      let cy = blockTitle(p, x, y, w, tr(ctx, 'SLOPE GUIDE', 'GUIDE DES PENTES'), trSub(ctx, 'GUIDE DES PENTES'));
+      let cy = blockTitle(p, x, y, w, tr(ctx, 'SLOPE GUIDE', 'GUIDE DES PENTES'), trSub(ctx, 'GUIDE DES PENTES'), !!ctx.config.milTranslatedItalic);
       p.text(x + 1 * fs, cy, tr(ctx, 'PERCENTAGE', 'POURCENTAGE'), 3.8, { base: 'top' });
       p.text(x + w - 1 * fs, cy, tr(ctx, 'DEGREE', 'DEGRÉ'), 3.8, { base: 'top', align: 'right' });
       cy += 3.8 * PT_TO_MM * fs + 1.6 * fs;
@@ -1972,7 +1980,7 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     dropRank: 5,
     width: 54 * fs,
     draw: (x, y, w, h) => {
-      const cy = blockTitle(p, x, y, w, tr(ctx, 'ELEVATION GUIDE', 'GUIDE DES ALTITUDES'), trSub(ctx, 'GUIDE DES ALTITUDES'));
+      const cy = blockTitle(p, x, y, w, tr(ctx, 'ELEVATION GUIDE', 'GUIDE DES ALTITUDES'), trSub(ctx, 'GUIDE DES ALTITUDES'), !!ctx.config.milTranslatedItalic);
       // Index des teintes à gauche du schéma (DTM50 § 3.3.6.3.2.3)
       const idxW = 11 * fs;
       const { bx, by, bw, bh } = miniBox(ctx, x + idxW + 4.6 * fs, cy, w - idxW - 5.6 * fs, h - (cy - y) - 3.6 * fs);
@@ -2251,15 +2259,19 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     dropRank: 7,
     width: 38 * fs,
     draw: (x, y, w, h) => {
-      const cy = blockTitle(p, x, y, w, tr(ctx, 'BOUNDARIES', 'LIMITES'), trSub(ctx, 'LIMITES'));
+      const cy = blockTitle(p, x, y, w, tr(ctx, 'BOUNDARIES', 'LIMITES'), trSub(ctx, 'LIMITES'), !!ctx.config.milTranslatedItalic);
       const list = ctx.data?.boundaries ?? null;
       // Note de non-garantie sous le schéma (DTM50 § 3.4.1.1)
       // Annexe A : 6 pt medium, casse normale, sous le schéma
-      const discLines = boundaryDisclaimer(ctx).flatMap((t) => wrapText(t, S(6) * fs, w, { medium: true }));
+      // Annexe A (200806) : traduction 6 pt maigre
+      const discLines = langTexts(ctx, BOUNDARY_DISCLAIMER_EN, BOUNDARY_DISCLAIMER_FR).flatMap((t) => {
+        const o = t.translated ? { light: true as const, ...trIt(ctx) } : { medium: true as const };
+        return wrapText(t.s, S(6) * fs, w, o).map((l) => ({ l, o }));
+      });
       const discLh = S(6) * PT_TO_MM * fs + 0.4 * fs;
       const discH = discLines.length * discLh + 0.8 * fs;
-      discLines.forEach((l, i) => {
-        p.text(x + w / 2, y + h - (discLines.length - 1 - i) * discLh, l, S(6), { align: 'center', base: 'bottom', medium: true });
+      discLines.forEach(({ l, o }, i) => {
+        p.text(x + w / 2, y + h - (discLines.length - 1 - i) * discLh, l, S(6), { align: 'center', base: 'bottom', ...o });
       });
       h -= discH;
       const legendH = list && list.length ? 9 * fs : 0;
@@ -2442,16 +2454,20 @@ function makeAdjoiningBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
     dropRank: 7,
     width: 30 * fs,
     draw: (x, y, w, h) => {
-      const cy = blockTitle(p, x, y, w, tr(ctx, 'ADJOINING SHEETS', 'ASSEMBLAGE'), trSub(ctx, 'FEUILLES ADJACENTES'));
+      const cy = blockTitle(p, x, y, w, tr(ctx, 'ADJOINING SHEETS', 'ASSEMBLAGE'), trSub(ctx, 'FEUILLES ADJACENTES'), !!ctx.config.milTranslatedItalic);
       // Note sous le schéma (annexe A « Adjoining Sheets Diagram ») : 5 pt, casse normale
       const idxNote = langTexts(
         ctx,
         'For index purposes only - not necessarily an indication of published maps.',
         'Pour repérage seulement - n’indique pas nécessairement des cartes publiées.',
-      ).flatMap((t) => wrapText(t.s, 4.4 * fs, w));
+      ).flatMap((t) => {
+        // Annexe A (202604, 202605) : note medium, traduction maigre
+        const o = t.translated ? { light: true as const, ...trIt(ctx) } : { medium: true as const };
+        return wrapText(t.s, 4.4 * fs, w, o).map((l) => ({ l, o }));
+      });
       const noteLh = 4.4 * PT_TO_MM * fs + 0.3 * fs;
       const noteH = idxNote.length * noteLh + 0.8 * fs;
-      idxNote.forEach((l, i) => p.text(x + w / 2, y + h - (idxNote.length - i) * noteLh, l, 4.4, { align: 'center', base: 'top', italic: true }));
+      idxNote.forEach(({ l, o }, i) => p.text(x + w / 2, y + h - (idxNote.length - i) * noteLh, l, 4.4, { align: 'center', base: 'top', ...o }));
       const cell = Math.min((w - 2 * fs) / 3, (h - (cy - y) - 1 * fs - noteH) / 3);
       const gx = x + (w - cell * 3) / 2;
 
@@ -2606,7 +2622,7 @@ function makeNotesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       for (const n of standardNoteLines(ctx)) {
         if (n.translated && !prevTranslated) cy += 0.9 * fs;
         prevTranslated = n.translated;
-        const o = n.translated ? ({ light: true } as const) : ({ medium: true } as const);
+        const o = n.translated ? { light: true as const, ...trIt(ctx) } : { medium: true as const };
         for (const l of wrapText(n.s, PT * fs, w, o)) {
           if (cy + lh > y + h) return;
           p.text(x, cy, l, PT, { ...o, base: 'top' });
@@ -2687,7 +2703,7 @@ function makeGlossaryBlock(p: Painter, ctx: MarginaliaContext): MarginBlock | nu
     dropRank: 5,
     width: 50 * fs,
     draw: (x, y, w, h) => {
-      let cy = blockTitle(p, x, y, w, 'GLOSSARY', trSub(ctx, 'GLOSSAIRE'));
+      let cy = blockTitle(p, x, y, w, 'GLOSSARY', trSub(ctx, 'GLOSSAIRE'), !!ctx.config.milTranslatedItalic);
       // Annexe A « Glossary » : 6 pt, terme en medium, traduction en maigre, points de conduite
       const PT = S(6);
       const lh = PT * PT_TO_MM * fs + 0.45 * fs;
@@ -2734,7 +2750,7 @@ function makeBarcodeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
   const rn = referenceNumber(cfg.milSeries, sheetNumberOf(ctx));
   const nsnW = nsn ? code39Bars(nsn, BAR_X_MM).width : 0;
   const red = langTexts(ctx, 'CAUTION: VERIFY RED-LIGHT READABILITY', 'ATTENTION : VÉRIFIER LA LISIBILITÉ EN LUMIÈRE ROUGE');
-  const redW = Math.max(...red.map((r) => p.w(r.s, S(8), r.translated ? { medium: true } : { bold: true })));
+  const redW = Math.max(...red.map((r) => p.w(r.s, S(8), r.translated ? { medium: true, ...trIt(ctx) } : { bold: true })));
   return {
     id: 'barcode',
     dropRank: 2,
@@ -2753,7 +2769,7 @@ function makeBarcodeBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       let ry0 = Math.max(y, top - 2 * fs - redH);
       // Note lumière rouge (annexe A : 8 pt gras, Dk-Brown 1815 ; traduction en medium)
       for (const r of red) {
-        p.text(cx, ry0, r.s, S(8), { base: 'top', align: 'center', color: DK_BROWN, ...(r.translated ? { medium: true } : { bold: true }) });
+        p.text(cx, ry0, r.s, S(8), { base: 'top', align: 'center', color: DK_BROWN, ...(r.translated ? { medium: true, ...trIt(ctx) } : { bold: true }) });
         ry0 += S(8) * PT_TO_MM * fs + 0.5 * fs;
       }
 

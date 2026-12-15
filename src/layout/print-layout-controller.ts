@@ -100,6 +100,7 @@ export class PrintLayoutController {
     milEdition: '1-GRT',
     milNsn: '',
     milLanguage: 'en-fr',
+    milTranslatedItalic: true,
     milClassification: 'NON PROTÉGÉ',
     milContourInterval: 10,
     milVerticalDatum: 'NGF-IGN69',
@@ -643,6 +644,11 @@ export class PrintLayoutController {
       this.config.milLanguage = v === 'en' || v === 'fr' ? v : 'en-fr';
       this.renderOverlayCanvas();
     });
+    const chkIt = document.getElementById('mil-tr-italic') as HTMLInputElement | null;
+    chkIt?.addEventListener('change', () => {
+      this.config.milTranslatedItalic = chkIt.checked;
+      this.renderOverlayCanvas();
+    });
     bindText('mil-classification', (v) => (this.config.milClassification = v));
     bindText('mil-info-date', (v) => (this.config.milInfoDate = v));
     bindText('mil-vdatum', (v) => (this.config.milVerticalDatum = v));
@@ -778,6 +784,8 @@ export class PrintLayoutController {
     setVal('mil-edition', c.milEdition);
     setVal('mil-nsn', c.milNsn);
     setVal('mil-language', c.milLanguage);
+    const itBox = document.getElementById('mil-tr-italic') as HTMLInputElement | null;
+    if (itBox) itBox.checked = c.milTranslatedItalic;
     setVal('mil-classification', c.milClassification);
     setVal('mil-info-date', c.milInfoDate);
     setVal('mil-vdatum', c.milVerticalDatum);

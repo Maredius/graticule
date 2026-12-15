@@ -92,6 +92,8 @@ export interface PrintLayoutConfig {
   milNsn: string;
   /** Langues de l'habillage : anglais seul, anglais + français (arrangement B), français seul (non conforme). */
   milLanguage: 'en' | 'en-fr' | 'fr';
+  /** Traductions françaises en italique (écart à l'AC annexe A, qui les prévoit en romain). */
+  milTranslatedItalic: boolean;
   milClassification: string;
   /** Équidistance des courbes de niveau en mètres (0 = non renseignée). */
   milContourInterval: number;
