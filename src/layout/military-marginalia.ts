@@ -1239,14 +1239,16 @@ function legendMarker(text: string, national: boolean): LegendItem['draw'] {
 
 /**
  * Points cotés : le plus haut de la feuille (valeur réelle, AC § 3.5.1.4 ; annexe D : 10 pt
- * gras) puis un point courant (8 pt), alignés à droite de la case.
+ * gras) puis un point courant (8 pt, altitude moyenne de la feuille), alignés à droite.
  */
 function legendSpots(): LegendItem['draw'] {
   return (p, x, y, w, h, ctx) => {
-    const max = ctx.data?.elevation?.max;
+    const el = ctx.data?.elevation;
+    const real = el && Number.isFinite(el.max) && Number.isFinite(el.min);
+    // Point courant : une altitude moyenne de la feuille, toujours sous la plus haute.
     const parts = [
-      { v: Number.isFinite(max) ? String(Math.round(max as number)) : '0000', pt: 10, bold: true },
-      { v: '412', pt: 8, bold: false },
+      { v: real ? String(Math.round(el.max)) : '0000', pt: 10, bold: true },
+      { v: real ? String(Math.round((el.min + el.max) / 2)) : '210', pt: 8, bold: false },
     ];
     const pw = PICTOS.spot.w * p.fs;
     const gap = 0.6 * p.fs;
@@ -1257,6 +1259,47 @@ function legendSpots(): LegendItem['draw'] {
       p.text(cx + pw + gap, y + h / 2, q.v, q.pt, { base: 'middle', bold: q.bold });
       cx += widths[i] + 1.5 * p.fs;
     });
+  };
+}
+
+/**
+ * Pont routier (catalogue : tablier bordé de noir, traits d'extrémité obliques) sur une
+ * route d'une voie, au milieu de la case.
+ */
+function legendBridge(): LegendItem['draw'] {
+  return (p, x, y, w, h) => {
+    const cy = y + h / 2;
+    const bx0 = x + w * 0.3;
+    const bx1 = x + w * 0.7;
+    legendLine(p, x + w * 0.15, y, w * 0.7, h, 0.2, DTM50.cyan);
+    p.prims.push({ k: 'path', pts: [[x, cy], [x + w, cy]], stroke: DTM50.black, lw: 0.5 });
+    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.black, lw: 1.3 });
+    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.paper, lw: 0.7 });
+    p.prims.push({ k: 'path', pts: [[x, cy], [x + w, cy]], stroke: DTM50.brown, lw: 0.3 });
+    const half = 0.65;
+    for (const [ex, dir] of [[bx0, -1], [bx1, 1]] as const) {
+      for (const side of [-1, 1]) {
+        p.prims.push({
+          k: 'path',
+          pts: [[ex, cy + side * half], [ex + dir * 0.55, cy + side * (half + 0.55)]],
+          stroke: DTM50.black,
+          lw: 0.15,
+        });
+      }
+    }
+  };
+}
+
+/** Obstacle vertical écrit comme sur la carte : altitude du sommet, hauteur entre parenthèses. */
+function legendObstacleValues(): LegendItem['draw'] {
+  return (p, x, y, w, h, ctx) => {
+    const pw = PICTOS.obstruction.w * p.fs;
+    const txt = '430 (70)';
+    const tw = p.w(txt, 6);
+    const gap = 0.8 * p.fs;
+    const x0 = x + (w - pw - gap - tw) / 2;
+    legendPictos('obstruction')(p, x0, y, pw, h, ctx);
+    p.text(x0 + pw + gap, y + h / 2, txt, 6, { base: 'middle', color: DTM50.blue072 });
   };
 }
 
@@ -1295,6 +1338,7 @@ const DTM50_LEGEND: LegendSection[] = [
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [1.5, 0.5]),
         ),
       },
+      { label: 'Pont', en: 'Bridge: Road', maxScale: 150_000, draw: legendBridge() },
       { label: 'Numéros : nationale ; départementale', en: 'Route markers: National; Local', draw: legendSplit(legendMarker('N7', true), legendMarker('D21', false)) },
     ],
   },
@@ -1315,6 +1359,15 @@ const DTM50_LEGEND: LegendSection[] = [
             legendTicks(p, x, y, w, h, { spacing: w / 2, len: 1.5, lw: 0.15, color: DTM50.black, double: true });
           },
         ),
+      },
+      {
+        label: 'Gare',
+        en: 'Station',
+        draw: (p, x, y, w, h, ctx) => {
+          legendLine(p, x, y, w, h, 0.3, DTM50.black);
+          legendTicks(p, x, y, w, h, { spacing: w / 2, len: 1.5, lw: 0.15, color: DTM50.black });
+          legendPictos('station')(p, x, y, w, h, ctx);
+        },
       },
     ],
   },
@@ -1351,6 +1404,51 @@ const DTM50_LEGEND: LegendSection[] = [
       { label: 'Poste électrique ; réservoir', en: 'Power substation; Storage tank', draw: legendPictos('substation', 'tank') },
       { label: 'Monument ; abri', en: 'Monument; Hut', draw: legendPictos('monument', 'hut') },
       { label: 'Carrière, mine', en: 'Extraction mine', draw: legendPictos('mine') },
+      {
+        label: 'Ruines',
+        en: 'Ruins',
+        maxScale: 60_000,
+        draw: (p, x, y, w, h) => {
+          const bw = 3 * p.fs;
+          const bh = 2 * p.fs;
+          p.poly(
+            [[x + (w - bw) / 2, y + (h - bh) / 2], [x + (w + bw) / 2, y + (h - bh) / 2], [x + (w + bw) / 2, y + (h + bh) / 2], [x + (w - bw) / 2, y + (h + bh) / 2]],
+            { stroke: DTM50.black, lw: 0.1, dash: [1.0, 0.5] },
+          );
+        },
+      },
+      {
+        label: 'Barrage ; écluse',
+        en: 'Dam; Lock',
+        draw: legendSplit(
+          (p, x, y, w, h, ctx) => {
+            legendArea(DTM50.cyan31)(p, x, y + h * 0.15, w / 2, h * 0.7, ctx);
+            p.prims.push({ k: 'path', pts: [[x + w / 2, y + h * 0.1], [x + w / 2, y + h * 0.9]], stroke: DTM50.black, lw: 0.4 });
+            legendLine(p, x + w / 2, y, w / 2, h, 0.2, DTM50.cyan);
+          },
+          (p, x, y, w, h, ctx) => {
+            legendLine(p, x, y, w, h, 0.3, DTM50.cyan);
+            legendPictos('lock')(p, x, y, w, h, ctx);
+          },
+        ),
+      },
+      {
+        label: 'Mur ; conduite',
+        en: 'Wall; Pipeline',
+        maxScale: 60_000,
+        draw: legendSplit(
+          (p, x, y, w, h) => {
+            legendLine(p, x, y, w, h, 0.15, DTM50.black);
+            for (let t = 1.0; t < w; t += 2.0) {
+              p.prims.push({ k: 'path', pts: [[x + t - 0.225, y + h / 2], [x + t + 0.225, y + h / 2]], stroke: DTM50.black, lw: 0.35 });
+            }
+          },
+          (p, x, y, w, h) => {
+            legendLine(p, x, y, w, h, 0.2, DTM50.black);
+            p.circle(x + w / 2, y + h / 2, 0.35, { fill: DTM50.black, lw: 0 });
+          },
+        ),
+      },
     ],
   },
   {
@@ -1366,6 +1464,15 @@ const DTM50_LEGEND: LegendSection[] = [
           legendPictos('pylon')(p, x, y, w, h, ctx);
         },
       },
+      {
+        label: 'Ligne de distribution',
+        en: 'Communication/power distribution line',
+        maxScale: 110_000,
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.25, DTM50.blue072);
+          for (const t of [0.3, 0.7]) p.circle(x + w * t, y + h / 2, 0.275, { fill: DTM50.paper, stroke: DTM50.blue072, lw: 0.25 / p.fs });
+        },
+      },
     ],
   },
   {
@@ -1373,6 +1480,7 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'OBSTACLES VERTICAUX',
     items: [
       { label: 'Isolé ; groupe', en: 'Single; Group', draw: legendPictos('obstruction', 'obstructionMultiple') },
+      { label: 'Altitude du sommet ; (hauteur)', en: 'Top elevation; (Height above ground)', draw: legendObstacleValues() },
       { label: 'Éolienne : isolée ; groupe', en: 'Wind turbine VO: Single; Multiple', draw: legendPictos('windTurbineObstruction', 'windTurbineObstructionMultiple') },
     ],
   },
@@ -1422,6 +1530,17 @@ const DTM50_LEGEND: LegendSection[] = [
     items: [
       { label: 'Point coté : le plus haut ; courant', en: 'Spot elevation: Highest; Normal', maxScale: 110_000, draw: legendSpots() },
       { label: 'Point géodésique', en: 'Survey point: Geodetic', maxScale: 110_000, draw: legendPictos('geodetic') },
+      {
+        label: 'Digue',
+        en: 'Levee/Dyke',
+        maxScale: 75_000,
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.15, DTM50.brown);
+          for (let t = 0.75; t < w; t += 1.5) {
+            p.prims.push({ k: 'path', pts: [[x + t, y + h / 2 - 0.4], [x + t, y + h / 2 + 0.4]], stroke: DTM50.brown, lw: 0.15 });
+          }
+        },
+      },
     ],
   },
 ];

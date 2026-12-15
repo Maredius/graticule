@@ -335,6 +335,7 @@ type MarkKind =
   | 'elec'
   | 'cross'
   | 'dot'
+  | 'ring'
   | 'block'
   | 'image'
   | 'bridgeEnds';
@@ -495,6 +496,12 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
             }
             case 'dot':
               g.arc(x, y, half, 0, Math.PI * 2);
+              g.fill();
+              break;
+            case 'ring':
+              // Cercle ouvert (P00287) : intérieur couleur papier, la ligne ne le traverse pas.
+              g.arc(x, y, Math.max(0.5, half - lw / 2), 0, Math.PI * 2);
+              g.fillStyle = DTM50.paper;
               g.fill();
               break;
             case 'block':

@@ -1,6 +1,7 @@
-name: Build agri tiles (RPG, BD HAIE)
+name: Build agri tiles (RPG, BD HAIE, HTA)
 
-# Tuiles vectorielles des cultures (RPG) et des haies (BD HAIE) du simili DTM50, fabriquées avec
+# Tuiles vectorielles des cultures (RPG), des haies (BD HAIE) et des lignes électriques HTA
+# (open data Agence ORE / Enedis) du simili DTM50, fabriquées avec
 # tippecanoe et déposées dans le bucket du site, sous `tiles/` (préfixe que le déploiement ne
 # touche pas). À lancer à la main : le RPG paraît une fois par an, la BD HAIE plus rarement.
 # Sans ces fichiers, le site lit les mêmes données sur le WFS de la Géoplateforme.
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Jeu à fabriquer : rpg, haies, ou vide pour les deux"
+        description: "Jeu à fabriquer : rpg, haies, hta, ou vide pour tous"
         required: false
         default: ""
       zones:

@@ -16,6 +16,7 @@ import { annotatePopulationRanks, loadCommunePopulations, TOWN_TYPOS } from './d
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
+import { POWER_DISTRIBUTION_MAX_SCALE, createPowerDistributionStyleFunction } from './dtm50/power-lines.ts';
 import { agriTilesKnown, createAgriTileSource, probeAgriTiles, type AgriTileset } from './dtm50/agri-tiles.ts';
 import type { StyleFunction } from 'ol/style/Style.js';
 import LayerGroup from 'ol/layer/Group.js';
@@ -213,11 +214,12 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const buildingStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let cropStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let hedgeStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  let htaStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const report = () =>
     options.onTileProgress?.({
-      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested,
-      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled,
-      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed,
+      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested + htaStats.requested,
+      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled + htaStats.settled,
+      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed + htaStats.failed,
     });
 
   const mainSource = createDtm50Source({
@@ -348,6 +350,28 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     '#ffffff',
   );
   const [hedgeTiles, hedgeWfs] = agriLayers('haies', HEDGES_MAX_SCALE, hedgeStyle, () => createHedgeSource(onHedgeProgress), onHedgeProgress);
+  // Lignes électriques HTA (voir `dtm50/power-lines.ts`) : tuiles PMTiles seules, sans repli.
+  // Au-dessus des surfaces (végétation, eau) et des bâtiments, sous les routes.
+  const htaTiles = new VectorTileLayer({
+    source: createAgriTileSource('hta', {
+      sourceResolutionFactor: options.sourceResolutionFactor,
+      onProgress: exportMode
+        ? (stats: ExportTileStats) => {
+            htaStats = { ...stats };
+            report();
+          }
+        : undefined,
+    }),
+    declutter: true,
+    maxResolution: (POWER_DISTRIBUTION_MAX_SCALE / scaleDenominator(1)) * 1.0001,
+    preload: 0,
+    renderBuffer: 60,
+    visible: false,
+    style: createPowerDistributionStyleFunction(styleOptions),
+  });
+  const htaKnown = agriTilesKnown('hta');
+  if (htaKnown !== undefined) htaTiles.setVisible(htaKnown);
+  else void probeAgriTiles('hta').then((ok) => htaTiles.setVisible(ok));
   const layers = [
     cropTiles,
     cropWfs,
@@ -358,6 +382,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff')),
     mainLayer('mainBelow', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff')),
     buildingsLayer('buildings'),
+    htaTiles,
     mainLayer('mainAbove'),
     buildingsLayer('buildingSymbols'),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),
