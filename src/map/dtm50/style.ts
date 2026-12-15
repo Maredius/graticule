@@ -25,6 +25,7 @@ import type SimpleGeometry from 'ol/geom/SimpleGeometry.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
+import { isNarrowStrip } from './measure.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 import { COVERED_BY_SIA } from './obstacles.ts';
 import { POPULATION_RANK } from './communes.ts';
@@ -745,6 +746,18 @@ const SPORTS = new Set([
   'PISTE_SPORT_SURF',
   'NATATION_SURF',
   'SPORT_INDIF_SURF',
+]);
+
+/** Échelle jusqu'à laquelle les haies de la BD HAIE sont dessinées (voir `hedges.ts`). */
+const HEDGE_STRIP_MAX_SCALE = 110_000;
+/** Largeur moyenne (mm sur la carte) sous laquelle une bande boisée allongée est une haie (25 m au 1:50 000). */
+const HEDGE_STRIP_MAX_WIDTH_MM = 0.5;
+const FOREST_SYMBOS = new Set([
+  'ZONE_BOISEE',
+  'ZONE_FORET_FERMEE_FEUIL',
+  'ZONE_FORET_FERMEE_CONI',
+  'ZONE_FORET_FERMEE_MIXTE',
+  'ZONE_PEUPLERAIE',
 ]);
 
 const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
@@ -1740,6 +1753,17 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     if (layer === 'oro_ponc') return role === 'mainBelow' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
+    // Haies de la BD TOPO : le Plan IGN les verse dans ses zones boisées, en bandes étroites qui
+    // recouvraient les haies de la BD HAIE. Une haie est un objet Hedgerow (EA020), pas une
+    // forêt (EC015) : ces bandes ne sont pas dessinées là où les haies le sont.
+    if (
+      layer === 'ocs_vegetation_surf' &&
+      ctx.s <= HEDGE_STRIP_MAX_SCALE &&
+      FOREST_SYMBOS.has(symbo) &&
+      isNarrowStrip(feature, mm(HEDGE_STRIP_MAX_WIDTH_MM) * ctx.k * resolution)
+    ) {
+      return undefined;
+    }
     // Cotes des courbes maîtresses (§ 2.4.2.1.1, § 3.11) : sur la courbe, en brun, par séries
     // espacées de 100 à 150 mm.
     if (layer === 'oro_courbe' && role !== 'mainBelow' && isIndexContour(symbo, feature)) {
