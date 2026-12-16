@@ -50,22 +50,29 @@ export interface WfsCellSourceOptions {
   onProgress?: (stats: WfsLoadStats) => void;
   /** Nom des objets dans les messages. */
   label: string;
+  /**
+   * Côté des dalles (m de la projection de la vue), `CELL_SIZE_M` par défaut. Des dalles plus
+   * grandes pour les objets rares : moins de requêtes, donc moins de refus du service (429).
+   */
+  cellSizeM?: number;
 }
 
-/** Dalles carrées de `CELL_SIZE_M` couvrant l'emprise. */
-function cellStrategy(extent: Extent): Extent[] {
-  const out: Extent[] = [];
-  const x0 = Math.floor(extent[0] / CELL_SIZE_M);
-  const y0 = Math.floor(extent[1] / CELL_SIZE_M);
-  const x1 = Math.floor(extent[2] / CELL_SIZE_M);
-  const y1 = Math.floor(extent[3] / CELL_SIZE_M);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) return [];
-  for (let x = x0; x <= x1; x++) {
-    for (let y = y0; y <= y1; y++) {
-      out.push([x * CELL_SIZE_M, y * CELL_SIZE_M, (x + 1) * CELL_SIZE_M, (y + 1) * CELL_SIZE_M]);
+/** Stratégie de chargement : dalles carrées de `size` mètres couvrant l'emprise. */
+function cellStrategy(size: number): (extent: Extent) => Extent[] {
+  return (extent) => {
+    const out: Extent[] = [];
+    const x0 = Math.floor(extent[0] / size);
+    const y0 = Math.floor(extent[1] / size);
+    const x1 = Math.floor(extent[2] / size);
+    const y1 = Math.floor(extent[3] / size);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) return [];
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        out.push([x * size, y * size, (x + 1) * size, (y + 1) * size]);
+      }
     }
-  }
-  return out;
+    return out;
+  };
 }
 
 /** URL d'une page de la requête GetFeature (emprise en Web Mercator). */
@@ -93,7 +100,11 @@ export function wfsGetFeatureUrl(
   return `${GEOPF_WFS_URL}?${params.toString()}`;
 }
 
-async function fetchJson(url: string, attempts = 3): Promise<unknown> {
+/**
+ * Requête JSON avec nouveaux essais : erreur réseau, 5xx, ou 429 (le service limite le débit ;
+ * l'attente s'allonge à chaque essai, en suivant `Retry-After` s'il est donné).
+ */
+async function fetchJson(url: string, attempts = 5): Promise<unknown> {
   let lastError: unknown = null;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -101,10 +112,15 @@ async function fetchJson(url: string, attempts = 3): Promise<unknown> {
       if (response.ok) return await response.json();
       lastError = new Error(`HTTP ${response.status}`);
       if (response.status < 500 && response.status !== 429) break;
+      const retryAfter = Number(response.headers.get('Retry-After'));
+      if (i < attempts - 1 && retryAfter > 0) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(retryAfter, 10) * 1000));
+        continue;
+      }
     } catch (err) {
       lastError = err;
     }
-    await new Promise((resolve) => setTimeout(resolve, 600 * (i + 1)));
+    if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 800 * 2 ** i));
   }
   throw lastError;
 }
@@ -115,7 +131,7 @@ export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource
   const format = new GeoJSON();
   const source: VectorSource<Feature<Geometry>> = new VectorSource({
     attributions: options.attributions,
-    strategy: cellStrategy,
+    strategy: cellStrategy(options.cellSizeM ?? CELL_SIZE_M),
     loader: (extent, _resolution, projection: Projection, success, failure) => {
       stats.requested += 1;
       options.onProgress?.(stats);
