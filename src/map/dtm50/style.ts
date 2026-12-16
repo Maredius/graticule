@@ -266,11 +266,11 @@ function patternArea(ctx: Ctx, name: PatternName, zIndex: number): Style {
   return new Style({ zIndex, fill: new Fill({ color: getPattern(name, ctx.pr, ctx.k) }) });
 }
 
-function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stroke {
+export function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stroke {
   return new Stroke({ color, width: width(ctx, wMm), lineDash: dash(ctx, pattern), lineJoin: 'round' });
 }
 
-function picto(
+export function picto(
   ctx: Ctx,
   name: PictoName,
   zIndex: number = Z.point,
@@ -870,7 +870,7 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
  * Écriture descriptive d'un objet (annexe D, caractéristiques 1 et 5 : noir, 6 pt, casse normale),
  * à 0,5 mm à droite du point d'ancrage, pied de l'écriture sur son axe horizontal (LPO_036).
  */
-function descriptiveLabel(ctx: Ctx, text: string): Style {
+export function descriptiveLabel(ctx: Ctx, text: string): Style {
   return new Style({
     zIndex: LABEL_Z.other,
     text: new Text({
@@ -893,7 +893,7 @@ function withTunnelMouths(ctx: Ctx, styles: Style[] | null, level: string): Styl
 }
 
 /** Écriture descriptive centrée dans une emprise (LPO_037), mêmes caractères que ci-dessus. */
-function areaLabel(ctx: Ctx, text: string): Style {
+export function areaLabel(ctx: Ctx, text: string): Style {
   return new Style({
     zIndex: LABEL_Z.other,
     text: new Text({

@@ -1,0 +1,166 @@
+/**
+ * Objets du simili DTM50 absents des tuiles Plan IGN, lus directement dans la BD TOPO sur le
+ * service WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue.
+ *
+ * Ce sont des objets rares (au plus quelques centaines par feuille) : une requête filtrée par
+ * dalle suffit, sans tuiles à fabriquer. Si le service ne répond pas, la carte sort sans eux.
+ *
+ * - Héliports (aérodromes de nature « Héliport ») : PO_0064, contour L00210, « héliport ».
+ * - Piscicultures (zones d'activité « Aquaculture », hors pêcheries déjà dessinées depuis les
+ *   tuiles) : PO_0135, contour L00210, « pisciculture ».
+ * - Élevages (zones d'activité « Elevage ») : installation agricole (PO_7222), contour L00210,
+ *   « élevage ».
+ * - Usines de production d'eau potable : PO_1281 (Waterwork), contour L00210, « usine d'eau ».
+ * - Conduites forcées (tronçons hydrographiques « Conduit forcé ») : PO_1955, trait cyan de
+ *   0,3 mm (L00016), tireté quand la conduite est enterrée (PO_1954), « conduite forcée ».
+ * - Grottes et gouffres (détails orographiques) : PO_1745, symbole P00183. La BD TOPO ne
+ *   donne pas la pente : le symbole n'est pas orienté vers l'amont comme le veut le catalogue.
+ */
+
+import type Feature from 'ol/Feature.js';
+import type Geometry from 'ol/geom/Geometry.js';
+import Style, { type StyleFunction } from 'ol/style/Style.js';
+import type VectorSource from 'ol/source/Vector.js';
+import { DTM50 } from './palette.ts';
+import { areaLabel, descriptiveLabel, dtm50RenderContext, line, outline, picto, type Dtm50StyleOptions } from './style.ts';
+import { createWfsCellSource, type WfsLoadStats } from './wfs.ts';
+
+/** Crédit de la source. */
+export const BDTOPO_ATTRIBUTION = '© IGN — BD TOPO';
+
+/** Échelle au-delà de laquelle ces objets ne sont ni chargés ni dessinés. */
+export const BDTOPO_EXTRA_MAX_SCALE = 110_000;
+
+/** Attribut posé sur chaque objet lu : sa représentation. */
+const KIND = 'dtm50_bdtopo';
+
+type Kind = 'heliport' | 'fishFarm' | 'livestock' | 'waterwork' | 'penstock' | 'penstockBuried' | 'cave';
+
+interface Query {
+  typeName: string;
+  propertyNames: string[];
+  cqlFilter: string;
+  label: string;
+  kind: (f: Feature<Geometry>) => Kind | null;
+}
+
+const FACILITY_KIND: Record<string, Kind> = {
+  Aquaculture: 'fishFarm',
+  Elevage: 'livestock',
+  "Usine de production d'eau potable": 'waterwork',
+};
+
+const QUERIES: Query[] = [
+  {
+    typeName: 'BDTOPO_V3:aerodrome',
+    propertyNames: ['nature', 'geometrie'],
+    cqlFilter: "nature='Héliport'",
+    label: 'Héliports',
+    kind: () => 'heliport',
+  },
+  {
+    typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet',
+    propertyNames: ['nature', 'nature_detaillee', 'geometrie'],
+    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable')",
+    label: "Zones d'activité BD TOPO",
+    kind: (f) => (f.get('nature_detaillee') === 'Pêcherie' ? null : (FACILITY_KIND[String(f.get('nature'))] ?? null)),
+  },
+  {
+    typeName: 'BDTOPO_V3:troncon_hydrographique',
+    propertyNames: ['nature', 'position_par_rapport_au_sol', 'geometrie'],
+    cqlFilter: "nature='Conduit forcé'",
+    label: 'Conduites forcées',
+    kind: (f) => (Number(f.get('position_par_rapport_au_sol')) < 0 ? 'penstockBuried' : 'penstock'),
+  },
+  {
+    typeName: 'BDTOPO_V3:detail_orographique',
+    propertyNames: ['nature', 'geometrie'],
+    cqlFilter: "nature IN ('Grotte','Gouffre')",
+    label: 'Grottes',
+    kind: () => 'cave',
+  },
+];
+
+/** Sources WFS des objets BD TOPO, une par requête (chargées par dalles, voir `wfs.ts`). */
+export function createBdtopoSources(onProgress?: (stats: WfsLoadStats) => void): VectorSource<Feature<Geometry>>[] {
+  const all: WfsLoadStats[] = QUERIES.map(() => ({ requested: 0, settled: 0, failed: 0 }));
+  const report = () =>
+    onProgress?.({
+      requested: all.reduce((a, s) => a + s.requested, 0),
+      settled: all.reduce((a, s) => a + s.settled, 0),
+      failed: all.reduce((a, s) => a + s.failed, 0),
+    });
+  return QUERIES.map((q, i) =>
+    createWfsCellSource({
+      typeName: q.typeName,
+      propertyNames: q.propertyNames,
+      cqlFilter: q.cqlFilter,
+      attributions: BDTOPO_ATTRIBUTION,
+      label: q.label,
+      onProgress: onProgress
+        ? (stats) => {
+            all[i] = { ...stats };
+            report();
+          }
+        : undefined,
+      accept: (f) => {
+        const kind = q.kind(f);
+        if (!kind) return false;
+        f.set(KIND, kind, true);
+        return true;
+      },
+    }),
+  );
+}
+
+const FACILITY_TEXT: Partial<Record<Kind, string>> = {
+  heliport: 'héliport',
+  fishFarm: 'pisciculture',
+  livestock: 'élevage',
+  waterwork: "usine d'eau",
+};
+
+/** Fonction de style des objets BD TOPO. */
+export function createBdtopoStyleFunction(
+  options: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
+): StyleFunction {
+  let cacheKey = '';
+  const cache = new Map<Kind, Style[] | null>();
+  const build = (ctx: ReturnType<typeof dtm50RenderContext>, kind: Kind): Style[] | null => {
+    const s = ctx.s;
+    const text = FACILITY_TEXT[kind];
+    if (text) {
+      // SO_0022 : contour tireté L00210 (noir 0,1 mm), écriture de nature centrée.
+      if (s > 60_000) return null;
+      return [
+        new Style({ zIndex: 1, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) }),
+        areaLabel(ctx, text),
+      ];
+    }
+    if (kind === 'penstock' || kind === 'penstockBuried') {
+      if (s > 110_000) return null;
+      const out = [line(ctx, DTM50.cyan, 0.3, 1, kind === 'penstockBuried' ? [1.0, 0.5] : undefined)];
+      if (s <= 60_000) out.push(descriptiveLabel(ctx, 'conduite forcée'));
+      return out;
+    }
+    if (kind === 'cave') return s <= 75_000 ? [picto(ctx, 'cave', 2)] : null;
+    return null;
+  };
+  return (feature, resolution) => {
+    const ctx = dtm50RenderContext(options, resolution);
+    if (ctx.s > BDTOPO_EXTRA_MAX_SCALE) return undefined;
+    const key = `${ctx.k}|${ctx.pr}|${ctx.s}`;
+    if (key !== cacheKey) {
+      cacheKey = key;
+      cache.clear();
+    }
+    const kind = feature.get(KIND) as Kind | undefined;
+    if (!kind) return undefined;
+    let styles = cache.get(kind);
+    if (styles === undefined) {
+      styles = build(ctx, kind);
+      cache.set(kind, styles);
+    }
+    return styles ?? undefined;
+  };
+}
