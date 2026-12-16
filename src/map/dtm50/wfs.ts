@@ -38,6 +38,11 @@ export interface WfsCellSourceOptions {
   typeName: string;
   /** Attributs demandés, géométrie comprise. */
   propertyNames: string[];
+  /**
+   * Filtre CQL ajouté à l'emprise (`BBOX(geometrie, …) AND (filtre)`) : le service refuse
+   * `BBOX` et `CQL_FILTER` ensemble.
+   */
+  cqlFilter?: string;
   attributions: string;
   /** Garde ou écarte un objet lu (et peut l'annoter) ; tous gardés par défaut. */
   accept?: (feature: Feature<Geometry>) => boolean;
@@ -64,7 +69,14 @@ function cellStrategy(extent: Extent): Extent[] {
 }
 
 /** URL d'une page de la requête GetFeature (emprise en Web Mercator). */
-export function wfsGetFeatureUrl(typeName: string, propertyNames: string[], bbox3857: Extent, startIndex: number): string {
+export function wfsGetFeatureUrl(
+  typeName: string,
+  propertyNames: string[],
+  bbox3857: Extent,
+  startIndex: number,
+  cqlFilter?: string,
+): string {
+  const box = bbox3857.map((v) => v.toFixed(1)).join(',');
   const params = new URLSearchParams({
     SERVICE: 'WFS',
     VERSION: '2.0.0',
@@ -72,11 +84,12 @@ export function wfsGetFeatureUrl(typeName: string, propertyNames: string[], bbox
     TYPENAMES: typeName,
     OUTPUTFORMAT: 'application/json',
     SRSNAME: 'EPSG:3857',
-    BBOX: `${bbox3857.map((v) => v.toFixed(1)).join(',')},EPSG:3857`,
     PROPERTYNAME: propertyNames.join(','),
     COUNT: String(WFS_PAGE_SIZE),
     STARTINDEX: String(startIndex),
   });
+  if (cqlFilter) params.set('CQL_FILTER', `BBOX(geometrie,${box},'EPSG:3857') AND (${cqlFilter})`);
+  else params.set('BBOX', `${box},EPSG:3857`);
   return `${GEOPF_WFS_URL}?${params.toString()}`;
 }
 
@@ -111,7 +124,7 @@ export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource
         const loaded: Feature<Geometry>[] = [];
         try {
           for (let start = 0; ; start += WFS_PAGE_SIZE) {
-            const json = await fetchJson(wfsGetFeatureUrl(options.typeName, options.propertyNames, bbox, start));
+            const json = await fetchJson(wfsGetFeatureUrl(options.typeName, options.propertyNames, bbox, start, options.cqlFilter));
             const features = format.readFeatures(json, {
               dataProjection: 'EPSG:3857',
               featureProjection: projection,

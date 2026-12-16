@@ -10,6 +10,7 @@ import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
 import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
+import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
 import { annotateBridges, annotateBuildings, annotateStreets, annotateTownZones } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { annotatePopulationRanks, loadCommunePopulations, TOWN_TYPOS } from './dtm50/communes.ts';
@@ -216,11 +217,12 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   let cropStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let hedgeStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let htaStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  let bdtopoStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const report = () =>
     options.onTileProgress?.({
-      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested + htaStats.requested,
-      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled + htaStats.settled,
-      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed + htaStats.failed,
+      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested + htaStats.requested + bdtopoStats.requested,
+      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled + htaStats.settled + bdtopoStats.settled,
+      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed + htaStats.failed + bdtopoStats.failed,
     });
 
   const mainSource = createDtm50Source({
@@ -285,7 +287,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
   // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
   // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond, et haies de la BD
-  // HAIE (voir `dtm50/hedges.ts`) au-dessus des bois, sous l'eau ; haies et lignes HTA sont effacées des zones bâties (SPO_052).
+  // HAIE (voir `dtm50/hedges.ts`) au-dessus des bois, sous l'eau ; haies et lignes HTA sont effacées des zones bâties (SPO_052), les haies aussi des routes et chemins (SPO_025, SPO_055).
   // Chacune a deux sources : les tuiles PMTiles servies avec le site (voir `dtm50/agri-tiles.ts`)
   // et, à défaut, le WFS de la Géoplateforme. Une seule des deux couches est visible.
   const styleOptions = { pixelRatio, scaleDenominator, loupe: options.loupe };
@@ -385,11 +387,34 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const htaKnown = agriTilesKnown('hta');
   if (htaKnown !== undefined) htaTiles.setVisible(htaKnown);
   else void probeAgriTiles('hta').then((ok) => htaTiles.setVisible(ok));
+  // Objets rares de la BD TOPO absents des tuiles (héliports, piscicultures, conduites forcées,
+  // grottes…), lus sur le WFS à l'emprise de la vue (voir `dtm50/bdtopo.ts`).
+  const bdtopoStyle = createBdtopoStyleFunction(styleOptions);
+  const bdtopoLayers = createBdtopoSources(
+    exportMode
+      ? (stats) => {
+          bdtopoStats = { ...stats };
+          report();
+        }
+      : undefined,
+  ).map(
+    (source) =>
+      new VectorLayer<VectorSource<Feature<Geometry>>>({
+        source,
+        declutter: true,
+        maxResolution: (BDTOPO_EXTRA_MAX_SCALE / scaleDenominator(1)) * 1.0001,
+        renderBuffer: 60,
+        updateWhileInteracting: false,
+        style: bdtopoStyle,
+      }),
+  );
   // Zones bâties (dessinées par l'une ou l'autre couche selon l'échelle) : haies et lignes HTA
   // y sont supprimées (SPO_052, voir `dtm50/bua-mask.ts`).
   const zonesLayer = buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff'));
   const surfacesLayer = mainLayer('mainSurfaces', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff'));
-  maskBuiltUpAreas([hedgeTiles, hedgeWfs, htaTiles], () => [zonesLayer, surfacesLayer]);
+  maskBuiltUpAreas([hedgeTiles, hedgeWfs], { sources: () => [zonesLayer, surfacesLayer], transport: styleOptions });
+  // Lignes aériennes : pas masquées par les routes (SPO_025 exclut les objets aériens).
+  maskBuiltUpAreas([htaTiles], { sources: () => [zonesLayer, surfacesLayer] });
   const layers = [
     cropTiles,
     cropWfs,
@@ -403,6 +428,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     mainLayer('mainBelow'),
     buildingsLayer('buildings'),
     htaTiles,
+    ...bdtopoLayers,
     mainLayer('mainAbove'),
     buildingsLayer('buildingSymbols'),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),

@@ -266,11 +266,11 @@ function patternArea(ctx: Ctx, name: PatternName, zIndex: number): Style {
   return new Style({ zIndex, fill: new Fill({ color: getPattern(name, ctx.pr, ctx.k) }) });
 }
 
-function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stroke {
+export function outline(ctx: Ctx, color: string, wMm: number, pattern?: number[]): Stroke {
   return new Stroke({ color, width: width(ctx, wMm), lineDash: dash(ctx, pattern), lineJoin: 'round' });
 }
 
-function picto(
+export function picto(
   ctx: Ctx,
   name: PictoName,
   zIndex: number = Z.point,
@@ -345,7 +345,8 @@ type MarkKind =
   | 'ring'
   | 'block'
   | 'image'
-  | 'bridgeEnds';
+  | 'bridgeEnds'
+  | 'tunnelEnds';
 
 export interface MarkSpec {
   kind: MarkKind;
@@ -360,7 +361,7 @@ export interface MarkSpec {
   lw: number;
   /** `image` : pictogramme posé le long de la ligne, non tourné. */
   picto?: PictoName;
-  /** `bridgeEnds` : demi-largeur du tablier, jusqu'à l'axe des traits extérieurs (mm). */
+  /** `bridgeEnds`, `tunnelEnds` : demi-largeur du tablier ou de la tête de tunnel (mm). */
   halfWidth?: number;
 }
 
@@ -399,6 +400,35 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
     g.lineWidth = lw;
     g.lineCap = 'butt';
     const lines = polylines(coords);
+    if (spec.kind === 'tunnelEnds') {
+      // Tête de tunnel (PO_2419, P00073) : base perpendiculaire à l'extrémité du tunnel,
+      // ailes à 45° tournées vers la voie à l'air libre.
+      const hw = (spec.halfWidth ?? 0.8) * f;
+      const len = spec.length * f;
+      const info = state.feature?.get(BRIDGE_INFO) as BridgeInfo | undefined;
+      lines.forEach((pts, part) => {
+        if (pts.length < 2) return;
+        if (info && (info.length[part] ?? Infinity) < MIN_BRIDGE_LENGTH_M) return;
+        const ends: [number[], number[]][] = [];
+        if (!info || info.free[2 * part] !== false) ends.push([pts[0], pts[1]]);
+        if (!info || info.free[2 * part + 1] !== false) ends.push([pts[pts.length - 1], pts[pts.length - 2]]);
+        for (const [p, q] of ends) {
+          const d = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
+          const ux = (p[0] - q[0]) / d;
+          const uy = (p[1] - q[1]) / d;
+          const nx = -uy;
+          const ny = ux;
+          g.beginPath();
+          g.moveTo(p[0] - nx * hw + (ux - nx) * len * Math.SQRT1_2, p[1] - ny * hw + (uy - ny) * len * Math.SQRT1_2);
+          g.lineTo(p[0] - nx * hw, p[1] - ny * hw);
+          g.lineTo(p[0] + nx * hw, p[1] + ny * hw);
+          g.lineTo(p[0] + nx * hw + (ux + nx) * len * Math.SQRT1_2, p[1] + ny * hw + (uy + ny) * len * Math.SQRT1_2);
+          g.stroke();
+        }
+      });
+      g.restore();
+      return;
+    }
     if (spec.kind === 'bridgeEnds') {
       // Quatre traits de 0,75 mm à 45° vers l'extérieur, aux extrémités du tablier (PO_2376).
       const hw = (spec.halfWidth ?? 0.5) * f;
@@ -673,6 +703,27 @@ function pathStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
   return [line(ctx, DTM50.black, wMm, Z.roadCasing - 1, pattern)];
 }
 
+/**
+ * Largeur (mm) du symbole d'une voie de surface ou sur pont dessinée à l'échelle `s`, sinon
+ * `null` (voie en tunnel, non dessinée). Sert à effacer les haies qui empiètent sur les routes
+ * et les chemins (SPO_025, SPO_055), voir `bua-mask.ts`.
+ */
+export function transportSymbolWidthMm(layer: string, symbo: string, s: number): number | null {
+  const { base, level } = splitLevel(symbo);
+  if (level === 'tunnel' || layer.endsWith('_sou')) return null;
+  if (layer === 'routier_route' || layer === 'routier_route_sup') {
+    const rc = roadClass(base);
+    return rc && s <= rc.def.maxScale ? rc.def.casing : null;
+  }
+  if (layer === 'routier_chemin' || layer === 'routier_chemin_sup') {
+    if (s > 110_000) return null;
+    if (base === 'CHEMIN') return 0.25;
+    if (base === 'SENTIER' || base === 'PISTE_CYCLABLE' || base === 'VOIE_VERTE') return 0.2;
+    if (base === 'RUE_PIETONNE') return ROADS.fair.casing;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Voies ferrées (PO_2053, PO_2050, PO_2054, PO_2011, PO_7172, PO_2003, PO_1994…)
 // ---------------------------------------------------------------------------------------------
@@ -813,6 +864,60 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   PEAGE_PONC: { picto: 'checkpoint', maxScale: 150_000 },
   // Stèle : monument commémoratif (PO_0985, P00136).
   STELE: { picto: 'monument', maxScale: 60_000 },
+};
+
+/**
+ * Écriture descriptive d'un objet (annexe D, caractéristiques 1 et 5 : noir, 6 pt, casse normale),
+ * à 0,5 mm à droite du point d'ancrage, pied de l'écriture sur son axe horizontal (LPO_036).
+ */
+export function descriptiveLabel(ctx: Ctx, text: string): Style {
+  return new Style({
+    zIndex: LABEL_Z.other,
+    text: new Text({
+      text,
+      font: `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`,
+      fill: new Fill({ color: DTM50.black }),
+      stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
+      textAlign: 'left',
+      textBaseline: 'bottom',
+      offsetX: mm(0.5) * ctx.k,
+      placement: 'point',
+    }),
+  });
+}
+
+/** Ajoute les têtes de tunnel (PO_2419) aux voies souterraines, jusqu'au 1:110 000. */
+function withTunnelMouths(ctx: Ctx, styles: Style[] | null, level: string): Style[] | null {
+  if (!styles || level !== 'tunnel' || ctx.s > 110_000) return styles;
+  return [...styles, marks(ctx, { kind: 'tunnelEnds', color: DTM50.black, spacing: 1, length: 0.5, lw: 0.2, halfWidth: 0.8 }, Z.bridge)];
+}
+
+/** Écriture descriptive centrée dans une emprise (LPO_037), mêmes caractères que ci-dessus. */
+export function areaLabel(ctx: Ctx, text: string): Style {
+  return new Style({
+    zIndex: LABEL_Z.other,
+    text: new Text({
+      text,
+      font: `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`,
+      fill: new Fill({ color: DTM50.black }),
+      stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
+      placement: 'point',
+      overflow: true,
+    }),
+  });
+}
+
+/**
+ * Installations dessinées par leur emprise (symbole SO_0022 : contour tireté L00210) et une
+ * écriture de nature (LO_0198, LO_0210, LO_0683, LO_0712, LO_0019, LO_0900).
+ */
+const FACILITY_LABELS: Record<string, string> = {
+  Déchèterie: 'déchèterie',
+  "Station d'épuration": "station d'épuration",
+  'Aire de repos ou de service': 'aire de repos',
+  'Parc de loisirs': 'parc de loisirs',
+  'Parc zoologique': 'zoo',
+  'Centrale électrique': 'centrale électrique',
 };
 
 /** Styles géométriques (hors textes) d'un objet, ou `null` s'il n'est pas représenté. */
@@ -978,7 +1083,7 @@ function geometryStyles(
       const { base, level } = splitLevel(symbo);
       const rc = roadClass(base);
       if (!rc || s > rc.def.maxScale) return null;
-      return roadStyles(ctx, rc.def, rc.constr, level);
+      return withTunnelMouths(ctx, roadStyles(ctx, rc.def, rc.constr, level), level);
     }
 
     case 'routier_chemin':
@@ -986,7 +1091,7 @@ function geometryStyles(
     case 'routier_chemin_sup': {
       if (!isLine || s > 110_000) return null;
       const { base, level } = splitLevel(symbo);
-      return pathStyles(ctx, base, level);
+      return withTunnelMouths(ctx, pathStyles(ctx, base, level), level);
     }
 
     case 'routier_liaison':
@@ -996,6 +1101,8 @@ function geometryStyles(
       if (symbo.startsWith('BAC') || symbo === 'LIAISON_MARITIME') {
         return s <= 400_000 ? [line(ctx, DTM50.black, 0.2, Z.network, [1.0, 0.5])] : null;
       }
+      // Gué (PO_2133) : pas de symbole, écriture LO_0376 « Ford » (« gué »), caractéristique 5.
+      if (symbo === 'GUE_ROUTE' || symbo === 'GUE_CHEMIN') return s <= 75_000 ? [descriptiveLabel(ctx, 'gué')] : null;
       return null;
 
     case 'ferre':
@@ -1004,7 +1111,7 @@ function geometryStyles(
       if (!isLine) return null;
       const { base, level } = splitLevel(symbo);
       if (s > railMaxScale(base)) return null;
-      return railStyles(ctx, base, level);
+      return withTunnelMouths(ctx, railStyles(ctx, base, level), level);
     }
 
     case 'bati_surf': {
@@ -1051,6 +1158,12 @@ function geometryStyles(
       }
       if (symbo === 'PISTE_DUR') return [area(DTM50.blue072, Z.runway)];
       if (symbo === 'PISTE_HERBE') return [area(DTM50.blue072_42, Z.runway)];
+      // Pêcherie en surface : contour L00013 et écriture, comme la pêcherie linéaire (PO_1686).
+      if (symbo === 'PECHERIE_SURF') {
+        return s <= 60_000
+          ? [new Style({ zIndex: Z.network, stroke: outline(ctx, DTM50.black, 0.4) }), descriptiveLabel(ctx, 'pêcherie')]
+          : null;
+      }
       if (symbo === 'ECLUSE_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.25) })];
       return null;
     }
@@ -1077,6 +1190,7 @@ function geometryStyles(
         ];
       }
       if (nature === 'Carrière') return [...dashed([1.0, 0.5]), picto(ctx, 'mine', Z.point, true)];
+      if (nature in FACILITY_LABELS) return [...dashed([1.0, 0.5]), areaLabel(ctx, FACILITY_LABELS[nature])];
       if (['Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
       if (['Stade', 'Golf', 'Hippodrome'].includes(nature)) {
         return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
@@ -1087,7 +1201,9 @@ function geometryStyles(
     case 'bati_lin': {
       if (!isLine) return null;
       switch (symbo) {
+        // Mur de soutènement : pas d'objet propre au catalogue, représenté en mur (PO_0904).
         case 'MUR':
+        case 'MUR_SOUTENEMENT':
           return s <= 60_000
             ? [
                 line(ctx, DTM50.black, 0.15, Z.network),
@@ -1121,6 +1237,9 @@ function geometryStyles(
             : null;
         case 'QUAI':
           return s <= 150_000 ? [line(ctx, DTM50.black, 0.2, Z.network)] : null;
+        // Pêcherie (Fish Weir, PO_1686) : L00013, trait noir de 0,4 mm ; écriture LO_0365.
+        case 'PECHERIE_LIN':
+          return s <= 60_000 ? [line(ctx, DTM50.black, 0.4, Z.network), descriptiveLabel(ctx, 'pêcherie')] : null;
         case 'BARRAGE_LIN':
           return s <= 400_000 ? [line(ctx, DTM50.black, 0.4, Z.network)] : null;
         case 'RUINE_LIN':
@@ -1516,9 +1635,20 @@ function labelStyle(
       offsetY = -offsetX;
     }
   }
+  // Col (PO_1751) : symbole P00029 sur le point, nom à droite (LPO_036). Les tuiles ne donnent
+  // pas l'axe de la route : le symbole reste droit, ouvertures vers le haut et le bas.
+  let image: Icon | undefined;
+  if (layer === 'toponyme_oro_ponc' && typo.startsWith('ORO_COL') && ctx.s <= 110_000) {
+    const { canvas, anchor } = getPicto('pass', ctx.pr, ctx.k);
+    image = new Icon({ img: canvas, scale: 1 / ctx.pr, anchor });
+    textAlign = 'left';
+    textBaseline = 'bottom';
+    offsetX = mm(2.0) * ctx.k;
+  }
   return new Style({
     zIndex: def.z ?? LABEL_Z.other,
     geometry,
+    image,
     text: new Text({
       text,
       font: fontFor(def, ctx),
