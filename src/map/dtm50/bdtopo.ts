@@ -3,7 +3,7 @@
  * service WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue.
  *
  * Ce sont des objets rares (au plus quelques centaines par feuille) : une requête filtrée par
- * dalle suffit, sans tuiles à fabriquer. Si le service ne répond pas, la carte sort sans eux.
+ * dalle de 16 km suffit, sans tuiles à fabriquer. Si le service ne répond pas, la carte sort sans eux.
  *
  * - Héliports (aérodromes de nature « Héliport ») : PO_0064, contour L00210, « héliport ».
  * - Piscicultures (zones d'activité « Aquaculture », hors pêcheries déjà dessinées depuis les
@@ -95,6 +95,9 @@ export function createBdtopoSources(onProgress?: (stats: WfsLoadStats) => void):
       typeName: q.typeName,
       propertyNames: q.propertyNames,
       cqlFilter: q.cqlFilter,
+      // Objets rares : dalles de 16 km, soit une douzaine de requêtes par couche et par feuille
+      // au lieu de 70 (les dalles de 4 km valaient au service des refus 429 à l'export).
+      cellSizeM: 16_384,
       attributions: BDTOPO_ATTRIBUTION,
       label: q.label,
       onProgress: onProgress

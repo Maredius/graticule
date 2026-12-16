@@ -70,7 +70,7 @@ Autres objets lus dans les tuiles Plan IGN :
 | Col (DB150, PO_1751) | symbole P00029 au point du nom, nom à droite | noms `ORO_COL_*` |
 | Installations (SO_0022) : déchèterie, station d'épuration, aire de repos, parc de loisirs, zoo, centrale électrique | contour tireté noir L00210, écriture de nature centrée, jusqu'au 1:60 000 | `bati_zai`, d'après `nature` |
 
-Objets rares absents des tuiles : quelques objets de la BD TOPO ne passent pas dans les tuiles du Plan IGN. Ils sont lus directement sur le WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue, par dalles de 4 km, avec un filtre CQL (`CQL_FILTER=BBOX(geometrie, …) AND (…)`, le service refusant `BBOX` et `CQL_FILTER` ensemble). Ils ne sont que quelques centaines par feuille au plus : pas de tuiles à fabriquer, et la donnée est toujours celle du jour. Si le service ne répond pas, la feuille sort sans eux.
+Objets rares absents des tuiles : quelques objets de la BD TOPO ne passent pas dans les tuiles du Plan IGN. Ils sont lus directement sur le WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue, par dalles de 16 km, avec un filtre CQL (`CQL_FILTER=BBOX(geometrie, …) AND (…)`, le service refusant `BBOX` et `CQL_FILTER` ensemble). Ils ne sont que quelques centaines par feuille au plus : pas de tuiles à fabriquer, et la donnée est toujours celle du jour. Si le service ne répond pas, la feuille sort sans eux.
 
 | Objet DTM50 | Représentation | BD TOPO |
 | --- | --- | --- |
