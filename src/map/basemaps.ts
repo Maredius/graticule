@@ -285,7 +285,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
   // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
   // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond, et haies de la BD
-  // HAIE (voir `dtm50/hedges.ts`) au-dessus des bois, sous l'eau ; haies et lignes HTA sont effacées des zones bâties (SPO_052).
+  // HAIE (voir `dtm50/hedges.ts`) au-dessus des bois, sous l'eau ; haies et lignes HTA sont effacées des zones bâties (SPO_052), les haies aussi des routes et chemins (SPO_025, SPO_055).
   // Chacune a deux sources : les tuiles PMTiles servies avec le site (voir `dtm50/agri-tiles.ts`)
   // et, à défaut, le WFS de la Géoplateforme. Une seule des deux couches est visible.
   const styleOptions = { pixelRatio, scaleDenominator, loupe: options.loupe };
@@ -389,7 +389,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // y sont supprimées (SPO_052, voir `dtm50/bua-mask.ts`).
   const zonesLayer = buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff'));
   const surfacesLayer = mainLayer('mainSurfaces', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff'));
-  maskBuiltUpAreas([hedgeTiles, hedgeWfs, htaTiles], () => [zonesLayer, surfacesLayer]);
+  maskBuiltUpAreas([hedgeTiles, hedgeWfs], { sources: () => [zonesLayer, surfacesLayer], transport: styleOptions });
+  // Lignes aériennes : pas masquées par les routes (SPO_025 exclut les objets aériens).
+  maskBuiltUpAreas([htaTiles], { sources: () => [zonesLayer, surfacesLayer] });
   const layers = [
     cropTiles,
     cropWfs,

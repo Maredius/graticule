@@ -673,6 +673,27 @@ function pathStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
   return [line(ctx, DTM50.black, wMm, Z.roadCasing - 1, pattern)];
 }
 
+/**
+ * Largeur (mm) du symbole d'une voie de surface ou sur pont dessinée à l'échelle `s`, sinon
+ * `null` (voie en tunnel, non dessinée). Sert à effacer les haies qui empiètent sur les routes
+ * et les chemins (SPO_025, SPO_055), voir `bua-mask.ts`.
+ */
+export function transportSymbolWidthMm(layer: string, symbo: string, s: number): number | null {
+  const { base, level } = splitLevel(symbo);
+  if (level === 'tunnel' || layer.endsWith('_sou')) return null;
+  if (layer === 'routier_route' || layer === 'routier_route_sup') {
+    const rc = roadClass(base);
+    return rc && s <= rc.def.maxScale ? rc.def.casing : null;
+  }
+  if (layer === 'routier_chemin' || layer === 'routier_chemin_sup') {
+    if (s > 110_000) return null;
+    if (base === 'CHEMIN') return 0.25;
+    if (base === 'SENTIER' || base === 'PISTE_CYCLABLE' || base === 'VOIE_VERTE') return 0.2;
+    if (base === 'RUE_PIETONNE') return ROADS.fair.casing;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Voies ferrées (PO_2053, PO_2050, PO_2054, PO_2011, PO_7172, PO_2003, PO_1994…)
 // ---------------------------------------------------------------------------------------------

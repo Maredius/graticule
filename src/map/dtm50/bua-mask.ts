@@ -7,28 +7,48 @@ import type Geometry from 'ol/geom/Geometry.js';
 import { transformExtent, type ProjectionLike } from 'ol/proj.js';
 import { getVectorContext } from 'ol/render.js';
 import { intersects, type Extent } from 'ol/extent.js';
-import { Fill, Style } from 'ol/style.js';
+import { Fill, Stroke, Style } from 'ol/style.js';
+import { mm } from './palette.ts';
+import { dtm50RenderContext, transportSymbolWidthMm, type Dtm50StyleOptions } from './style.ts';
 
 /**
- * Suppression en zone bâtie (PC DTM50, règle SPO_052) des haies (PO_0146) et des lignes de
- * distribution (PO_7033), qui viennent d'autres sources que le Plan IGN.
+ * Masques des couches venues d'autres sources que le Plan IGN (haies PO_0146, lignes de
+ * distribution PO_7033), d'après les tuiles Plan IGN dessinées dans la même image :
  *
- * Après le rendu de la couche, les zones bâties du Plan IGN (`bati_zone_surf`) des tuiles
- * dessinées dans la même image sont effacées de son canevas (`destination-out`). La couche doit
- * avoir son propre canevas : une classe CSS distincte (`BUA_MASKED_CLASS`) empêche OpenLayers
- * de le partager avec la couche précédente, qui serait effacée elle aussi.
+ * - zones bâties (`bati_zone_surf`) : ni haie ni ligne de distribution (SPO_052) ;
+ * - routes et chemins, pour les haies seulement : une haie ne doit pas empiéter sur une voie
+ *   (SPO_025, SPO_055). La bande effacée couvre le symbole de la voie et 0,25 mm de chaque côté,
+ *   soit la demi-largeur des traits de la haie : une haie qui longe la route à quelques mètres
+ *   ne déborde plus de part et d'autre du symbole routier.
+ *
+ * Après le rendu de la couche, ces formes sont effacées de son canevas (`destination-out`). La
+ * couche doit avoir son propre canevas : une classe CSS distincte (`BUA_MASKED_CLASS`) empêche
+ * OpenLayers de le partager avec la couche précédente, qui serait effacée elle aussi.
  */
 export const BUA_MASKED_CLASS = 'ol-layer dtm50-bua-masked';
 
-const MASK_STYLE = new Style({ fill: new Fill({ color: '#000000' }) });
+/** Marge (mm) de part et d'autre du symbole d'une voie, effacée des haies. */
+const TRANSPORT_MARGIN_MM = 0.25;
+
+const FILL_STYLE = new Style({ fill: new Fill({ color: '#000000' }) });
+const strokeStyles = new Map<number, Style>();
+function strokeStyle(widthPx: number): Style {
+  const key = Math.round(widthPx * 4) / 4;
+  let st = strokeStyles.get(key);
+  if (!st) {
+    st = new Style({ stroke: new Stroke({ color: '#000000', width: key, lineCap: 'butt', lineJoin: 'round' }) });
+    strokeStyles.set(key, st);
+  }
+  return st;
+}
 
 /**
- * Zones bâties des tuiles dessinées par la couche à la dernière image. `getFeaturesInExtent`
- * ne convient pas : il ne lit que le niveau de la grille par défaut, alors que les sources du
- * fond choisissent leur niveau elles-mêmes (`zDirection`).
+ * Objets des tuiles dessinées par la couche à la dernière image. `getFeaturesInExtent` ne
+ * convient pas : il ne lit que le niveau de la grille par défaut, alors que les sources du fond
+ * choisissent leur niveau elles-mêmes (`zDirection`). Tuiles en Web Mercator, quelle que soit la
+ * projection de la vue.
  */
-function renderedBuiltUpAreas(layer: VectorTileLayer, extent: Extent): RenderFeature[] {
-  // Tuiles lues dans leur projection (Web Mercator), quelle que soit celle de la vue.
+function renderedFeatures(layer: VectorTileLayer, extent: Extent, keep: (f: RenderFeature) => boolean): RenderFeature[] {
   const renderer = layer.getRenderer() as unknown as { renderedTiles?: VectorRenderTile[] } | null;
   const out: RenderFeature[] = [];
   const seen = new Set<string>();
@@ -38,9 +58,7 @@ function renderedBuiltUpAreas(layer: VectorTileLayer, extent: Extent): RenderFea
       if (seen.has(key)) continue;
       seen.add(key);
       for (const f of (st.getFeatures() ?? []) as RenderFeature[]) {
-        if (f.get('layer') !== 'bati_zone_surf') continue;
-        const type = f.getType();
-        if (type === 'Polygon' && intersects(extent, f.getExtent())) out.push(f);
+        if (keep(f) && intersects(extent, f.getExtent())) out.push(f);
       }
     }
   }
@@ -53,13 +71,24 @@ const projected = new WeakMap<RenderFeature, { proj: ProjectionLike; geom: Geome
 function inViewProjection(f: RenderFeature, sourceProj: ProjectionLike, viewProj: ProjectionLike): Geometry {
   const hit = projected.get(f);
   if (hit && hit.proj === viewProj) return hit.geom;
-  const geom = toGeometry(f);
+  // `toGeometry` partage le tableau de coordonnées de la tuile : copie avant reprojection, sans
+  // quoi les autres couches qui lisent la même tuile (routes…) seraient déplacées.
+  const geom = toGeometry(f).clone();
   if (sourceProj !== viewProj) geom.transform(sourceProj, viewProj);
   projected.set(f, { proj: viewProj, geom });
   return geom;
 }
 
-export function maskBuiltUpAreas(layers: Layer[], buaLayers: () => VectorTileLayer[]): void {
+const isBuiltUp = (f: RenderFeature) => f.get('layer') === 'bati_zone_surf' && f.getType() === 'Polygon';
+
+export interface MaskOptions {
+  /** Couches Plan IGN dont les tuiles fournissent les zones bâties (et les voies). */
+  sources: () => VectorTileLayer[];
+  /** Effacer aussi les routes et chemins (haies : SPO_025, SPO_055), au style du fond. */
+  transport?: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>;
+}
+
+export function maskBuiltUpAreas(layers: Layer[], options: MaskOptions): void {
   for (const layer of layers) {
     layer.on('postrender', (event: RenderEvent) => {
       const frame = event.frameState;
@@ -67,19 +96,37 @@ export function maskBuiltUpAreas(layers: Layer[], buaLayers: () => VectorTileLay
       if (!frame?.extent || !ctx) return;
       const viewProj = frame.viewState.projection;
       const resolution = frame.viewState.resolution;
-      const zones = buaLayers()
-        .filter((l) => l.getVisible() && resolution >= l.getMinResolution() && resolution < l.getMaxResolution())
-        .flatMap((l) => {
-          const sourceProj = l.getSource()?.getProjection() ?? 'EPSG:3857';
-          const extent = transformExtent(frame.extent as Extent, viewProj, sourceProj);
-          return renderedBuiltUpAreas(l, extent).map((f) => inViewProjection(f, sourceProj, viewProj));
-        });
-      if (!zones.length) return;
+      const styleCtx = options.transport ? dtm50RenderContext(options.transport, resolution) : null;
+      const areas: Geometry[] = [];
+      const lines: Array<{ geom: Geometry; widthPx: number }> = [];
+      for (const l of options.sources()) {
+        if (!l.getVisible() || resolution < l.getMinResolution() || resolution >= l.getMaxResolution()) continue;
+        const sourceProj = l.getSource()?.getProjection() ?? 'EPSG:3857';
+        const extent = transformExtent(frame.extent as Extent, viewProj, sourceProj);
+        const widthOf = (f: RenderFeature): number | null => {
+          if (!styleCtx) return null;
+          const type = f.getType();
+          if (type !== 'LineString' && type !== 'MultiLineString') return null;
+          const w = transportSymbolWidthMm(String(f.get('layer') ?? ''), String(f.get('symbo') ?? ''), styleCtx.s);
+          return w === null ? null : mm(w + 2 * TRANSPORT_MARGIN_MM) * styleCtx.k;
+        };
+        for (const f of renderedFeatures(l, extent, (f) => isBuiltUp(f) || widthOf(f) !== null)) {
+          const geom = inViewProjection(f, sourceProj, viewProj);
+          const w = isBuiltUp(f) ? null : widthOf(f);
+          if (w === null) areas.push(geom);
+          else lines.push({ geom, widthPx: w });
+        }
+      }
+      if (!areas.length && !lines.length) return;
       const vectorContext = getVectorContext(event);
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
-      vectorContext.setStyle(MASK_STYLE);
-      for (const g of zones) vectorContext.drawGeometry(g);
+      vectorContext.setStyle(FILL_STYLE);
+      for (const g of areas) vectorContext.drawGeometry(g);
+      for (const { geom, widthPx } of lines) {
+        vectorContext.setStyle(strokeStyle(widthPx));
+        vectorContext.drawGeometry(geom);
+      }
       ctx.restore();
     });
   }
