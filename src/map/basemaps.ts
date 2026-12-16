@@ -17,6 +17,7 @@ import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
 import { POWER_DISTRIBUTION_MAX_SCALE, createPowerDistributionStyleFunction } from './dtm50/power-lines.ts';
+import { BUA_MASKED_CLASS, maskBuiltUpAreas } from './dtm50/bua-mask.ts';
 import { agriTilesKnown, createAgriTileSource, probeAgriTiles, type AgriTileset } from './dtm50/agri-tiles.ts';
 import type { StyleFunction } from 'ol/style/Style.js';
 import LayerGroup from 'ol/layer/Group.js';
@@ -284,7 +285,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
   // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
   // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond, et haies de la BD
-  // HAIE (voir `dtm50/hedges.ts`) au-dessus, sous la zone bâtie (SPO_052), les forêts et l'eau.
+  // HAIE (voir `dtm50/hedges.ts`) au-dessus des bois, sous l'eau ; haies et lignes HTA sont effacées des zones bâties (SPO_052).
   // Chacune a deux sources : les tuiles PMTiles servies avec le site (voir `dtm50/agri-tiles.ts`)
   // et, à défaut, le WFS de la Géoplateforme. Une seule des deux couches est visible.
   const styleOptions = { pixelRatio, scaleDenominator, loupe: options.loupe };
@@ -309,10 +310,12 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     wfsSource: () => VectorSource<Feature<Geometry>>,
     onProgress: ((stats: ExportTileStats) => void) | undefined,
     background?: string,
+    className?: string,
   ): [VectorTileLayer, VectorLayer<VectorSource<Feature<Geometry>>>] => {
     const maxResolution = (maxScale / scaleDenominator(1)) * 1.0001;
     const tiles = new VectorTileLayer({
       source: createAgriTileSource(name, { sourceResolutionFactor: options.sourceResolutionFactor, onProgress }),
+      className,
       declutter: true,
       background,
       maxResolution,
@@ -323,6 +326,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     });
     const wfs = new VectorLayer<VectorSource<Feature<Geometry>>>({
       // Source créée au premier affichage : rien n'est demandé au WFS quand les tuiles servent.
+      className,
       declutter: true,
       background,
       maxResolution,
@@ -349,7 +353,15 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     onCropProgress,
     '#ffffff',
   );
-  const [hedgeTiles, hedgeWfs] = agriLayers('haies', HEDGES_MAX_SCALE, hedgeStyle, () => createHedgeSource(onHedgeProgress), onHedgeProgress);
+  const [hedgeTiles, hedgeWfs] = agriLayers(
+    'haies',
+    HEDGES_MAX_SCALE,
+    hedgeStyle,
+    () => createHedgeSource(onHedgeProgress),
+    onHedgeProgress,
+    undefined,
+    BUA_MASKED_CLASS,
+  );
   // Lignes électriques HTA (voir `dtm50/power-lines.ts`) : tuiles PMTiles seules, sans repli.
   // Au-dessus des surfaces (végétation, eau) et des bâtiments, sous les routes.
   const htaTiles = new VectorTileLayer({
@@ -362,6 +374,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
           }
         : undefined,
     }),
+    className: BUA_MASKED_CLASS,
     declutter: true,
     maxResolution: (POWER_DISTRIBUTION_MAX_SCALE / scaleDenominator(1)) * 1.0001,
     preload: 0,
@@ -372,13 +385,18 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const htaKnown = agriTilesKnown('hta');
   if (htaKnown !== undefined) htaTiles.setVisible(htaKnown);
   else void probeAgriTiles('hta').then((ok) => htaTiles.setVisible(ok));
+  // Zones bâties (dessinées par l'une ou l'autre couche selon l'échelle) : haies et lignes HTA
+  // y sont supprimées (SPO_052, voir `dtm50/bua-mask.ts`).
+  const zonesLayer = buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff'));
+  const surfacesLayer = mainLayer('mainSurfaces', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff'));
+  maskBuiltUpAreas([hedgeTiles, hedgeWfs, htaTiles], () => [zonesLayer, surfacesLayer]);
   const layers = [
     cropTiles,
     cropWfs,
     // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés (par les
     // cultures, en dessous, quand elles le sont).
-    buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff')),
-    mainLayer('mainSurfaces', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff')),
+    zonesLayer,
+    surfacesLayer,
     // Haies au-dessus des bois et des sols du Plan IGN, sous l'eau, les courbes et le reste.
     hedgeTiles,
     hedgeWfs,
