@@ -56,9 +56,32 @@ Bâtiments : au niveau de tuiles du 1:50 000, le Plan IGN ne garde que les gros 
 
 Noms des villes et villages : leur rang (catalogue § 3.6.1.1, styles « 1st » à « 5th class » de l'annexe D) vient de la population municipale de l'INSEE : plus de 500 000 habitants (et Paris) au 1er rang, de 100 000 à 500 000 au 2e, de 25 000 à 100 000 au 3e, de 5 000 à 25 000 au 4e, moins de 5 000 au 5e. Un nom de commune du Plan IGN prend la population de la commune de même nom dont la mairie (à défaut, le centre) est à moins de 15 km ; une commune déléguée d'une commune nouvelle (Caumont-l'Éventé dans Caumont-sur-Aure) prend la population de la commune nouvelle si elle en est le chef-lieu, sinon le 5e rang ; sans correspondance (quartier), le classement de l'IGN est gardé. Les noms administratifs « Commune de… » que l'IGN pose au milieu des communes nouvelles ne sont pas écrits : seuls les noms de bourgs le sont. Le fichier `public/dtm50/communes-population.json` est produit à chaque mise en ligne par `python3 scripts/communes-population.py` (API geo.api.gouv.fr) ; il n'est pas dans le dépôt, et sans lui (développement local) le classement de l'IGN est gardé. Les noms des communes passent avant tous les autres noms et symboles. Placement (§ 3.6.2, figure 21) : le nom est écrit dans la zone bâtie du bourg s'il y tient, sinon à côté, au bord de la zone en partant du centre vers le nord-est. Il reste au point d'écriture de l'IGN (centre du bourg) quand le bourg n'a pas de zone bâtie, ou quand ce bord est à plus de 12 mm ou hors de la tuile : la zone y est coupée, et OpenLayers n'écrit pas un texte ancré hors de sa tuile.
 
-Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châteaux, forts et ruines, aérodromes, écluses et barrages, gares, sites militaires, centrales, phares) ; écoles, maisons de retraite, gymnases, services administratifs ou de secours ne le sont pas. Les gendarmeries sont signalées par l'écriture descriptive « gendarmerie » (en toutes lettres, sans le nom de la brigade). Les traits d'extrémité des ponts ne sont dessinés qu'aux extrémités libres d'un ouvrage d'au moins 40 m, même quand l'IGN le découpe en plusieurs tronçons.
+Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châteaux, forts et ruines, aérodromes, écluses et barrages, gares, sites militaires, centrales, phares) ; écoles, maisons de retraite, gymnases, services administratifs ou de secours ne le sont pas. Les gendarmeries sont signalées par l'écriture descriptive « gendarmerie » (en toutes lettres, sans le nom de la brigade). Les traits d'extrémité des ponts ne sont dessinés qu'aux extrémités libres d'un ouvrage d'au moins 40 m, même quand l'IGN le découpe en plusieurs tronçons ; il en va de même des têtes de tunnel (PO_2419, P00073), posées aux deux bouts des tunnels routiers et ferroviaires, ailes tournées vers la voie à l'air libre.
 
 Motifs et pictogrammes viennent du catalogue : les motifs (forêts, broussailles, vignes, vergers, cultures, marais, sable, graviers, glaciers…) sont les tuiles de l'annexe I, extraites à leur taille réelle et recolorées avec le jeton du catalogue (`public/dtm50/patterns/`) ; les pictogrammes (éolienne, pylône, tour, château d'eau, phare, obstacle vertical, poste électrique, mine, gare, col, grotte, point géodésique…) sont redessinés en vecteur aux cotes de l'annexe H. Les marques le long des lignes suivent les règles de placement de l'annexe A (traverses tous les 6,4 mm, pylônes tous les 20 mm, croix de clôture dans les intervalles…). Les couleurs écran sont relevées sur les échantillons du catalogue. Sources, feux et balises, absents du catalogue, ont un symbole maison.
+
+Autres objets lus dans les tuiles Plan IGN :
+
+| Objet DTM50 | Représentation | Tuiles Plan IGN |
+| --- | --- | --- |
+| Gué (BH070, PO_2133) | pas de symbole, écriture « gué » en 6 pt à 0,5 mm à droite (LPO_036), jusqu'au 1:75 000 | `routier_liaison` `GUE_ROUTE`, `GUE_CHEMIN` |
+| Pêcherie (BB110, PO_1686) | trait noir de 0,4 mm (L00013) et écriture « pêcherie » | `PECHERIE_LIN`, `PECHERIE_SURF` |
+| Mur de soutènement | comme un mur (PO_0904) | `MUR_SOUTENEMENT` |
+| Col (DB150, PO_1751) | symbole P00029 au point du nom, nom à droite | noms `ORO_COL_*` |
+| Installations (SO_0022) : déchèterie, station d'épuration, aire de repos, parc de loisirs, zoo, centrale électrique | contour tireté noir L00210, écriture de nature centrée, jusqu'au 1:60 000 | `bati_zai`, d'après `nature` |
+
+Objets rares absents des tuiles : quelques objets de la BD TOPO ne passent pas dans les tuiles du Plan IGN. Ils sont lus directement sur le WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue, par dalles de 4 km, avec un filtre CQL (`CQL_FILTER=BBOX(geometrie, …) AND (…)`, le service refusant `BBOX` et `CQL_FILTER` ensemble). Ils ne sont que quelques centaines par feuille au plus : pas de tuiles à fabriquer, et la donnée est toujours celle du jour. Si le service ne répond pas, la feuille sort sans eux.
+
+| Objet DTM50 | Représentation | BD TOPO |
+| --- | --- | --- |
+| Héliport (GB035, PO_0064) | contour L00210, « héliport » | `aerodrome`, nature « Héliport » |
+| Pisciculture (BH051, PO_0135) | contour L00210, « pisciculture » | `zone_d_activite_ou_d_interet`, nature « Aquaculture » (hors pêcheries) |
+| Élevage (installation agricole, PO_7222) | contour L00210, « élevage » | même classe, nature « Elevage » |
+| Usine d'eau potable (Waterwork, PO_1281) | contour L00210, « usine d'eau » | même classe, nature « Usine de production d'eau potable » |
+| Conduite forcée (BH110, PO_1955 / PO_1954) | trait cyan de 0,3 mm (L00016), tireté si enterrée, « conduite forcée » | `troncon_hydrographique`, nature « Conduit forcé » |
+| Grotte, gouffre (DB029, PO_1745) | symbole P00183 | `detail_orographique`, nature « Grotte » ou « Gouffre » |
+
+Les fossés n'y figurent pas : la BD TOPO n'en marque qu'environ 2 400 en France (attribut `fosse`), déjà dessinés en cours d'eau. Les centrales photovoltaïques sont des centrales électriques des tuiles, écrites « centrale électrique ».
 
 Cultures (annexe A du catalogue) : le Plan IGN ne contient pas les terres agricoles. Les parcelles du Registre parcellaire graphique (RPG, dernier millésime) sont affichées jusqu'au 1:110 000 (voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies)) et rattachées à un objet DTM50 par leur code de culture ou, à défaut, leur groupe de cultures :
 
@@ -80,7 +103,7 @@ Lignes électriques de distribution (Cable AT005, PO_7033) : le Plan IGN ne port
 
 #### Tuiles des cultures et des haies
 
-Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même en deux fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles` et `tiles/hta.pmtiles`, posés dans le bucket à côté du site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
+Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même, avec les lignes HTA, en trois fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles` et `tiles/hta.pmtiles`, posés dans le bucket à côté du site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
 
 Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local, bucket pas encore garni) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent.
 
@@ -109,7 +132,7 @@ La feuille reproduit la présentation des cartes topographiques OTAN / NGA. Le d
 | **Bandeau supérieur** | Pays ou région (nom de série), « CARTE TOPOGRAPHIQUE » et échelle à gauche ; nom de la feuille au centre ; édition, série et numéro de feuille à droite. |
 | **Mention de protection** | Aucune pour « NON PROTÉGÉ » (valeur par défaut). Une mention de diffusion restreinte s'inscrit en bas à droite ; une classification (confidentiel et au-delà) en haut à droite et en bas à droite, en brun-rouge comme le prévoit la DTM50. |
 | **Cadre** | Filet noir, coordonnées géographiques des quatre angles, graduations à la minute qui chevauchent le filet et valeurs toutes les 5′ (10′ au 1:100 000), étiquettes du quadrillage UTM façon NGA (deux chiffres principaux, valeur complète `⁴24 000m E.` sur la première ligne), longueur d'une seconde de latitude et de longitude sur les quatre côtés. |
-| **Légende** | Note de publication (mois et année, producteur, producteur des données), date des informations, légende complète selon la légende type de l'AC (annexe B.5) : rubriques lieux habités, routes, voies ferrées, limites, éléments culturels, lignes, obstacles verticaux, hydrographie, végétation et relief, avec les symboles et motifs réellement dessinés sur la carte (dont ponts, gare, ruines, barrage et écluse, mur et conduite, digue, obstacle coté « 430 (70) » ; les alignements d'arbres et lignes de distribution, absents du fond, n'y figurent pas), libellés en anglais puis en français (italique par défaut) ; la cote la plus haute d'exemple est la vraie cote maximale de la feuille (§ 3.5.1.4). |
+| **Légende** | Note de publication (mois et année, producteur, producteur des données), date des informations, légende complète selon la légende type de l'AC (annexe B.5) : rubriques lieux habités, routes, voies ferrées, limites, éléments culturels, lignes, obstacles verticaux, aéronautique, hydrographie, végétation et relief, avec les symboles et motifs réellement dessinés sur la carte (dont ponts, tunnel et bac, gare, ruines, barrage et écluse, mur et conduite, clôture et portail, terrains de sport et parkings, serres, zones militaires et espaces protégés, lignes de distribution et téléphériques, piste et balise d'aérodrome, layons, digue, talus, rochers et sables, obstacle coté « 430 (70) »), libellés en anglais puis en français (italique par défaut) ; la cote la plus haute d'exemple est la vraie cote maximale de la feuille (§ 3.5.1.4). Le corps est réduit juste assez pour que toute la légende tienne dans son bloc. |
 | **Échelles** | Échelles graphiques en kilomètres, miles terrestres et milles nautiques (talon subdivisé), note de vérification de l'échelle d'impression, unité des altitudes puis équidistance des courbes. |
 | **Notes géodésiques** | Ellipsoïde, système géodésique, projection, carroyage, référence altimétrique. |
 | **Déclinaison** | Diagramme NG / Nq / Nm (modèle **WMM 2025**) avec arcs, valeurs en degrés et en millièmes OTAN, convergence des méridiens, variation annuelle, règles de conversion gisement ↔ azimut magnétique. Les angles trop faibles sont exagérés et signalés comme tels. |
@@ -175,6 +198,7 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 | [IGN — Géoplateforme](https://geoservices.ign.fr/) : Plan IGN | Fond DTM50, limite d'État, hydrographie des schémas | Tuiles vectorielles TMS publiques, sans clé |
 | IGN — RPG (ASP) et BD HAIE | Cultures et haies du fond DTM50 | PMTiles servis avec le site (fabriqués depuis le [service de téléchargement](https://data.geopf.fr/telechargement/capabilities)), WFS de la Géoplateforme en repli |
 | Agence ORE / Enedis — réseau aérien HTA | Lignes électriques de distribution | PMTiles servis avec le site (fabriqués depuis l'export GeoJSON de l'open data, Licence Ouverte) |
+| IGN — BD TOPO | Objets rares absents des tuiles (héliports, piscicultures, conduites forcées, grottes…) | WFS de la Géoplateforme, filtré à l'emprise de la vue |
 | IGN — RGE ALTI® | Guide des altitudes | WMS raster (BIL) et service de calcul altimétrique de la Géoplateforme |
 | IGN — ADMIN EXPRESS | Schéma des limites et noms des zones | WFS de la Géoplateforme |
 | INSEE via [geo.api.gouv.fr](https://geo.api.gouv.fr/) | Rang des noms de villes, nom par défaut de la feuille | Fichier `communes-population.json` produit au déploiement |
@@ -192,12 +216,14 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
 - **DTM100** : la feuille au 1:100 000 utilise la symbologie DTM50 en vue d'ensemble (symboles à la taille papier, détails masqués), pas une symbologie DTM100 propre.
 - **Services de la Géoplateforme** : si un service reste indisponible, l'encart concerné l'indique ; attendez que les données s'affichent dans l'aperçu avant d'exporter.
 - **Fond DTM50** : écarts connus au catalogue :
-  - glossaire standard des termes génériques français (AC § 3.6.1), non filtré d'après les noms présents sur la feuille ; la légende est la même sur toutes les feuilles (rubriques sans objet en France, côtières et aéronautiques, omises) ; les noms de lieux-dits sont écrits, alors que le catalogue (§ 3.15.2) les réserve aux instructions de projet ;
+  - glossaire standard des termes génériques français (AC § 3.6.1), non filtré d'après les noms présents sur la feuille ; la légende est la même sur toutes les feuilles (rubriques côtières, sans objet sur la plupart des feuilles, omises) ; les noms de lieux-dits sont écrits, alors que le catalogue (§ 3.15.2) les réserve aux instructions de projet ;
   - haies : pas d'éclaircissement des haies parallèles trop proches (SPO_065) ; une haie qui entre dans une zone bâtie y est masquée, pas supprimée en entier ;
   - cultures : le RPG ne couvre que les parcelles déclarées à la PAC, et ne dit ni l'irrigation permanente (PO_7005) ni les terrasses ; une parcelle est écrite d'après sa propre surface, sans la fusionner d'abord avec ses voisines ;
   - pas de déplacement des symboles (une croix d'église peut chevaucher une rue) ni des cotes (une cote qui gêne une écriture est effacée) ;
   - cotes des courbes posées le long de la courbe, sans la règle « tête vers l'amont » ;
-  - symbole des rues repris de la figure 1 du catalogue, faute de l'annexe A ; règles détaillées par objet (annexes A et J) non vérifiées ;
+  - symbole des rues repris de la figure 1 du catalogue ; règles détaillées par objet (annexes A et J) vérifiées pour une partie des objets seulement ;
+  - symboles non orientés faute de donnée : col (le long de la route), grotte (vers l'amont) ;
+  - couverture : environ 30 objets du catalogue qui existent en France n'ont pas de source ouverte (aires de trafic, gares de triage, bornes frontières…), et des objets que le Plan IGN ne distingue pas sont dessinés en bâtiment ordinaire (hangars d'aviation, tours de contrôle, silos à grain, dépôts d'hydrocarbures) ou en moulin à vent (moulins à eau) ;
   - un nom de cours d'eau ou une cote dont l'emplacement retenu est occupé par une autre écriture n'est pas reporté ailleurs avant 150 mm (120 mm pour les cotes) ;
   - noms de lieux : pas de position de repli quand la position préférée est occupée (figure 21), pas de lettres espacées pour l'habitat dispersé (§ 3.6.3) ;
   - objectifs (AC § 3.9) : mis au point sur des tuiles de synthèse, les valeurs réelles de la symbologie Plan IGN aux niveaux 10–11 restent à vérifier ; destination choisie d'après la population, pas d'après l'importance routière ; pas d'objectifs pour les chemins ni les routes locales ;
@@ -231,12 +257,12 @@ npm run preview  # sert le build de production
 
 `npm run build` est la seule vérification automatique du projet : il n'y a ni tests automatisés ni linter séparé.
 
-Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG et BD HAIE) demandent Python 3.
+Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA) demandent Python 3.
 
 ### Stack technique
 
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
-- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures et des haies.
+- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures, des haies et des lignes HTA ; **fflate** pour la compression des fonds en palette.
 - **proj4** (projections UTM et Mercator transverses locales), **mgrs** (quadrillage militaire), **geomagnetism** (déclinaison WMM).
 - **jsPDF** : assemblage des PDF dans un module Worker.
 - Charte graphique autonome : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework d'interface.
@@ -257,7 +283,11 @@ src/
 │   │   ├── buildings.ts          Analyse des tuiles : bâtiments, rues, ponts
 │   │   ├── communes.ts           Populations INSEE : rang des noms, nom par défaut de la feuille
 │   │   ├── crops.ts · hedges.ts  Cultures (RPG) et haies (BD HAIE)
-│   │   ├── agri-tiles.ts · wfs.ts  Chargement PMTiles et WFS de repli
+│   │   ├── power-lines.ts        Lignes électriques HTA (Agence ORE)
+│   │   ├── bdtopo.ts             Objets rares de la BD TOPO (WFS filtré)
+│   │   ├── bua-mask.ts           Effacement des haies et lignes HTA en zone bâtie et le long des voies
+│   │   ├── measure.ts            Longueurs et largeurs sur la carte
+│   │   ├── agri-tiles.ts · wfs.ts  Chargement PMTiles et WFS (repli, filtres CQL)
 │   │   ├── obstacles.ts          Obstacles du SIA : chargement, doublons avec le Plan IGN
 │   │   └── obstacles-style.ts    Obstacles : symboles, regroupements, écritures
 │   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions
@@ -272,15 +302,17 @@ src/
 │   ├── margin-fonts.ts           Police étroite de l'habillage (aperçu et PDF)
 │   ├── sheet-index.ts            Coupure DTM (DPS § 3.14.2)
 │   ├── objectives.ts             Objectifs routiers et ferroviaires en bord de cadre
+│   ├── barcode39.ts              Codes-barres Code 39 (ED. NO., NSN)
 │   └── margin-data.ts            Altitudes (RGE ALTI), limites (ADMIN EXPRESS), réseau, caches
 └── export/
     ├── pdf-exporter.ts           Préparation de l'export (thread principal)
     ├── pdf-worker.ts             Assemblage jsPDF (Web Worker)
+    ├── palette-png.ts            Réduction à 256 couleurs et PNG indexé du fond
     ├── pdf-marginalia.ts         Peinture vectorielle de l'habillage
     └── pdf-types.ts              Contrat de données thread principal ↔ worker
 
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
-scripts/                          Obstacles du SIA, populations INSEE, tuiles RPG / BD HAIE
+scripts/                          Obstacles du SIA, populations INSEE, tuiles RPG / BD HAIE / HTA
 ```
 
 ### Principes d'architecture
