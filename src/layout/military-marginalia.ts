@@ -1339,6 +1339,18 @@ const DTM50_LEGEND: LegendSection[] = [
         ),
       },
       { label: 'Pont', en: 'Bridge: Road', maxScale: 150_000, draw: legendBridge() },
+      {
+        label: 'Tunnel ; bac',
+        en: 'Tunnel; Ferry',
+        maxScale: 150_000,
+        draw: legendSplit(
+          (p, x, y, w, h) => {
+            legendLine(p, x, y, w, h, 0.5, DTM50.black, [1.0, 0.5]);
+            legendLine(p, x, y, w, h, 0.3, DTM50.paper);
+          },
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [1.0, 0.5]),
+        ),
+      },
       { label: 'Numéros : nationale ; départementale', en: 'Route markers: National; Local', draw: legendSplit(legendMarker('N7', true), legendMarker('D21', false)) },
     ],
   },
@@ -1388,6 +1400,26 @@ const DTM50_LEGEND: LegendSection[] = [
         en: 'First-order administrative',
         draw: (p, x, y, w, h) => {
           legendLine(p, x, y, w, h, 1.0, DTM50.brown42);
+          legendLine(p, x, y, w, h, 0.3, DTM50.black, [7.0, 3.4]);
+          p.circle(x + 7.0 + 1.7, y + h / 2, 0.2, { fill: DTM50.black, lw: 0 });
+        },
+      },
+      {
+        // PO_1611 : tirets de 3 mm, point de 0,25 mm dans chaque intervalle, bande noire à 42 %.
+        label: 'Terrain militaire, champ de tir',
+        en: 'Military area; Firing range',
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 1.0, DTM50.black42);
+          legendLine(p, x, y, w, h, 0.15, DTM50.black, [3.0, 2.0]);
+          for (let t = 4.0; t < w; t += 5.0) p.circle(x + t, y + h / 2, 0.125, { fill: DTM50.black, lw: 0 });
+        },
+      },
+      {
+        // PO_0185 : tireté pointé de la limite administrative sur bande verte.
+        label: 'Parc, réserve naturelle',
+        en: 'Conservation area',
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 2.0, DTM50.green42);
           legendLine(p, x, y, w, h, 0.3, DTM50.black, [7.0, 3.4]);
           p.circle(x + 7.0 + 1.7, y + h / 2, 0.2, { fill: DTM50.black, lw: 0 });
         },
@@ -1449,6 +1481,36 @@ const DTM50_LEGEND: LegendSection[] = [
           },
         ),
       },
+      {
+        label: 'Clôture ; barrière',
+        en: 'Fence; Gate',
+        maxScale: 40_000,
+        draw: legendSplit(
+          (p, x, y, w, h) => {
+            legendLine(p, x, y, w, h, 0.15, DTM50.black, [3.0, 1.0]);
+            const cx = x + w / 2;
+            const cy = y + h / 2;
+            for (const d of [-1, 1]) p.prims.push({ k: 'path', pts: [[cx - 0.35, cy - 0.35 * d], [cx + 0.35, cy + 0.35 * d]], stroke: DTM50.black, lw: 0.15 });
+          },
+          legendPictos('gate'),
+        ),
+      },
+      {
+        label: 'Terrain de sport ; parking',
+        en: 'Sports ground; Parking',
+        maxScale: 60_000,
+        draw: legendSplit(
+          (p, x, y, w, h, ctx) => {
+            legendArea(DTM50.green12, { color: DTM50.green362, lw: 0.15 })(p, x, y, w, h, ctx);
+            p.text(x + w / 2, y + h / 2, 'S', 8, { align: 'center', base: 'middle', color: DTM50.green355 });
+          },
+          (p, x, y, w, h) => {
+            p.poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]], { stroke: DTM50.black, lw: 0.1, dash: [1.0, 0.5] });
+            p.text(x + w / 2, y + h / 2, 'P', 8, { align: 'center', base: 'middle', bold: true });
+          },
+        ),
+      },
+      { label: 'Serre', en: 'Greenhouse', maxScale: 150_000, draw: legendPattern('greenhouse', DTM50.green42, { color: DTM50.black, lw: 0.1 }) },
     ],
   },
   {
@@ -1473,6 +1535,7 @@ const DTM50_LEGEND: LegendSection[] = [
           for (const t of [0.3, 0.7]) p.circle(x + w * t, y + h / 2, 0.275, { fill: DTM50.paper, stroke: DTM50.blue072, lw: 0.25 / p.fs });
         },
       },
+      { label: 'Remontée mécanique, câble', en: 'Cableway', maxScale: 150_000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.73, DTM50.blue072) },
     ],
   },
   {
@@ -1482,6 +1545,22 @@ const DTM50_LEGEND: LegendSection[] = [
       { label: 'Isolé ; groupe', en: 'Single; Group', draw: legendPictos('obstruction', 'obstructionMultiple') },
       { label: 'Altitude du sommet ; (hauteur)', en: 'Top elevation; (Height above ground)', draw: legendObstacleValues() },
       { label: 'Éolienne : isolée ; groupe', en: 'Wind turbine VO: Single; Multiple', draw: legendPictos('windTurbineObstruction', 'windTurbineObstructionMultiple') },
+    ],
+  },
+  {
+    // AC § 3.5.1 : thème de base de la légende ; légende type de la série (§ 3.5.1.1).
+    en: 'AERONAUTICAL FEATURES',
+    fr: 'AÉRONAUTIQUE',
+    items: [
+      {
+        label: 'Aérodrome : piste ; balise',
+        en: 'Aerodrome: Runway; Beacon',
+        maxScale: 400_000,
+        draw: legendSplit(
+          (p, x, y, w, h) => p.rect(x, y + h / 2 - 0.5, w, 1.0, { fill: DTM50.blue072, lw: 0 }),
+          legendPictos('aeroBeacon'),
+        ),
+      },
     ],
   },
   {
@@ -1522,6 +1601,7 @@ const DTM50_LEGEND: LegendSection[] = [
           legendTicks(p, x, y, w, h, { spacing: 2.0, len: 0.35, lw: 0.45, color: DTM50.green362 });
         },
       },
+      { label: 'Layon, coupe-feu', en: 'Cut line', maxScale: 60_000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.15, DTM50.brown) },
     ],
   },
   {
@@ -1540,6 +1620,30 @@ const DTM50_LEGEND: LegendSection[] = [
             p.prims.push({ k: 'path', pts: [[x + t, y + h / 2 - 0.4], [x + t, y + h / 2 + 0.4]], stroke: DTM50.brown, lw: 0.15 });
           }
         },
+      },
+      {
+        label: 'Talus',
+        en: 'Embankment',
+        maxScale: 60_000,
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.15, DTM50.brown);
+          for (let t = 0.5; t < w; t += 1.0) {
+            p.prims.push({ k: 'path', pts: [[x + t, y + h / 2], [x + t, y + h / 2 + 0.5]], stroke: DTM50.brown, lw: 0.15 });
+          }
+        },
+      },
+      {
+        label: 'Rochers ; sables',
+        en: 'Rock; Sand',
+        draw: legendSplit(
+          (p, x, y, w, h) => {
+            legendLine(p, x, y, w, h, 0.2, DTM50.brown);
+            for (let t = 0.75; t < w; t += 1.5) {
+              p.prims.push({ k: 'path', pts: [[x + t, y + h / 2], [x + t, y + h / 2 - 1.0]], stroke: DTM50.brown, lw: 0.2 });
+            }
+          },
+          legendPattern('sand', null),
+        ),
       },
     ],
   },
@@ -1567,12 +1671,31 @@ function drawLegendEntries(p: Painter, ctx: MarginaliaContext, x: number, top: n
     head: (6 * PT_TO_MM + (bilingual ? 5.4 * PT_TO_MM + 0.2 : 0) + 1.4) * fs * k,
     row: ((bilingual ? 5.6 * PT_TO_MM + 5.2 * PT_TO_MM + 0.3 : 5.6 * PT_TO_MM) + 1.3) * fs * k,
   });
-  const totalH = (k: number) => {
+  // Simule la mise en colonnes (titres gardés avec leur première entrée) : la
+  // légende doit tenir en entier, sauts de colonne compris.
+  const fits = (k: number) => {
     const z = sizes(k);
-    return sections.reduce((a, s) => a + z.head + s.items.length * z.row, 0);
+    let c = 0;
+    let yy = 0;
+    for (const sec of sections) {
+      if (yy + z.head + z.row > avail && c < cols - 1) {
+        c++;
+        yy = 0;
+      }
+      yy += z.head;
+      for (let i = 0; i < sec.items.length; i++) {
+        if (yy + z.row > avail) {
+          if (c >= cols - 1) return false;
+          c++;
+          yy = 0;
+        }
+        yy += z.row;
+      }
+    }
+    return true;
   };
   let k = 1;
-  while (k > 0.7 && totalH(k) > avail * cols * 0.95) k -= 0.05;
+  while (k > 0.6 && !fits(k)) k -= 0.025;
   const z = sizes(k);
   let col = 0;
   let cy = top;

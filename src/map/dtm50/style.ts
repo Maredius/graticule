@@ -836,6 +836,26 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   STELE: { picto: 'monument', maxScale: 60_000 },
 };
 
+/**
+ * Écriture descriptive d'un objet (annexe D, caractéristiques 1 et 5 : noir, 6 pt, casse normale),
+ * à 0,5 mm à droite du point d'ancrage, pied de l'écriture sur son axe horizontal (LPO_036).
+ */
+function descriptiveLabel(ctx: Ctx, text: string): Style {
+  return new Style({
+    zIndex: LABEL_Z.other,
+    text: new Text({
+      text,
+      font: `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`,
+      fill: new Fill({ color: DTM50.black }),
+      stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
+      textAlign: 'left',
+      textBaseline: 'bottom',
+      offsetX: mm(0.5) * ctx.k,
+      placement: 'point',
+    }),
+  });
+}
+
 /** Styles géométriques (hors textes) d'un objet, ou `null` s'il n'est pas représenté. */
 function geometryStyles(
   ctx: Ctx,
@@ -1017,6 +1037,8 @@ function geometryStyles(
       if (symbo.startsWith('BAC') || symbo === 'LIAISON_MARITIME') {
         return s <= 400_000 ? [line(ctx, DTM50.black, 0.2, Z.network, [1.0, 0.5])] : null;
       }
+      // Gué (PO_2133) : pas de symbole, écriture LO_0376 « Ford » (« gué »), caractéristique 5.
+      if (symbo === 'GUE_ROUTE' || symbo === 'GUE_CHEMIN') return s <= 75_000 ? [descriptiveLabel(ctx, 'gué')] : null;
       return null;
 
     case 'ferre':
@@ -1072,6 +1094,12 @@ function geometryStyles(
       }
       if (symbo === 'PISTE_DUR') return [area(DTM50.blue072, Z.runway)];
       if (symbo === 'PISTE_HERBE') return [area(DTM50.blue072_42, Z.runway)];
+      // Pêcherie en surface : contour L00013 et écriture, comme la pêcherie linéaire (PO_1686).
+      if (symbo === 'PECHERIE_SURF') {
+        return s <= 60_000
+          ? [new Style({ zIndex: Z.network, stroke: outline(ctx, DTM50.black, 0.4) }), descriptiveLabel(ctx, 'pêcherie')]
+          : null;
+      }
       if (symbo === 'ECLUSE_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.25) })];
       return null;
     }
@@ -1108,7 +1136,9 @@ function geometryStyles(
     case 'bati_lin': {
       if (!isLine) return null;
       switch (symbo) {
+        // Mur de soutènement : pas d'objet propre au catalogue, représenté en mur (PO_0904).
         case 'MUR':
+        case 'MUR_SOUTENEMENT':
           return s <= 60_000
             ? [
                 line(ctx, DTM50.black, 0.15, Z.network),
@@ -1142,6 +1172,9 @@ function geometryStyles(
             : null;
         case 'QUAI':
           return s <= 150_000 ? [line(ctx, DTM50.black, 0.2, Z.network)] : null;
+        // Pêcherie (Fish Weir, PO_1686) : L00013, trait noir de 0,4 mm ; écriture LO_0365.
+        case 'PECHERIE_LIN':
+          return s <= 60_000 ? [line(ctx, DTM50.black, 0.4, Z.network), descriptiveLabel(ctx, 'pêcherie')] : null;
         case 'BARRAGE_LIN':
           return s <= 400_000 ? [line(ctx, DTM50.black, 0.4, Z.network)] : null;
         case 'RUINE_LIN':
