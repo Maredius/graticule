@@ -3,7 +3,7 @@ import type { MgPrim } from '../layout/military-marginalia.ts';
 import type { BorderSide, GridCornerBadge } from '../layout/grid-engine.ts';
 
 export interface PdfRasterBlock {
-  /** Bloc du fond encodé : PNG opaque (sans perte) ou JPEG. */
+  /** Bloc du fond encodé : PNG opaque (indexé 256 couleurs ou RVB sans perte) ou JPEG. */
   bytes: Uint8Array;
   format: 'PNG' | 'JPEG';
   xMm: number;

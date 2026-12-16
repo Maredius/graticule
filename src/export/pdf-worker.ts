@@ -347,10 +347,11 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   doc.rect(0, 0, widthMm, heightMm, 'F');
   const tFonts = performance.now();
 
-  // 2. Mosaïque du fond cartographique. PNG (sans perte) : décodé par jsPDF puis recompressé
-  // en `/FlateDecode` avec prédicteur PNG (niveau moyen). JPEG : flux `/DCTDecode` tel quel.
+  // 2. Mosaïque du fond cartographique. PNG (indexé 256 couleurs ou RVB sans perte) : décodé par
+  // jsPDF puis recompressé en `/FlateDecode` (prédicteur Paeth, niveau 9 ; une image indexée reste
+  // en `/Indexed`, un octet par pixel). JPEG : flux `/DCTDecode` tel quel.
   for (const b of blocks) {
-    if (b.format === 'PNG') doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'MEDIUM');
+    if (b.format === 'PNG') doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'SLOW');
     else doc.addImage(b.bytes, 'JPEG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'NONE');
   }
   const tImages = performance.now();

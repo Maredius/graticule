@@ -76,7 +76,7 @@ export class PrintLayoutController {
     orientation: 'landscape',
     scaleDenominator: 50000,
     dpi: 300,
-    losslessRaster: true,
+    rasterEncoding: 'palette',
     extentLocked: false,
     lockedCenter3857: null,
 
@@ -716,10 +716,11 @@ export class PrintLayoutController {
       }
     });
 
-    // Fond de carte du PDF : sans perte (PNG) ou compressé (JPEG)
+    // Fond de carte du PDF : palette 256 couleurs, sans perte (PNG) ou compressé (JPEG)
     const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
     selRaster?.addEventListener('change', () => {
-      this.config.losslessRaster = selRaster.value !== 'jpeg';
+      const v = selRaster.value;
+      this.config.rasterEncoding = v === 'png' || v === 'jpeg' ? v : 'palette';
       this.syncControlsFromState();
     });
 
@@ -814,7 +815,7 @@ export class PrintLayoutController {
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     if (selDpi) selDpi.value = String(c.dpi);
     const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
-    if (selRaster) selRaster.value = c.losslessRaster ? 'png' : 'jpeg';
+    if (selRaster) selRaster.value = c.rasterEncoding;
 
     const loupeBody = document.getElementById('loupe-body');
     const btnLoupeToggle = document.getElementById('btn-loupe-collapse');
