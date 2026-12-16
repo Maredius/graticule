@@ -479,7 +479,10 @@ async function loadAdminUnits(typeName: string, level: number, box: LonLatBox, s
           }),
         ),
       );
-      out.push({ level, name: prop(f, 'nom', 'nom_m'), region: prop(f, 'insee_reg'), polygons });
+      // ADMIN EXPRESS 3.2 et suivants : `nom_officiel`, `code_insee_de_la_region` (départements),
+      // `code_insee` (régions). Anciens noms d'attributs gardés en repli.
+      const region = level === 4 ? prop(f, 'code_insee', 'insee_reg') : prop(f, 'code_insee_de_la_region', 'insee_reg');
+      out.push({ level, name: prop(f, 'nom_officiel', 'nom', 'nom_m'), region, polygons });
     }
     return out;
   } catch {
