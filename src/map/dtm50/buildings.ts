@@ -270,7 +270,8 @@ export interface BridgeInfo {
   length: number[];
 }
 
-const BRIDGE_LAYERS = new Set(['routier_route_sup', 'routier_chemin_sup', 'ferre_sup']);
+// Les tunnels sont traités de même : seules leurs extrémités libres reçoivent une tête (PO_2419).
+const BRIDGE_LAYERS = new Set(['routier_route_sup', 'routier_chemin_sup', 'ferre_sup', 'routier_route_sou', 'routier_chemin_sou', 'ferre_sou']);
 
 function isBridgeFeature(rf: RenderFeature): boolean {
   const layer = rf.get('layer');

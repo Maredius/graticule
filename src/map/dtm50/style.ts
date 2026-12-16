@@ -345,7 +345,8 @@ type MarkKind =
   | 'ring'
   | 'block'
   | 'image'
-  | 'bridgeEnds';
+  | 'bridgeEnds'
+  | 'tunnelEnds';
 
 export interface MarkSpec {
   kind: MarkKind;
@@ -360,7 +361,7 @@ export interface MarkSpec {
   lw: number;
   /** `image` : pictogramme posé le long de la ligne, non tourné. */
   picto?: PictoName;
-  /** `bridgeEnds` : demi-largeur du tablier, jusqu'à l'axe des traits extérieurs (mm). */
+  /** `bridgeEnds`, `tunnelEnds` : demi-largeur du tablier ou de la tête de tunnel (mm). */
   halfWidth?: number;
 }
 
@@ -399,6 +400,35 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
     g.lineWidth = lw;
     g.lineCap = 'butt';
     const lines = polylines(coords);
+    if (spec.kind === 'tunnelEnds') {
+      // Tête de tunnel (PO_2419, P00073) : base perpendiculaire à l'extrémité du tunnel,
+      // ailes à 45° tournées vers la voie à l'air libre.
+      const hw = (spec.halfWidth ?? 0.8) * f;
+      const len = spec.length * f;
+      const info = state.feature?.get(BRIDGE_INFO) as BridgeInfo | undefined;
+      lines.forEach((pts, part) => {
+        if (pts.length < 2) return;
+        if (info && (info.length[part] ?? Infinity) < MIN_BRIDGE_LENGTH_M) return;
+        const ends: [number[], number[]][] = [];
+        if (!info || info.free[2 * part] !== false) ends.push([pts[0], pts[1]]);
+        if (!info || info.free[2 * part + 1] !== false) ends.push([pts[pts.length - 1], pts[pts.length - 2]]);
+        for (const [p, q] of ends) {
+          const d = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
+          const ux = (p[0] - q[0]) / d;
+          const uy = (p[1] - q[1]) / d;
+          const nx = -uy;
+          const ny = ux;
+          g.beginPath();
+          g.moveTo(p[0] - nx * hw + (ux - nx) * len * Math.SQRT1_2, p[1] - ny * hw + (uy - ny) * len * Math.SQRT1_2);
+          g.lineTo(p[0] - nx * hw, p[1] - ny * hw);
+          g.lineTo(p[0] + nx * hw, p[1] + ny * hw);
+          g.lineTo(p[0] + nx * hw + (ux + nx) * len * Math.SQRT1_2, p[1] + ny * hw + (uy + ny) * len * Math.SQRT1_2);
+          g.stroke();
+        }
+      });
+      g.restore();
+      return;
+    }
     if (spec.kind === 'bridgeEnds') {
       // Quatre traits de 0,75 mm à 45° vers l'extérieur, aux extrémités du tablier (PO_2376).
       const hw = (spec.halfWidth ?? 0.5) * f;
@@ -856,6 +886,40 @@ function descriptiveLabel(ctx: Ctx, text: string): Style {
   });
 }
 
+/** Ajoute les têtes de tunnel (PO_2419) aux voies souterraines, jusqu'au 1:110 000. */
+function withTunnelMouths(ctx: Ctx, styles: Style[] | null, level: string): Style[] | null {
+  if (!styles || level !== 'tunnel' || ctx.s > 110_000) return styles;
+  return [...styles, marks(ctx, { kind: 'tunnelEnds', color: DTM50.black, spacing: 1, length: 0.5, lw: 0.2, halfWidth: 0.8 }, Z.bridge)];
+}
+
+/** Écriture descriptive centrée dans une emprise (LPO_037), mêmes caractères que ci-dessus. */
+function areaLabel(ctx: Ctx, text: string): Style {
+  return new Style({
+    zIndex: LABEL_Z.other,
+    text: new Text({
+      text,
+      font: `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`,
+      fill: new Fill({ color: DTM50.black }),
+      stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
+      placement: 'point',
+      overflow: true,
+    }),
+  });
+}
+
+/**
+ * Installations dessinées par leur emprise (symbole SO_0022 : contour tireté L00210) et une
+ * écriture de nature (LO_0198, LO_0210, LO_0683, LO_0712, LO_0019, LO_0900).
+ */
+const FACILITY_LABELS: Record<string, string> = {
+  Déchèterie: 'déchèterie',
+  "Station d'épuration": "station d'épuration",
+  'Aire de repos ou de service': 'aire de repos',
+  'Parc de loisirs': 'parc de loisirs',
+  'Parc zoologique': 'zoo',
+  'Centrale électrique': 'centrale électrique',
+};
+
 /** Styles géométriques (hors textes) d'un objet, ou `null` s'il n'est pas représenté. */
 function geometryStyles(
   ctx: Ctx,
@@ -1019,7 +1083,7 @@ function geometryStyles(
       const { base, level } = splitLevel(symbo);
       const rc = roadClass(base);
       if (!rc || s > rc.def.maxScale) return null;
-      return roadStyles(ctx, rc.def, rc.constr, level);
+      return withTunnelMouths(ctx, roadStyles(ctx, rc.def, rc.constr, level), level);
     }
 
     case 'routier_chemin':
@@ -1027,7 +1091,7 @@ function geometryStyles(
     case 'routier_chemin_sup': {
       if (!isLine || s > 110_000) return null;
       const { base, level } = splitLevel(symbo);
-      return pathStyles(ctx, base, level);
+      return withTunnelMouths(ctx, pathStyles(ctx, base, level), level);
     }
 
     case 'routier_liaison':
@@ -1047,7 +1111,7 @@ function geometryStyles(
       if (!isLine) return null;
       const { base, level } = splitLevel(symbo);
       if (s > railMaxScale(base)) return null;
-      return railStyles(ctx, base, level);
+      return withTunnelMouths(ctx, railStyles(ctx, base, level), level);
     }
 
     case 'bati_surf': {
@@ -1126,6 +1190,7 @@ function geometryStyles(
         ];
       }
       if (nature === 'Carrière') return [...dashed([1.0, 0.5]), picto(ctx, 'mine', Z.point, true)];
+      if (nature in FACILITY_LABELS) return [...dashed([1.0, 0.5]), areaLabel(ctx, FACILITY_LABELS[nature])];
       if (['Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
       if (['Stade', 'Golf', 'Hippodrome'].includes(nature)) {
         return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
@@ -1570,9 +1635,20 @@ function labelStyle(
       offsetY = -offsetX;
     }
   }
+  // Col (PO_1751) : symbole P00029 sur le point, nom à droite (LPO_036). Les tuiles ne donnent
+  // pas l'axe de la route : le symbole reste droit, ouvertures vers le haut et le bas.
+  let image: Icon | undefined;
+  if (layer === 'toponyme_oro_ponc' && typo.startsWith('ORO_COL') && ctx.s <= 110_000) {
+    const { canvas, anchor } = getPicto('pass', ctx.pr, ctx.k);
+    image = new Icon({ img: canvas, scale: 1 / ctx.pr, anchor });
+    textAlign = 'left';
+    textBaseline = 'bottom';
+    offsetX = mm(2.0) * ctx.k;
+  }
   return new Style({
     zIndex: def.z ?? LABEL_Z.other,
     geometry,
+    image,
     text: new Text({
       text,
       font: fontFor(def, ctx),
