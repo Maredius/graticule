@@ -58,6 +58,8 @@ export type GridLineStyle = 'solid' | 'dash';
 /** Résolution d'export PDF sélectionnable (DPI du rendu raster du fond cartographique). */
 export type PdfExportDpi = 150 | 200 | 300;
 
+export type PdfRasterEncoding = 'palette' | 'png' | 'jpeg';
+
 export interface PrintLayoutConfig {
   /** Repli de calcul tant que la coupure DTM n'est pas connue. */
   format: PaperFormat;
@@ -65,8 +67,11 @@ export interface PrintLayoutConfig {
   scaleDenominator: MapScale;
   /** Résolution (DPI) du rendu raster de l'export PDF (150/200/300). */
   dpi: PdfExportDpi;
-  /** Fond de carte du PDF sans perte (PNG, par défaut) ou compressé en JPEG (fichier léger). */
-  losslessRaster: boolean;
+  /**
+   * Encodage du fond de carte du PDF : palette de 256 couleurs (PNG indexé, net et léger, par
+   * défaut), PNG sans perte (fichier lourd) ou JPEG.
+   */
+  rasterEncoding: PdfRasterEncoding;
   extentLocked: boolean;
   lockedCenter3857: [number, number] | null;
 

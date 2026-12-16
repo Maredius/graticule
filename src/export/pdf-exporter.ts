@@ -3,7 +3,8 @@ import View from 'ol/View.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
 import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
-import type { PrintLayoutConfig, SheetGeometry } from '../types.ts';
+import type { PdfRasterEncoding, PrintLayoutConfig, SheetGeometry } from '../types.ts';
+import { encodeIndexedPng, quantizeToPalette } from './palette-png.ts';
 import { basemapCredits, createDtm50Basemap, dtm50MainLayer, type ExportTileStats } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
@@ -243,7 +244,16 @@ function compositeOlLayersToBlockCanvas(
  * nets à l'impression, sans les halos du JPEG ; le canevas est opaque, jsPDF n'ajoute pas de
  * masque alpha. JPEG (qualité 0,92) : fichier trois à cinq fois plus léger.
  */
-async function encodeBlock(canvas: HTMLCanvasElement, lossless: boolean): Promise<Uint8Array> {
+async function encodeBlock(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  encoding: PdfRasterEncoding,
+): Promise<Uint8Array> {
+  if (encoding === 'palette') {
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return encodeIndexedPng(quantizeToPalette(img));
+  }
+  const lossless = encoding === 'png';
   const blob = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob((b) => resolve(b), lossless ? 'image/png' : 'image/jpeg', lossless ? undefined : 0.92);
   });
@@ -656,11 +666,11 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         const upscale = blockPxW / renderW;
         compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, upscale, blockPadCss * upscale);
 
-        const lossless = config.losslessRaster !== false;
-        const bytes = await encodeBlock(blockCanvas, lossless);
+        const encoding = config.rasterEncoding ?? 'palette';
+        const bytes = await encodeBlock(blockCanvas, blockCtx, encoding);
         blocks.push({
           bytes,
-          format: lossless ? 'PNG' : 'JPEG',
+          format: encoding === 'jpeg' ? 'JPEG' : 'PNG',
           xMm: marginMm + (px0 / totalPxW) * mapWidthMm,
           yMm: mapTopMm + (py0 / totalPxH) * mapHeightMm,
           wMm: ((px1 - px0) / totalPxW) * mapWidthMm,

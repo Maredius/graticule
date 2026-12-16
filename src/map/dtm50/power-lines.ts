@@ -11,9 +11,8 @@
  * 0,25 mm (L00445) ; cercle ouvert Blue072 de 0,8 mm (P00287, trait 0,25 mm) centré sur la
  * ligne, à 3,5 mm de son origine puis tous les 7,0 mm.
  *
- * Écart : SPO_052 (pas de ligne de distribution dans une zone bâtie) n'est pas appliqué ; le
- * jeu ne contient que les lignes aériennes, presque absentes des bourgs où le réseau est
- * souterrain.
+ * SPO_052 (pas de ligne de distribution dans une zone bâtie) : les zones bâties du Plan IGN
+ * sont effacées de la couche après son rendu (voir `bua-mask.ts`).
  */
 
 import type Style from 'ol/style/Style.js';
