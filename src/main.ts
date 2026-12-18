@@ -14,6 +14,14 @@ import { formatCursorCoordinates } from './map/geometry-utils.ts';
 import { loadMarginFonts } from './layout/margin-fonts.ts';
 import { PrintLayoutController } from './layout/print-layout-controller.ts';
 
+// Cache local des tuiles PMTiles du site (public/sw.js) : une zone déjà vue se rouvre sans
+// nouveau téléchargement. En production seulement (le serveur de développement recharge tout).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((err) => {
+    console.info('[SIG-Graticule] cache local des tuiles indisponible :', err);
+  });
+}
+
 // ============================================================================
 // 1. THÈME CLAIR / SOMBRE & AIDE
 // ============================================================================
