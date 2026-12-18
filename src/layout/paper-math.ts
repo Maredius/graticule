@@ -91,6 +91,12 @@ const MILITARY_MARGINS_MM = { top: 21, right: 14, bottom: 60, left: 14 } as cons
 const DTM_BOTTOM_MM = 96;
 /** Format papier préféré des feuilles DTM50 (DPS § 7.2.4, figure 10). */
 export const DTM_PAPER_MM = { w: 570, h: 750 } as const;
+/**
+ * Hauteur du papier d'une feuille à habillage bilingue : l'AC annexe B.2 admet d'agrandir les
+ * limites de travail (jusqu'à 870 × 980 mm) pour un habillage traduit ; la bande inférieure
+ * gagne ainsi la place des traductions.
+ */
+export const DTM_BILINGUAL_PAPER_H_MM = 780;
 
 export function getSheetMarginsMm(
   format: PaperFormat,
@@ -144,7 +150,7 @@ export function getPrintableSheetMetricsMm(
     // Format papier DPS § 7.2.4 : 570 × 750 mm de préférence, 900 × 1 000 mm au plus. Le
     // surplus de largeur élargit les marges latérales, celui de hauteur la bande inférieure.
     widthMm = Math.round(Math.max(DTM_PAPER_MM.w, mapWidthMm + m.left + m.right) * 10) / 10;
-    heightMm = Math.round(Math.max(DTM_PAPER_MM.h, mapHeightMm + m.top + m.bottom) * 10) / 10;
+    heightMm = Math.round(Math.max(g.paperHeightMm ?? DTM_PAPER_MM.h, mapHeightMm + m.top + m.bottom) * 10) / 10;
     const side = Math.round(((widthMm - mapWidthMm) / 2) * 10) / 10;
     m.left = side;
     m.right = Math.round((widthMm - mapWidthMm - side) * 10) / 10;
