@@ -18,7 +18,6 @@ L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de car
 - [Limites connues](#limites-connues)
 - [Raccourcis clavier](#raccourcis-clavier)
 - [Développement](#développement)
-- [Déploiement](#déploiement)
 - [Licence](#licence)
 
 ---
@@ -54,7 +53,7 @@ Bâtiments : au niveau de tuiles du 1:50 000, le Plan IGN ne garde que les gros 
 
 Écritures des objets linéaires : un nom de cours d'eau, de canal ou de vallée n'est répété qu'à 150 mm d'intervalle au moins (catalogue § 3.8.1 : 150 à 300 mm), sur le tronçon le plus rectiligne de la ligne ; un cartouche de numéro de route, tous les 80 mm. Les courbes maîtresses (multiples de 50 m) portent leur cote, en brun sur la courbe, par séries espacées de 120 mm (§ 3.11) ; une cote cède la place à un nom. Dans les zones bâties, les voies non classées entièrement comprises dans la zone prennent le symbole de rue (voie blanche bordée de noir), les routes classées gardent leur symbole de route (§ 2.1.1.1, figure 1).
 
-Noms des villes et villages : leur rang (catalogue § 3.6.1.1, styles « 1st » à « 5th class » de l'annexe D) vient de la population municipale de l'INSEE : plus de 500 000 habitants (et Paris) au 1er rang, de 100 000 à 500 000 au 2e, de 25 000 à 100 000 au 3e, de 5 000 à 25 000 au 4e, moins de 5 000 au 5e. Un nom de commune du Plan IGN prend la population de la commune de même nom dont la mairie (à défaut, le centre) est à moins de 15 km ; une commune déléguée d'une commune nouvelle (Caumont-l'Éventé dans Caumont-sur-Aure) prend la population de la commune nouvelle si elle en est le chef-lieu, sinon le 5e rang ; sans correspondance (quartier), le classement de l'IGN est gardé. Les noms administratifs « Commune de… » que l'IGN pose au milieu des communes nouvelles ne sont pas écrits : seuls les noms de bourgs le sont. Le fichier `public/dtm50/communes-population.json` est produit à chaque mise en ligne par `python3 scripts/communes-population.py` (API geo.api.gouv.fr) ; il n'est pas dans le dépôt, et sans lui (développement local) le classement de l'IGN est gardé. Les noms des communes passent avant tous les autres noms et symboles. Placement (§ 3.6.2, figure 21) : le nom est écrit dans la zone bâtie du bourg s'il y tient, sinon à côté, au bord de la zone en partant du centre vers le nord-est. Il reste au point d'écriture de l'IGN (centre du bourg) quand le bourg n'a pas de zone bâtie, ou quand ce bord est à plus de 12 mm ou hors de la tuile : la zone y est coupée, et OpenLayers n'écrit pas un texte ancré hors de sa tuile.
+Noms des villes et villages : leur rang (catalogue § 3.6.1.1, styles « 1st » à « 5th class » de l'annexe D) vient de la population municipale de l'INSEE : plus de 500 000 habitants (et Paris) au 1er rang, de 100 000 à 500 000 au 2e, de 25 000 à 100 000 au 3e, de 5 000 à 25 000 au 4e, moins de 5 000 au 5e. Un nom de commune du Plan IGN prend la population de la commune de même nom dont la mairie (à défaut, le centre) est à moins de 15 km ; une commune déléguée d'une commune nouvelle (Caumont-l'Éventé dans Caumont-sur-Aure) prend la population de la commune nouvelle si elle en est le chef-lieu, sinon le 5e rang ; sans correspondance (quartier), le classement de l'IGN est gardé. Les noms administratifs « Commune de… » que l'IGN pose au milieu des communes nouvelles ne sont pas écrits : seuls les noms de bourgs le sont. Le fichier `public/dtm50/communes-population.json` est produit par `python3 scripts/communes-population.py` (API geo.api.gouv.fr) ; il n'est pas dans le dépôt, et sans lui (développement local) le classement de l'IGN est gardé. Les noms des communes passent avant tous les autres noms et symboles. Placement (§ 3.6.2, figure 21) : le nom est écrit dans la zone bâtie du bourg s'il y tient, sinon à côté, au bord de la zone en partant du centre vers le nord-est. Il reste au point d'écriture de l'IGN (centre du bourg) quand le bourg n'a pas de zone bâtie, ou quand ce bord est à plus de 12 mm ou hors de la tuile : la zone y est coupée, et OpenLayers n'écrit pas un texte ancré hors de sa tuile.
 
 Allègement : seuls les noms d'édifices utiles au terrain sont écrits (châteaux, forts et ruines, aérodromes, écluses et barrages, gares, sites militaires, centrales, phares) ; écoles, maisons de retraite, gymnases, services administratifs ou de secours ne le sont pas. Les gendarmeries sont signalées par l'écriture descriptive « gendarmerie » (en toutes lettres, sans le nom de la brigade). Les traits d'extrémité des ponts ne sont dessinés qu'aux extrémités libres d'un ouvrage d'au moins 40 m, même quand l'IGN le découpe en plusieurs tronçons ; il en va de même des têtes de tunnel (PO_2419, P00073), posées aux deux bouts des tunnels routiers et ferroviaires, ailes tournées vers la voie à l'air libre.
 
@@ -103,20 +102,19 @@ Lignes électriques de distribution (Cable AT005, PO_7033) : le Plan IGN ne port
 
 #### Tuiles des cultures et des haies
 
-Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même, avec les lignes HTA, en trois fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles` et `tiles/hta.pmtiles`, posés dans le bucket à côté du site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
+Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même, avec les lignes HTA, en trois fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles` et `tiles/hta.pmtiles` servis avec le site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
 
-Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local, bucket pas encore garni) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent.
+Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent.
 
-Les fichiers sont fabriqués par le workflow [`agri-tiles.yml`](.github/workflows/agri-tiles.yml), à lancer à la main (*Actions* → *Build agri tiles* → *Run workflow*) quand un nouveau millésime paraît (le RPG une fois par an) :
+Les fichiers sont fabriqués par le script [`scripts/agri-tiles.py`](scripts/agri-tiles.py), à relancer quand un nouveau millésime paraît (le RPG une fois par an) :
 
-1. le script [`scripts/agri-tiles.py`](scripts/agri-tiles.py) liste les téléchargements de la Géoplateforme et garde la dernière édition GeoPackage de chaque zone (régions et départements d'outre-mer pour le RPG, France métropolitaine pour la BD HAIE) ;
+1. le script liste les téléchargements de la Géoplateforme et garde la dernière édition GeoPackage de chaque zone (régions et départements d'outre-mer pour le RPG, France métropolitaine pour la BD HAIE) ;
 2. chaque archive est téléchargée, décompressée et convertie en FlatGeobuf WGS 84 avec les seuls attributs utiles (`ogr2ogr`), puis effacée, une zone après l'autre ;
-3. [tippecanoe](https://github.com/felt/tippecanoe) 2.79 découpe le tout, sans supprimer d'objet (`--no-tile-size-limit`, `--no-feature-limit`) et sans simplifier les sommets partagés par deux parcelles (`--no-simplification-of-shared-nodes`) ;
-4. les fichiers sont copiés dans le bucket, sous `tiles/`, le cache Edge Services est purgé, puis le workflow vérifie que le site répond bien aux requêtes partielles (code 206 et en-tête `PMTiles`) ; il échoue sinon.
+3. [tippecanoe](https://github.com/felt/tippecanoe) 2.79 découpe le tout, sans supprimer d'objet (`--no-tile-size-limit`, `--no-feature-limit`) et sans simplifier les sommets partagés par deux parcelles (`--no-simplification-of-shared-nodes`).
 
-Options du lancement : `only` (`rpg`, `haies` ou `hta`, pour un seul jeu), `zones` (ex. `R75`, pour un essai sur une région), `upload` (décoché : les fichiers sont gardés trois jours en artefact du workflow, sans toucher au bucket). En local : `python3 scripts/agri-tiles.py public/tiles --zones R75`, ou `--from-files rpg=a.gpkg haies=b.gpkg` à partir de GeoPackage déjà téléchargés (outils requis : `curl`, `7z`, GDAL, tippecanoe). Le dossier `public/tiles/` est ignoré par Git.
+Exemples : `python3 scripts/agri-tiles.py public/tiles --zones R75` (essai sur une région), ou `--from-files rpg=a.gpkg haies=b.gpkg` à partir de GeoPackage déjà téléchargés (outils requis : `curl`, `7z`, GDAL, tippecanoe). Le dossier `public/tiles/` est ignoré par Git.
 
-Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. La liste est mise à jour automatiquement : le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi), et la mise en ligne du site, relancée chaque jeudi matin, télécharge celui du cycle en vigueur (voir [Déploiement](#déploiement)). Le fichier `public/dtm50/obstacles-sia.json` du dépôt sert de repli ; il se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
+Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. Le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi). Le fichier `public/dtm50/obstacles-sia.json` du dépôt se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
 
 ---
@@ -201,8 +199,8 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 | IGN — BD TOPO | Objets rares absents des tuiles (héliports, piscicultures, conduites forcées, grottes…) | WFS de la Géoplateforme, filtré à l'emprise de la vue |
 | IGN — RGE ALTI® | Guide des altitudes | WMS raster (BIL) et service de calcul altimétrique de la Géoplateforme |
 | IGN — ADMIN EXPRESS | Schéma des limites et noms des zones | WFS de la Géoplateforme |
-| INSEE via [geo.api.gouv.fr](https://geo.api.gouv.fr/) | Rang des noms de villes, nom par défaut de la feuille | Fichier `communes-population.json` produit au déploiement |
-| [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux | Fichier de l'eAIP (ENR 5.4) téléchargé au déploiement et servi avec le site |
+| INSEE via [geo.api.gouv.fr](https://geo.api.gouv.fr/) | Rang des noms de villes, nom par défaut de la feuille | Fichier `communes-population.json` produit par script |
+| [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux | Fichier de l'eAIP (ENR 5.4) converti et servi avec le site |
 | Modèle WMM 2025 (paquet [`geomagnetism`](https://www.npmjs.com/package/geomagnetism)) | Déclinaison magnétique | Calcul local, sans appel réseau |
 
 Les attributions figurent dans l'interface et sur les PDF exportés.
@@ -246,7 +244,7 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
 
 ### Prérequis et commandes
 
-Node.js 22 (version utilisée par le déploiement) et npm.
+Node.js 22 et npm.
 
 ```bash
 npm install      # installe les dépendances
@@ -321,30 +319,6 @@ scripts/                          Obstacles du SIA, populations INSEE, tuiles RP
 - **Habillage en primitives.** `military-marginalia.ts` produit une liste de traits, aplats et textes en millimètres, peinte par Canvas 2D à l'écran et par jsPDF (`pdf-marginalia.ts`) à l'export.
 - **Projection de la feuille.** Chaque feuille DTM est affichée dans une Mercator transverse centrée sur son méridien ; le quadrillage UTM y est tracé avec sa convergence.
 - **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites, affichées au fur et à mesure ; l'export les attend dans un délai borné.
-
----
-
-## Déploiement
-
-Chaque modification de la branche `main` déclenche le workflow GitHub Actions [`deploy.yml`](.github/workflows/deploy.yml), qui tourne aussi chaque jeudi à 5 h 23 UTC (début des cycles AIRAC) et peut être lancé à la main (*Run workflow*) :
-
-1. téléchargement du fichier d'obstacles du SIA du cycle en vigueur et conversion (`scripts/sia-obstacles.py --fetch`) ; en cas d'échec, le fichier du dépôt est gardé et un avertissement apparaît dans le journal ;
-2. installation des dépendances (`npm ci`) et build (`npm run build`) ;
-3. synchronisation du dossier `dist/` vers un bucket Scaleway Object Storage avec `rclone`, sauf le préfixe `tiles/` (tuiles des cultures et des haies, fabriquées à part : voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies)) ;
-4. purge complète du cache **Edge Services** (si configuré), pour que la nouvelle version soit servie immédiatement.
-
-Secrets GitHub nécessaires :
-
-| Secret | Contenu |
-| --- | --- |
-| `SCW_ENDPOINT` | Point d'accès S3 Scaleway (ex. `https://s3.fr-par.scw.cloud`) |
-| `SCW_ACCESS_KEY_ID` | Clé d'accès API Scaleway |
-| `SCW_SECRET_ACCESS_KEY` | Clé secrète API Scaleway |
-| `SCW_BUCKET` | Nom du bucket qui héberge le site |
-| `SCW_EDGE_PIPELINE_ID` | *(optionnel)* ID du pipeline Edge Services à purger après chaque déploiement |
-| `SCW_EDGE_SECRET_KEY` | *(optionnel)* Clé secrète API avec la permission `EdgeServicesFullAccess` ; à défaut, `SCW_SECRET_ACCESS_KEY` est utilisée |
-
-Sans purge automatique, ou si l'ancienne version reste affichée, faites un rechargement forcé (`Ctrl` + `Maj` + `R`) ou purgez le cache Edge Services dans la console Scaleway. Les fichiers JS et CSS changent de nom à chaque build : seul `index.html` peut rester en cache.
 
 ---
 
