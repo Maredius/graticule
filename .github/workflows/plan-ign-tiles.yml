@@ -1,4 +1,4 @@
-name: Build Plan IGN tiles (pilote)
+name: Build Plan IGN tiles
 
 # Copie des tuiles vectorielles du Plan IGN (Géoplateforme) en PMTiles servis avec le site,
 # sous `tiles/` (préfixe que le déploiement ne touche pas) : `plan-ign.pmtiles` (tuiles
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       bbox:
-        description: "Emprise ouest,sud,est,nord en degrés (vide : pilote Creuse, Indre, Cher)"
+        description: "Emprise : france (métropole), ouest,sud,est,nord en degrés, ou vide (pilote Creuse, Indre, Cher)"
         required: false
-        default: ""
+        default: "france"
       upload:
         description: "Déposer les fichiers sur le bucket (sinon : artefact de 3 jours)"
         type: boolean
@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 355
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -38,15 +38,24 @@ jobs:
         with:
           python-version: "3.12"
 
+      # France entière : ~8 Go de tuiles, écrits deux fois (fichier temporaire puis PMTiles).
+      # Les outils préinstallés inutiles ici sont retirés pour libérer le disque.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
       - name: Build tiles
         env:
           BBOX: ${{ inputs.bbox }}
         run: |
-          pip install --quiet pmtiles
-          args=("$RUNNER_TEMP/tiles")
-          [ -n "$BBOX" ] && args+=(--bbox "$BBOX")
+          pip install --quiet pmtiles shapely
+          args=("$RUNNER_TEMP/tiles" --workers 32)
+          if [ "$BBOX" = "france" ]; then args+=(--france); elif [ -n "$BBOX" ]; then args+=(--bbox "$BBOX"); fi
           python3 scripts/plan-ign-tiles.py "${args[@]}"
           ls -la "$RUNNER_TEMP/tiles"
+          df -h /
 
       - name: Keep tiles as artifact
         if: ${{ !inputs.upload }}
