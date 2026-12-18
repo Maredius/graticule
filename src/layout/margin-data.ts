@@ -23,6 +23,7 @@ import type Polygon from 'ol/geom/Polygon.js';
 import type MultiPolygon from 'ol/geom/MultiPolygon.js';
 import { toLonLat, fromLonLat } from 'ol/proj.js';
 import { PLAN_IGN_TILES_URL } from '../map/basemaps.ts';
+import { readPlanIgnTile } from '../map/dtm50/plan-ign-tiles.ts';
 import type { NetworkLine } from './objectives.ts';
 import { GEOPF_WFS_URL } from '../map/dtm50/wfs.ts';
 
@@ -292,12 +293,16 @@ function planIgnTile(z: number, x: number, y: number, signal?: AbortSignal): Pro
   if (hit) return hit;
   const job = (async (): Promise<RenderFeature[] | null> => {
     try {
-      const url = PLAN_IGN_TILES_URL.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-      const res = await fetch(url, { signal: anySignal(signal, timeoutSignal(20000)) });
-      // Tuile absente (mer, hors couverture) : vide, pas un échec
-      if (res.status === 404 || res.status === 204) return [];
-      if (!res.ok) return null;
-      const buf = await res.arrayBuffer();
+      // Copie servie avec le site d'abord (tiles/plan-ign.pmtiles), data.geopf.fr sinon.
+      let buf = await readPlanIgnTile('plan-ign', z, x, y);
+      if (!buf) {
+        const url = PLAN_IGN_TILES_URL.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
+        const res = await fetch(url, { signal: anySignal(signal, timeoutSignal(20000)) });
+        // Tuile absente (mer, hors couverture) : vide, pas un échec
+        if (res.status === 404 || res.status === 204) return [];
+        if (!res.ok) return null;
+        buf = await res.arrayBuffer();
+      }
       if (buf.byteLength === 0) return [];
       const size = (2 * WEB_MERCATOR_HALF) / 2 ** z;
       const extent = [-WEB_MERCATOR_HALF + x * size, WEB_MERCATOR_HALF - (y + 1) * size, -WEB_MERCATOR_HALF + (x + 1) * size, WEB_MERCATOR_HALF - y * size];
