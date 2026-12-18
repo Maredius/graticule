@@ -168,7 +168,9 @@ async function elevationFromWms(pts: Array<[number, number] | null>, box: LonLat
   const north = box.north + pad;
   const kmX = (east - west) * 111.32 * Math.cos((((south + north) / 2) * Math.PI) / 180);
   const kmY = (north - south) * 110.57;
-  const scale = 768 / Math.max(kmX, kmY);
+  // Le guide échantillonne environ 65 × 65 points : un raster de 256 px de côté (environ 4 pixels
+  // par intervalle) suffit, pour 0,25 Mo au lieu de 2,1 Mo à 768 px.
+  const scale = 256 / Math.max(kmX, kmY);
   const width = Math.max(16, Math.round(kmX * scale));
   const height = Math.max(16, Math.round(kmY * scale));
   const params = new URLSearchParams({
