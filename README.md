@@ -114,6 +114,8 @@ Les fichiers sont fabriqués par le script [`scripts/agri-tiles.py`](scripts/agr
 
 Exemples : `python3 scripts/agri-tiles.py public/tiles --zones R75` (essai sur une région), ou `--from-files rpg=a.gpkg haies=b.gpkg` à partir de GeoPackage déjà téléchargés (outils requis : `curl`, `7z`, GDAL, tippecanoe). Le dossier `public/tiles/` est ignoré par Git.
 
+Le Plan IGN lui-même peut aussi être servi avec le site, en deux fichiers fabriqués par [`scripts/plan-ign-tiles.py`](scripts/plan-ign-tiles.py) (pilote : Creuse, Indre et Cher, niveaux 6 à 14) : `tiles/plan-ign.pmtiles`, les tuiles de l'IGN compressées en gzip (le service les envoie brutes ; environ 40 % de données en moins), et `tiles/plan-ign-bati.pmtiles`, réduit aux couches `bati_surf` et `bati_zone_surf` que la carte lit dans le niveau suivant (environ dix fois moins lourd que les tuiles complètes). Les tuiles ne sont ni décodées ni réencodées : leur contenu reste celui de l'IGN, octet pour octet. La carte lit ces fichiers en premier et passe par data.geopf.fr hors de leur emprise ou de leurs niveaux, ou s'ils manquent. Exemple : `python3 scripts/plan-ign-tiles.py public/tiles --bbox 2.0,46.5,2.34,46.75` (paquet `pmtiles`).
+
 Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. Le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi). Le fichier `public/dtm50/obstacles-sia.json` du dépôt se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
 
@@ -193,7 +195,7 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 
 | Source | Usage | Accès |
 | --- | --- | --- |
-| [IGN — Géoplateforme](https://geoservices.ign.fr/) : Plan IGN | Fond DTM50, limite d'État, hydrographie des schémas | Tuiles vectorielles TMS publiques, sans clé |
+| [IGN — Géoplateforme](https://geoservices.ign.fr/) : Plan IGN | Fond DTM50, limite d'État, hydrographie des schémas | Tuiles vectorielles TMS publiques, sans clé ; copie PMTiles servie avec le site sur l'emprise fabriquée |
 | IGN — RPG (ASP) et BD HAIE | Cultures et haies du fond DTM50 | PMTiles servis avec le site (fabriqués depuis le [service de téléchargement](https://data.geopf.fr/telechargement/capabilities)), WFS de la Géoplateforme en repli |
 | Agence ORE / Enedis — réseau aérien HTA | Lignes électriques de distribution | PMTiles servis avec le site (fabriqués depuis l'export GeoJSON de l'open data, Licence Ouverte) |
 | IGN — BD TOPO | Objets rares absents des tuiles (héliports, piscicultures, conduites forcées, grottes…) | WFS de la Géoplateforme, filtré à l'emprise de la vue |
@@ -260,7 +262,7 @@ Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `s
 ### Stack technique
 
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
-- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures, des haies et des lignes HTA ; **fflate** pour la compression des fonds en palette.
+- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures, des haies, des lignes HTA et la copie du Plan IGN ; **fflate** pour la compression des fonds en palette.
 - **proj4** (projections UTM et Mercator transverses locales), **mgrs** (quadrillage militaire), **geomagnetism** (déclinaison WMM).
 - **jsPDF** : assemblage des PDF dans un module Worker.
 - Charte graphique autonome : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework d'interface.
@@ -286,6 +288,7 @@ src/
 │   │   ├── bua-mask.ts           Effacement des haies et lignes HTA en zone bâtie et le long des voies
 │   │   ├── measure.ts            Longueurs et largeurs sur la carte
 │   │   ├── agri-tiles.ts · wfs.ts  Chargement PMTiles et WFS (repli, filtres CQL)
+│   │   ├── plan-ign-tiles.ts      Copie PMTiles du Plan IGN, lue avant data.geopf.fr
 │   │   ├── obstacles.ts          Obstacles du SIA : chargement, doublons avec le Plan IGN
 │   │   └── obstacles-style.ts    Obstacles : symboles, regroupements, écritures
 │   ├── projection.ts             Fuseaux UTM, Mercator transverses locales, conversions

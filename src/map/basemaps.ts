@@ -9,6 +9,7 @@ import type FeatureFormat from 'ol/format/Feature.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
 import { reprojectTileFeatures, type TargetProjection } from './dtm50/tile-projection.ts';
+import { readPlanIgnTile, type PlanIgnArchive } from './dtm50/plan-ign-tiles.ts';
 import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
@@ -90,11 +91,23 @@ export function retryingVectorTileLoad(
   postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>,
   /** Projection de la vue : objets reprojetés une fois au chargement (voir `tile-projection.ts`). */
   targetProjection?: TargetProjection,
+  /** Copie du Plan IGN servie avec le site, lue d'abord (voir `dtm50/plan-ign-tiles.ts`). */
+  archive?: PlanIgnArchive,
 ): LoadFunction {
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
     vt.setLoader((extent, _resolution, projection) => {
       void (async () => {
+        if (archive) {
+          const [z, x, y] = vt.tileCoord;
+          const buf = await readPlanIgnTile(archive, z, x, y);
+          if (buf) {
+            const features = format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[];
+            await postProcess?.(features, projection, extent);
+            vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
+            return;
+          }
+        }
         for (let attempt = 0; attempt <= VECTOR_TILE_RETRY_DELAYS_MS.length; attempt++) {
           const ctrl = new AbortController();
           const stopTimer = patientTimeout(ctrl, VECTOR_TILE_TIMEOUT_MS);
@@ -176,6 +189,7 @@ interface Dtm50SourceSpec {
   exportMode: boolean;
   postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>;
   viewProjection?: TargetProjection;
+  archive?: PlanIgnArchive;
 }
 
 function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
@@ -201,6 +215,7 @@ function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
         : undefined,
       spec.postProcess,
       spec.viewProjection,
+      spec.archive,
     ),
   });
   if (spec.exportMode) {
@@ -267,6 +282,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     exportMode,
     sourceResolutionFactor: options.sourceResolutionFactor,
     viewProjection: options.viewProjection,
+    archive: 'plan-ign',
     // Les doublons Plan IGN / obstacles du SIA se repèrent au chargement : la liste du SIA doit
     // donc être là avant la première tuile.
     postProcess: async (features, projection, extent) => {
@@ -282,6 +298,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     tileSize: 128,
     sourceResolutionFactor: options.sourceResolutionFactor,
     viewProjection: options.viewProjection,
+    archive: 'plan-ign-bati',
     format: new MVT({ layers: ['bati_surf', 'bati_zone_surf'] }),
     stats: buildingStats,
     report,
