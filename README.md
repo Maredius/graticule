@@ -104,6 +104,8 @@ Lignes électriques de distribution (Cable AT005, PO_7033) : le Plan IGN ne port
 
 Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même, avec les lignes HTA, en trois fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles` et `tiles/hta.pmtiles` servis avec le site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
 
+Les plages déjà lues dans ces fichiers sont gardées dans le navigateur par un service worker (`public/sw.js`), rangées sous l'ETag du fichier : une zone déjà vue se rouvre sans nouveau téléchargement, et un fichier régénéré remplace l'ancien.
+
 Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent.
 
 Les fichiers sont fabriqués par le script [`scripts/agri-tiles.py`](scripts/agri-tiles.py), à relancer quand un nouveau millésime paraît (le RPG une fois par an) :
@@ -172,7 +174,7 @@ Chaque feuille DTM est affichée dans une **projection de Mercator transverse ce
 Le guide des altitudes et le schéma des limites s'appuient sur des données de la Géoplateforme téléchargées à la demande :
 
 - **altitudes** : MNT RGE ALTI® en une seule requête (WMS raster `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` au format BIL 32 bits), avec repli sur le service de calcul altimétrique ;
-- **limites** : départements et régions d'ADMIN EXPRESS (WFS), limite d'État du Plan IGN ; chaque zone est nommée par le département qui la contient ;
+- **limites** : départements et régions d'ADMIN EXPRESS (un fichier par département servi avec le site, fabriqué par `scripts/admin-boundaries.py` ; WFS en repli), limite d'État du Plan IGN ; chaque zone est nommée par le département qui la contient ;
 - **hydrographie des schémas** (limites, assemblage) : cours d'eau principaux, plans d'eau, trait de côte et frontières lus dans les tuiles vectorielles Plan IGN.
 - **objectifs** : routes et voies ferrées lues dans les mêmes tuiles Plan IGN, communes, populations et position des mairies de geo.api.gouv.fr (la distance est mesurée jusqu'au bourg, § 3.9.4.3).
 
@@ -200,7 +202,7 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 | Agence ORE / Enedis — réseau aérien HTA | Lignes électriques de distribution | PMTiles servis avec le site (fabriqués depuis l'export GeoJSON de l'open data, Licence Ouverte) |
 | IGN — BD TOPO | Objets rares absents des tuiles (héliports, piscicultures, conduites forcées, grottes…) | WFS de la Géoplateforme, filtré à l'emprise de la vue |
 | IGN — RGE ALTI® | Guide des altitudes | WMS raster (BIL) et service de calcul altimétrique de la Géoplateforme |
-| IGN — ADMIN EXPRESS | Schéma des limites et noms des zones | WFS de la Géoplateforme |
+| IGN — ADMIN EXPRESS | Schéma des limites et noms des zones | Fichiers par département servis avec le site (mêmes sommets ; limites de région tirées des contours des départements), WFS de la Géoplateforme en repli |
 | INSEE via [geo.api.gouv.fr](https://geo.api.gouv.fr/) | Rang des noms de villes, nom par défaut de la feuille | Fichier `communes-population.json` produit par script |
 | [Service de l'Information Aéronautique](https://www.sia.aviation-civile.gouv.fr/) (SIA) | Obstacles verticaux | Fichier de l'eAIP (ENR 5.4) converti et servi avec le site |
 | Modèle WMM 2025 (paquet [`geomagnetism`](https://www.npmjs.com/package/geomagnetism)) | Déclinaison magnétique | Calcul local, sans appel réseau |

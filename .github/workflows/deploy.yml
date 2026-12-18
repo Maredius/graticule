@@ -45,6 +45,14 @@ jobs:
           python3 scripts/communes-population.py public/dtm50/communes-population.json \
             || echo "::warning::Populations des communes non téléchargées : classement de l'IGN gardé."
 
+      # Limites administratives (ADMIN EXPRESS COG CARTO) du schéma des limites, un fichier par
+      # département : lues sur le site plutôt qu'en WFS. En cas d'échec, la carte lit le WFS.
+      - name: Refresh administrative boundaries
+        continue-on-error: true
+        run: |
+          python3 scripts/admin-boundaries.py public/dtm50/admin \
+            || echo "::warning::Limites ADMIN EXPRESS non téléchargées : lecture en WFS."
+
       - name: Install dependencies and build
         run: |
           npm ci

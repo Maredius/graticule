@@ -497,6 +497,75 @@ async function loadAdminUnits(typeName: string, level: number, box: LonLatBox, s
   }
 }
 
+/**
+ * Limites servies avec le site (`dtm50/admin/`, fabriquées par `scripts/admin-boundaries.py`
+ * à chaque mise en ligne) : un fichier par département, mêmes sommets qu'ADMIN EXPRESS. Les
+ * limites de région y sont les tronçons des contours de départements qui bordent une autre
+ * région (`e`). `null` si les fichiers manquent (développement local) : lecture en WFS.
+ */
+interface StaticAdminIndex {
+  regions: Record<string, string>;
+  departements: Array<{ c: string; b: [number, number, number, number] }>;
+}
+interface StaticAdminDep {
+  c: string;
+  n: string;
+  r: string;
+  p: Array<Array<Array<[number, number]>>>;
+  e: Array<Array<[number, number]>>;
+}
+
+let staticAdminIndex: Promise<StaticAdminIndex | null> | null = null;
+const staticAdminDeps = new Map<string, Promise<StaticAdminDep | null>>();
+const ADMIN_BASE = `${import.meta.env.BASE_URL}dtm50/admin/`;
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+  try {
+    const res = await fetch(url, { signal: anySignal(signal, timeoutSignal(30000)) });
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function loadStaticAdmin(box: LonLatBox, signal?: AbortSignal): Promise<{ deps: AdminUnit[]; regs: AdminUnit[] } | null> {
+  staticAdminIndex ??= fetchJson<StaticAdminIndex>(`${ADMIN_BASE}index.json`).then((i) => {
+    if (!i?.departements?.length) staticAdminIndex = null;
+    return i?.departements?.length ? i : null;
+  });
+  const index = await staticAdminIndex;
+  if (!index) return null;
+  const codes = index.departements
+    .filter(({ b }) => b[0] <= box.east && b[2] >= box.west && b[1] <= box.north && b[3] >= box.south)
+    .map((d) => d.c);
+  const files = await Promise.all(
+    codes.map((c) => {
+      let job = staticAdminDeps.get(c);
+      if (!job) {
+        job = fetchJson<StaticAdminDep>(`${ADMIN_BASE}${c}.json`, signal).then((d) => {
+          if (!d) staticAdminDeps.delete(c);
+          return d;
+        });
+        staticAdminDeps.set(c, job);
+      }
+      return job;
+    }),
+  );
+  if (files.some((f) => !f)) return null;
+  const deps: AdminUnit[] = [];
+  const regLines = new Map<string, Array<Array<[number, number]>>>();
+  for (const d of files as StaticAdminDep[]) {
+    deps.push({ level: 6, name: d.n, region: d.r, polygons: d.p });
+    const lines = regLines.get(d.r) ?? [];
+    lines.push(...d.e);
+    regLines.set(d.r, lines);
+  }
+  // Régions : tracés seuls (un « polygone » par tronçon), le nom vient de l'index.
+  const regs: AdminUnit[] = [...regLines].map(([r, lines]) => ({ level: 4, name: index.regions[r] ?? '', region: r, polygons: lines.map((l) => [l]) }));
+  return { deps, regs };
+}
+
 function pointInRing(lon: number, lat: number, ring: Array<[number, number]>): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -532,11 +601,10 @@ export async function loadAdminBoundaries(
   // Zone élargie de 40 % : les petits déplacements de la feuille réutilisent la même réponse.
   const pad = Math.max(box.east - box.west, box.north - box.south) * 0.4;
   const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
-  const [deps, regs, plan] = await Promise.all([
-    loadAdminUnits('departement', 6, padded, signal),
-    loadAdminUnits('region', 4, padded, signal),
-    loadPlanIgnContext(padded, signal),
-  ]);
+  const [local, plan] = await Promise.all([loadStaticAdmin(padded, signal), loadPlanIgnContext(padded, signal)]);
+  const [deps, regs] = local
+    ? [local.deps, local.regs]
+    : await Promise.all([loadAdminUnits('departement', 6, padded, signal), loadAdminUnits('region', 4, padded, signal)]);
   if (!deps || !regs) return null;
   const out: BoundaryFeature[] = [];
   if (plan?.frontiers.length) out.push({ level: 2, name: '', lines: plan.frontiers });
