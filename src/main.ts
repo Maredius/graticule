@@ -66,11 +66,21 @@ modalHelp?.addEventListener('click', (e) => {
 // Échelle de la carte principale (pixel normalisé de 0,28 mm) : la symbologie DTM50 est
 // dimensionnée en millimètres papier.
 let mainMap: Map | null = null;
+// Appelée par la fonction de style pour chaque objet dessiné : `getPointResolution` passe par
+// proj4 (quatre reprojections) en projection de feuille, d'où un cache de la dernière valeur
+// (même résolution, même centre, même projection).
+let scaleMemo = { resolution: NaN, x: NaN, y: NaN, code: '', value: 0 };
 function mainScaleDenominator(resolution: number): number {
   const view = mainMap?.getView();
   const center = view?.getCenter();
   if (!view || !center) return scaleFromGroundResolution(resolution * Math.cos((46.5 * Math.PI) / 180));
-  return scaleFromGroundResolution(getPointResolution(view.getProjection(), resolution, center, 'm'));
+  const projection = view.getProjection();
+  const code = projection.getCode();
+  const m = scaleMemo;
+  if (m.resolution === resolution && m.x === center[0] && m.y === center[1] && m.code === code) return m.value;
+  const value = scaleFromGroundResolution(getPointResolution(projection, resolution, center, 'm'));
+  scaleMemo = { resolution, x: center[0], y: center[1], code, value };
+  return value;
 }
 function mainSourceResolutionFactor(): number {
   const view = mainMap?.getView();
@@ -82,6 +92,7 @@ function mainSourceResolutionFactor(): number {
 const dtm50 = createMainDtm50Basemap({
   scaleDenominator: mainScaleDenominator,
   sourceResolutionFactor: mainSourceResolutionFactor,
+  viewProjection: () => mainMap?.getView().getProjection(),
 });
 
 const map = new Map({

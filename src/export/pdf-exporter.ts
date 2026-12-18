@@ -529,6 +529,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     pixelRatio: () => detailFactor,
     scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,
     onTileProgress: onExportTileProgress,
+    viewProjection: () => epsgCode,
   });
   const tileGrid: TileGrid | null = dtm50MainLayer(exportBasemapLayer).getSource()?.getTileGrid() ?? null;
   // Marge de rendu autour de chaque bloc (pixels CSS) pour que les étiquettes proches d'une

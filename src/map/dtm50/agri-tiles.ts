@@ -16,6 +16,7 @@ import { createXYZ } from 'ol/tilegrid.js';
 import type OlVectorTile from 'ol/VectorTile.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { WfsLoadStats } from './wfs.ts';
+import { reprojectTileFeatures, type TargetProjection } from './tile-projection.ts';
 
 export type AgriTileset = 'rpg' | 'haies' | 'hta';
 
@@ -93,6 +94,8 @@ export interface AgriTileSourceOptions {
   sourceResolutionFactor?: () => number;
   /** Progression des chargements (export PDF). */
   onProgress?: (stats: WfsLoadStats) => void;
+  /** Voir `Dtm50LayerOptions.viewProjection`. */
+  viewProjection?: TargetProjection;
 }
 
 /** Source de tuiles vectorielles lue dans un fichier PMTiles. */
@@ -122,7 +125,7 @@ export function createAgriTileSource(name: AgriTileset, options: AgriTileSourceO
               const features = result?.data
                 ? (format.readFeatures(result.data, { extent, featureProjection: projection }) as FeatureLike[])
                 : [];
-              vt.setFeatures(features);
+              vt.setFeatures(reprojectTileFeatures(vt, features, projection, options.viewProjection));
               return;
             } catch {
               await new Promise((resolve) => window.setTimeout(resolve, 500 * (attempt + 1)));
