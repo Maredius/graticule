@@ -75,6 +75,11 @@ export interface MgCircle {
   lw?: number;
   sa?: number;
   fa?: number;
+  /**
+   * Point de l'indicateur de chargement (0, 1 ou 2) : à l'écran, le point actif est choisi à la
+   * peinture (`paintMarginaliaOnCanvas`), sans reconstruire l'habillage à chaque phase.
+   */
+  blink?: number;
 }
 
 /**
@@ -394,8 +399,8 @@ class Painter {
     this.prims.push({ k: 'path', pts, closed: true, stroke: o.stroke, fill: o.fill, fa: o.fa, sa: o.sa, dash: o.dash, lw: (o.lw ?? 0.2) * this.fs });
   }
 
-  circle(cx: number, cy: number, r: number, o: { stroke?: string; fill?: string; lw?: number; fa?: number; sa?: number }): void {
-    this.prims.push({ k: 'circle', cx, cy, r, stroke: o.stroke, fill: o.fill, fa: o.fa, sa: o.sa, lw: (o.lw ?? 0.2) * this.fs });
+  circle(cx: number, cy: number, r: number, o: { stroke?: string; fill?: string; lw?: number; fa?: number; sa?: number; blink?: number }): void {
+    this.prims.push({ k: 'circle', cx, cy, r, stroke: o.stroke, fill: o.fill, fa: o.fa, sa: o.sa, lw: (o.lw ?? 0.2) * this.fs, blink: o.blink });
   }
 }
 
@@ -3081,12 +3086,14 @@ function miniBox(ctx: MarginaliaContext, x: number, y: number, w: number, h: num
 }
 
 /** Indicateur d'actualisation : libellé et trois points dont l'un s'allume à tour de rôle. */
+const LOADING_DOT_IDLE = '#c4c4c4';
+
 function drawLoadingIndicator(p: Painter, cx: number, cy: number, label: string, phase: number): void {
   const fs = p.fs;
   p.text(cx, cy - 1.2 * fs, label, 4.6, { align: 'center', base: 'bottom', italic: true, color: INK_SOFT });
   const active = ((phase % 3) + 3) % 3;
   for (let i = 0; i < 3; i++) {
-    p.circle(cx + (i - 1) * 2.2 * fs, cy + 0.9 * fs, 0.55 * fs, { fill: i === active ? INK : '#c4c4c4' });
+    p.circle(cx + (i - 1) * 2.2 * fs, cy + 0.9 * fs, 0.55 * fs, { fill: i === active ? INK : LOADING_DOT_IDLE, blink: i });
   }
 }
 
@@ -4198,12 +4205,50 @@ export function buildMilitaryMarginalia(ctx: MarginaliaContext): MgPrim[] {
 // Peinture Canvas 2D (aperçu écran)
 // ============================================================================
 
+/** Emprise (mm) d'un élément de l'habillage, large pour les textes (sans mesure). */
+const primBounds = new WeakMap<MgPrim, [number, number, number, number]>();
+function primBoundsMm(pr: MgPrim): [number, number, number, number] {
+  let b = primBounds.get(pr);
+  if (b) return b;
+  if (pr.k === 'path') {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of pr.pts) {
+      if (x < b[0]) b[0] = x;
+      if (y < b[1]) b[1] = y;
+      if (x > b[2]) b[2] = x;
+      if (y > b[3]) b[3] = y;
+    }
+    const m = (pr.lw ?? 0.2) / 2;
+    b = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
+  } else if (pr.k === 'image') {
+    b = [pr.x, pr.y, pr.x + pr.w, pr.y + pr.h];
+  } else if (pr.k === 'circle') {
+    const r = pr.r + (pr.lw ?? 0.2);
+    b = [pr.cx - r, pr.cy - r, pr.cx + r, pr.cy + r];
+  } else {
+    // Majorant : chaque caractère tient dans un carré du corps, quel que soit l'alignement.
+    const size = pr.pt * PT_TO_MM;
+    const r = size * (pr.s.length + 2);
+    b = [pr.x - r, pr.y - r, pr.x + r, pr.y + r];
+  }
+  primBounds.set(pr, b);
+  return b;
+}
+
+function intersectsMm(a: [number, number, number, number], b: [number, number, number, number]): boolean {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+
 export function paintMarginaliaOnCanvas(
   ctx: CanvasRenderingContext2D,
   prims: MgPrim[],
   originX: number,
   originY: number,
   pxPerMm: number,
+  /** Phase de l'indicateur de chargement (point actif), à défaut celle de la construction. */
+  loadingPhase?: number,
+  /** Partie visible de la feuille (mm) : les éléments hors de cette zone ne sont pas peints. */
+  visibleMm?: [number, number, number, number],
 ): void {
   const X = (v: number) => originX + v * pxPerMm;
   const Y = (v: number) => originY + v * pxPerMm;
@@ -4211,6 +4256,7 @@ export function paintMarginaliaOnCanvas(
   ctx.lineCap = 'butt';
   ctx.lineJoin = 'miter';
   for (const pr of prims) {
+    if (visibleMm && !intersectsMm(primBoundsMm(pr), visibleMm)) continue;
     if (pr.k === 'path') {
       if (pr.pts.length < 2) continue;
       ctx.beginPath();
@@ -4239,7 +4285,12 @@ export function paintMarginaliaOnCanvas(
       ctx.arc(X(pr.cx), Y(pr.cy), Math.max(0.5, pr.r * pxPerMm), 0, Math.PI * 2);
       if (pr.fill) {
         ctx.globalAlpha = pr.fa ?? 1;
-        ctx.fillStyle = pr.fill;
+        ctx.fillStyle =
+          pr.blink !== undefined && loadingPhase !== undefined
+            ? pr.blink === ((loadingPhase % 3) + 3) % 3
+              ? INK
+              : LOADING_DOT_IDLE
+            : pr.fill;
         ctx.fill();
       }
       if (pr.stroke) {

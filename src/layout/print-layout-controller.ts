@@ -141,6 +141,22 @@ export class PrintLayoutController {
   private loadingAnimTimer: number | null = null;
   private cachedMarginalia: MgPrim[] | null = null;
   private cachedMarginaliaKey = '';
+  /**
+   * Habillage déjà peint, à l'échelle de l'écran : réutilisé tel quel tant que ni l'habillage,
+   * ni l'échelle d'affichage, ni la phase de l'indicateur de chargement ne changent (pendant un
+   * déplacement de la carte ou l'arrivée des tuiles, seul le décalage change).
+   */
+  private marginaliaBitmap: {
+    canvas: HTMLCanvasElement;
+    prims: MgPrim[] | null;
+    key: string;
+    padMm: number;
+    pxPerMm: number;
+    dpr: number;
+    phase: number;
+  } | null = null;
+  /** Repeinture nette de l'habillage demandée pour la fin d'un zoom. */
+  private marginaliaSharpenPending = false;
   private userToggledLoupeManually = false;
   private savedViewBeforeLock: { lonLat: [number, number]; metersPerPixel: number } | null = null;
 
@@ -189,6 +205,7 @@ export class PrintLayoutController {
     this.loupeBasemap = createDtm50Basemap({
       pixelRatio: () => 1,
       scaleDenominator: () => this.config.scaleDenominator,
+      viewProjection: () => this.loupeView?.getProjection(),
     });
 
     // Nom automatique de la feuille (ville principale) : connu une fois les communes chargées.
@@ -1038,13 +1055,109 @@ export class PrintLayoutController {
     );
 
     // 4. Habillage hors-cadre (identique au PDF)
-    paintMarginaliaOnCanvas(
+    this.paintMarginalia(
       ctx,
       this.getMilitaryMarginalia(sheetExtent, metrics),
       sheetBox.left - metrics.mapLeftMm * screenPxPerMm,
       sheetBox.top - metrics.mapTopMm * screenPxPerMm,
       screenPxPerMm,
+      metrics,
+      dpr,
     );
+  }
+
+  /**
+   * Peinture de l'habillage : des milliers de textes et de tracés, trop coûteux à repeindre à
+   * chaque image de la carte. On les peint une fois dans un canevas à part, à l'échelle de
+   * l'écran, puis on le recopie à sa place ; il n'est repeint que si l'habillage, l'échelle
+   * d'affichage ou la phase de l'indicateur de chargement changent. Au-delà d'une taille
+   * raisonnable (carte très agrandie), peinture directe, comme avant.
+   */
+  private paintMarginalia(
+    ctx: CanvasRenderingContext2D,
+    prims: MgPrim[],
+    originX: number,
+    originY: number,
+    pxPerMm: number,
+    metrics: { widthMm: number; heightMm: number },
+    dpr: number,
+  ): void {
+    const padMm = 10;
+    const devPerMm = pxPerMm * dpr;
+    const bw = Math.ceil((metrics.widthMm + 2 * padMm) * devPerMm);
+    const bh = Math.ceil((metrics.heightMm + 2 * padMm) * devPerMm);
+    if (bw * bh > 24e6 || bw < 1 || bh < 1) {
+      // Carte très agrandie : seule la partie de l'habillage visible à l'écran est peinte.
+      this.marginaliaBitmap = null;
+      const w = ctx.canvas.width / dpr;
+      const h = ctx.canvas.height / dpr;
+      const visibleMm: [number, number, number, number] = [
+        -originX / pxPerMm,
+        -originY / pxPerMm,
+        (w - originX) / pxPerMm,
+        (h - originY) / pxPerMm,
+      ];
+      paintMarginaliaOnCanvas(ctx, prims, originX, originY, pxPerMm, this.loadingPhase, visibleMm);
+      return;
+    }
+    const loading = prims.some((pr) => pr.k === 'circle' && pr.blink !== undefined);
+    const phase = loading ? this.loadingPhase : -1;
+    const key = `${pxPerMm}|${dpr}|${phase}`;
+    let bmp = this.marginaliaBitmap;
+    // Zoom en cours : l'habillage déjà peint est agrandi ou réduit tel quel (un peu flou le
+    // temps de l'animation), puis repeint net une fois la vue immobile.
+    const view = this.map.getView();
+    if (
+      bmp &&
+      bmp.prims === prims &&
+      bmp.dpr === dpr &&
+      bmp.phase === phase &&
+      bmp.pxPerMm !== pxPerMm &&
+      (view.getAnimating() || view.getInteracting())
+    ) {
+      const k = pxPerMm / bmp.pxPerMm;
+      ctx.drawImage(
+        bmp.canvas,
+        originX - bmp.padMm * pxPerMm,
+        originY - bmp.padMm * pxPerMm,
+        (bmp.canvas.width / dpr) * k,
+        (bmp.canvas.height / dpr) * k,
+      );
+      if (!this.marginaliaSharpenPending) {
+        this.marginaliaSharpenPending = true;
+        this.map.once('moveend', () => {
+          this.marginaliaSharpenPending = false;
+          this.renderOverlayCanvas();
+        });
+      }
+      return;
+    }
+    if (!bmp || bmp.prims !== prims || bmp.key !== key) {
+      const canvas = bmp?.canvas ?? document.createElement('canvas');
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+      const bctx = canvas.getContext('2d');
+      if (!bctx) {
+        paintMarginaliaOnCanvas(ctx, prims, originX, originY, pxPerMm, this.loadingPhase);
+        return;
+      }
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bctx.clearRect(0, 0, bw / dpr, bh / dpr);
+      paintMarginaliaOnCanvas(bctx, prims, padMm * pxPerMm, padMm * pxPerMm, pxPerMm, this.loadingPhase);
+      bmp = { canvas, prims, key, padMm, pxPerMm, dpr, phase };
+      this.marginaliaBitmap = bmp;
+    }
+    // Recopie au pixel près de l'écran (pas de rééchantillonnage, texte net).
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(
+      bmp.canvas,
+      Math.round((originX - padMm * pxPerMm) * dpr),
+      Math.round((originY - padMm * pxPerMm) * dpr),
+    );
+    ctx.restore();
   }
 
   /** Grille d'assemblage DTM (coupures voisines et leurs numéros) autour de la feuille. */
@@ -1192,7 +1305,8 @@ export class PrintLayoutController {
       projection.code,
       config,
       dtm.sheet.number,
-      this.loadingAnimTimer !== null ? this.loadingPhase : -1,
+      // La phase de l'animation n'en fait pas partie : elle n'agit qu'à la peinture.
+      this.loadingAnimTimer !== null,
       new Date().toDateString(),
     ]);
     if (this.cachedMarginalia && this.cachedMarginaliaKey === key) return this.cachedMarginalia;

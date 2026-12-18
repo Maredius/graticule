@@ -8,6 +8,7 @@ import type OlVectorTile from 'ol/VectorTile.js';
 import type FeatureFormat from 'ol/format/Feature.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
+import { reprojectTileFeatures, type TargetProjection } from './dtm50/tile-projection.ts';
 import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
@@ -47,7 +48,31 @@ const VECTOR_TILE_TIMEOUT_MS = 10000;
 const VECTOR_TILE_RETRY_DELAYS_MS = [500, 1500, 3000];
 
 /**
- * Chargement des tuiles vectorielles avec relances : délai de 10 s par essai, puis nouveaux
+ * Délai d'abandon d'une requête qui ne compte que le temps où la page était disponible. Pendant
+ * le dessin des tuiles, la page peut rester occupée plusieurs secondes : une minuterie simple
+ * expirait alors avant que la réponse, déjà arrivée, ait pu être lue, et la tuile était jetée
+ * puis redemandée (trois fois de suite au premier affichage, mesuré sur app.graticule.fr).
+ * Ici, une seconde où la page a pris plus d'une demi-seconde de retard ne compte pas.
+ */
+function patientTimeout(ctrl: AbortController, ms: number): () => void {
+  const step = 1000;
+  let waited = 0;
+  let last = performance.now();
+  const timer = window.setInterval(() => {
+    const now = performance.now();
+    if (now - last < step + 500) waited += now - last;
+    last = now;
+    if (waited >= ms) {
+      window.clearInterval(timer);
+      ctrl.abort();
+    }
+  }, step);
+  return () => window.clearInterval(timer);
+}
+
+/**
+ * Chargement des tuiles vectorielles avec relances : délai de 10 s par essai (temps où la page
+ * était disponible, voir `patientTimeout`), puis nouveaux
  * essais après 0,5, 1,5 et 3 s sur erreur réseau, 429 ou 5xx. Une tuile absente (204, 404)
  * est une tuile vide, pas une erreur. `onRetry` signale chaque relance (l'export y voit une
  * activité et n'abandonne pas l'attente du bloc).
@@ -63,6 +88,8 @@ export function retryingVectorTileLoad(
   onFinalFailure?: () => void,
   /** Traitement des objets d'une tuile décodée, avant affichage (éventuellement différé). */
   postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>,
+  /** Projection de la vue : objets reprojetés une fois au chargement (voir `tile-projection.ts`). */
+  targetProjection?: TargetProjection,
 ): LoadFunction {
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
@@ -70,7 +97,7 @@ export function retryingVectorTileLoad(
       void (async () => {
         for (let attempt = 0; attempt <= VECTOR_TILE_RETRY_DELAYS_MS.length; attempt++) {
           const ctrl = new AbortController();
-          const timer = window.setTimeout(() => ctrl.abort(), VECTOR_TILE_TIMEOUT_MS);
+          const stopTimer = patientTimeout(ctrl, VECTOR_TILE_TIMEOUT_MS);
           try {
             const res = await fetch(url, { mode: 'cors', signal: ctrl.signal });
             if (res.ok || res.status === 204 || res.status === 404) {
@@ -79,14 +106,14 @@ export function retryingVectorTileLoad(
                 ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
                 : [];
               await postProcess?.(features, projection, extent);
-              vt.setFeatures(features);
+              vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
               return;
             }
             if (res.status !== 429 && res.status < 500) break;
           } catch {
             // Erreur réseau ou délai dépassé : nouvel essai.
           } finally {
-            window.clearTimeout(timer);
+            stopTimer();
           }
           if (attempt < VECTOR_TILE_RETRY_DELAYS_MS.length) {
             onRetry?.();
@@ -125,6 +152,11 @@ export interface Dtm50LayerOptions {
   /** Effet loupe au-delà du 1:50 000 (carte principale) ; sans loupe, taille papier (export). */
   loupe?: boolean;
   onTileProgress?: (stats: ExportTileStats) => void;
+  /**
+   * Projection de la vue qui dessine le fond. Les tuiles y sont reprojetées une seule fois, au
+   * chargement, au lieu d'une fois par couche et par image (voir `dtm50/tile-projection.ts`).
+   */
+  viewProjection?: TargetProjection;
 }
 
 /** Dénominateur d'échelle d'une résolution exprimée en mètres au sol par pixel normalisé. */
@@ -143,6 +175,7 @@ interface Dtm50SourceSpec {
   report: () => void;
   exportMode: boolean;
   postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>;
+  viewProjection?: TargetProjection;
 }
 
 function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
@@ -167,6 +200,7 @@ function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
           }
         : undefined,
       spec.postProcess,
+      spec.viewProjection,
     ),
   });
   if (spec.exportMode) {
@@ -232,6 +266,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     report,
     exportMode,
     sourceResolutionFactor: options.sourceResolutionFactor,
+    viewProjection: options.viewProjection,
     // Les doublons Plan IGN / obstacles du SIA se repèrent au chargement : la liste du SIA doit
     // donc être là avant la première tuile.
     postProcess: async (features, projection, extent) => {
@@ -246,6 +281,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const buildingsSource = createDtm50Source({
     tileSize: 128,
     sourceResolutionFactor: options.sourceResolutionFactor,
+    viewProjection: options.viewProjection,
     format: new MVT({ layers: ['bati_surf', 'bati_zone_surf'] }),
     stats: buildingStats,
     report,
@@ -316,7 +352,11 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   ): [VectorTileLayer, VectorLayer<VectorSource<Feature<Geometry>>>] => {
     const maxResolution = (maxScale / scaleDenominator(1)) * 1.0001;
     const tiles = new VectorTileLayer({
-      source: createAgriTileSource(name, { sourceResolutionFactor: options.sourceResolutionFactor, onProgress }),
+      source: createAgriTileSource(name, {
+        sourceResolutionFactor: options.sourceResolutionFactor,
+        onProgress,
+        viewProjection: options.viewProjection,
+      }),
       className,
       declutter: true,
       background,
@@ -369,6 +409,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const htaTiles = new VectorTileLayer({
     source: createAgriTileSource('hta', {
       sourceResolutionFactor: options.sourceResolutionFactor,
+      viewProjection: options.viewProjection,
       onProgress: exportMode
         ? (stats: ExportTileStats) => {
             htaStats = { ...stats };
@@ -491,12 +532,17 @@ export function refreshDtm50Basemap(group: BaseLayer): void {
 
 /** Fond DTM50 de la carte principale (seuils de symbologie calés sur l'échelle de la vue). */
 export function createMainDtm50Basemap(
-  options: { scaleDenominator?: (resolution: number) => number; sourceResolutionFactor?: () => number } = {},
+  options: {
+    scaleDenominator?: (resolution: number) => number;
+    sourceResolutionFactor?: () => number;
+    viewProjection?: TargetProjection;
+  } = {},
 ): LayerGroup {
   return createDtm50Basemap({
     visible: true,
     scaleDenominator: options.scaleDenominator,
     sourceResolutionFactor: options.sourceResolutionFactor,
+    viewProjection: options.viewProjection,
     loupe: true,
   });
 }

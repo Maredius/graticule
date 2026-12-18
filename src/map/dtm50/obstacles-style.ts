@@ -93,15 +93,34 @@ function groupObstacles(features: Feature<Point>[], distance: number): Map<Featu
 /** Écritures partagées : une par ensemble de groupes de même nature à moins de `distance`. */
 function assignLabels(groups: Group[], distance: number): void {
   const sorted = [...groups].sort((a, b) => b.top.zvh - a.top.zvh);
-  const writers: { g: Group; kind: string; members: number }[] = [];
+  const writers: { g: Group; kind: string; members: number; rank: number }[] = [];
+  // Grille de pas `distance` : seules les cases voisines peuvent contenir un porteur assez
+  // proche. Parmi eux, le premier retenu (le plus haut), comme une recherche linéaire.
+  const cells = new Map<string, typeof writers>();
+  const cell = (v: number) => Math.floor(v / distance);
   for (const g of sorted) {
     const kind = g.kinds.size === 1 ? [...g.kinds][0] : 'mixte';
-    const near = writers.find((w) => w.kind === kind && Math.hypot(w.g.x - g.x, w.g.y - g.y) < distance);
+    const cx = cell(g.x);
+    const cy = cell(g.y);
+    let near: (typeof writers)[number] | null = null;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const w of cells.get(`${cx + dx}|${cy + dy}`) ?? []) {
+          if (near && w.rank > near.rank) continue;
+          if (w.kind === kind && Math.hypot(w.g.x - g.x, w.g.y - g.y) < distance) near = w;
+        }
+      }
+    }
     if (near) {
       near.members += g.count;
       g.label = null;
     } else {
-      writers.push({ g, kind, members: g.count });
+      const w = { g, kind, members: g.count, rank: writers.length };
+      writers.push(w);
+      const key = `${cx}|${cy}`;
+      const list = cells.get(key);
+      if (list) list.push(w);
+      else cells.set(key, [w]);
     }
   }
   for (const w of writers) {

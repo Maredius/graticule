@@ -4,7 +4,8 @@ import type RenderEvent from 'ol/render/Event.js';
 import type VectorRenderTile from 'ol/VectorRenderTile.js';
 import RenderFeature, { toGeometry } from 'ol/render/Feature.js';
 import type Geometry from 'ol/geom/Geometry.js';
-import { transformExtent, type ProjectionLike } from 'ol/proj.js';
+import { equivalent, get as getProjection, transformExtent, type ProjectionLike } from 'ol/proj.js';
+import { tileFeatureProjection } from './tile-projection.ts';
 import { getVectorContext } from 'ol/render.js';
 import { intersects, type Extent } from 'ol/extent.js';
 import { Fill, Stroke, Style } from 'ol/style.js';
@@ -48,17 +49,32 @@ function strokeStyle(widthPx: number): Style {
  * choisissent leur niveau elles-mêmes (`zDirection`). Tuiles en Web Mercator, quelle que soit la
  * projection de la vue.
  */
-function renderedFeatures(layer: VectorTileLayer, extent: Extent, keep: (f: RenderFeature) => boolean): RenderFeature[] {
+function renderedFeatures(
+  layer: VectorTileLayer,
+  viewExtent: Extent,
+  viewProj: ProjectionLike,
+  sourceProj: ProjectionLike,
+  keep: (f: RenderFeature) => boolean,
+): Array<{ f: RenderFeature; proj: ProjectionLike }> {
   const renderer = layer.getRenderer() as unknown as { renderedTiles?: VectorRenderTile[] } | null;
-  const out: RenderFeature[] = [];
+  const out: Array<{ f: RenderFeature; proj: ProjectionLike }> = [];
   const seen = new Set<string>();
+  // Emprise de la vue dans la projection des objets de chaque tuile (Web Mercator, ou celle
+  // de la vue quand la tuile a été reprojetée au chargement, voir `tile-projection.ts`).
+  const extents = new Map<ProjectionLike, Extent>();
   for (const tile of renderer?.renderedTiles ?? []) {
     for (const st of tile.getSourceTiles()) {
       const key = st.getKey() + st.tileCoord.join('/');
       if (seen.has(key)) continue;
       seen.add(key);
+      const proj = tileFeatureProjection(st, sourceProj);
+      let extent = extents.get(proj);
+      if (!extent) {
+        extent = transformExtent(viewExtent, viewProj, proj);
+        extents.set(proj, extent);
+      }
       for (const f of (st.getFeatures() ?? []) as RenderFeature[]) {
-        if (keep(f) && intersects(extent, f.getExtent())) out.push(f);
+        if (keep(f) && intersects(extent, f.getExtent())) out.push({ f, proj });
       }
     }
   }
@@ -71,10 +87,16 @@ const projected = new WeakMap<RenderFeature, { proj: ProjectionLike; geom: Geome
 function inViewProjection(f: RenderFeature, sourceProj: ProjectionLike, viewProj: ProjectionLike): Geometry {
   const hit = projected.get(f);
   if (hit && hit.proj === viewProj) return hit.geom;
+  if (equivalent(getProjection(sourceProj)!, getProjection(viewProj)!)) {
+    // Objet déjà dans la projection de la vue : pas de copie (rien ne le modifie).
+    const geom = toGeometry(f);
+    projected.set(f, { proj: viewProj, geom });
+    return geom;
+  }
   // `toGeometry` partage le tableau de coordonnées de la tuile : copie avant reprojection, sans
   // quoi les autres couches qui lisent la même tuile (routes…) seraient déplacées.
   const geom = toGeometry(f).clone();
-  if (sourceProj !== viewProj) geom.transform(sourceProj, viewProj);
+  geom.transform(sourceProj, viewProj);
   projected.set(f, { proj: viewProj, geom });
   return geom;
 }
@@ -102,7 +124,6 @@ export function maskBuiltUpAreas(layers: Layer[], options: MaskOptions): void {
       for (const l of options.sources()) {
         if (!l.getVisible() || resolution < l.getMinResolution() || resolution >= l.getMaxResolution()) continue;
         const sourceProj = l.getSource()?.getProjection() ?? 'EPSG:3857';
-        const extent = transformExtent(frame.extent as Extent, viewProj, sourceProj);
         const widthOf = (f: RenderFeature): number | null => {
           if (!styleCtx) return null;
           const type = f.getType();
@@ -110,8 +131,8 @@ export function maskBuiltUpAreas(layers: Layer[], options: MaskOptions): void {
           const w = transportSymbolWidthMm(String(f.get('layer') ?? ''), String(f.get('symbo') ?? ''), styleCtx.s);
           return w === null ? null : mm(w + 2 * TRANSPORT_MARGIN_MM) * styleCtx.k;
         };
-        for (const f of renderedFeatures(l, extent, (f) => isBuiltUp(f) || widthOf(f) !== null)) {
-          const geom = inViewProjection(f, sourceProj, viewProj);
+        for (const { f, proj } of renderedFeatures(l, frame.extent as Extent, viewProj, sourceProj, (f) => isBuiltUp(f) || widthOf(f) !== null)) {
+          const geom = inViewProjection(f, proj, viewProj);
           const w = isBuiltUp(f) ? null : widthOf(f);
           if (w === null) areas.push(geom);
           else lines.push({ geom, widthPx: w });
