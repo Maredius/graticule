@@ -58,11 +58,33 @@ jobs:
           RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
           RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
           curl -fsSL https://rclone.org/install.sh | sudo bash
-          # Les tuiles des cultures et des haies (tiles/, workflow agri-tiles.yml) ne sont pas
+          # Fichiers texte compressés en gzip avant l'envoi et servis avec « Content-Encoding:
+          # gzip » : environ trois fois moins de données à télécharger (le code fait 1,6 Mo
+          # brut). Les fichiers de assets/ portent une empreinte dans leur nom : cache d'un an
+          # dans le navigateur. Le reste (index.html, données) est revalidé à chaque visite.
+          # Les tuiles PMTiles (tiles/) sont lues par plages d'octets : jamais compressées.
+          find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.json' \
+            -o -name '*.svg' -o -name '*.ttf' -o -name '*.txt' \) -print0 \
+            | xargs -0 -I{} sh -c 'gzip -9 -n -c "$1" > "$1.gz" && mv "$1.gz" "$1"' _ {}
+          TEXT='*.{js,css,html,json,svg,ttf,txt}'
+          rclone copy ./dist/assets "SCW:${BUCKET}/assets" \
+            --filter "+ ${TEXT}" --filter "- *" \
+            --header-upload "Content-Encoding: gzip" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          rclone copy ./dist "SCW:${BUCKET}" \
+            --filter "- /assets/**" --filter "+ ${TEXT}" --filter "- *" \
+            --header-upload "Content-Encoding: gzip" \
+            --header-upload "Cache-Control: no-cache"
+          rclone copy ./dist "SCW:${BUCKET}" \
+            --filter "- ${TEXT}" --filter "+ *" \
+            --header-upload "Cache-Control: no-cache"
+          # Suppression des fichiers d'anciennes versions (rien n'est renvoyé). Les tuiles des
+          # cultures, des haies et des lignes HTA (tiles/, workflow agri-tiles.yml) ne sont pas
           # dans dist : elles sont exclues de la synchro, qui les effacerait sinon.
-          rclone sync ./dist "SCW:${{ secrets.SCW_BUCKET }}" --exclude "/tiles/**" --progress
+          rclone sync ./dist "SCW:${BUCKET}" --exclude "/tiles/**" --ignore-existing --progress
 
       # Purge complète du cache Edge Services après chaque mise en ligne : la nouvelle
       # version (index.html notamment) est servie immédiatement, sans purge manuelle.
