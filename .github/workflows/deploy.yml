@@ -70,21 +70,33 @@ jobs:
             -o -name '*.svg' -o -name '*.ttf' -o -name '*.txt' \) -print0 \
             | xargs -0 -I{} sh -c 'gzip -9 -n -c "$1" > "$1.gz" && mv "$1.gz" "$1"' _ {}
           TEXT='*.{js,css,html,json,svg,ttf,txt}'
-          rclone copy ./dist/assets "SCW:${BUCKET}/assets" \
+          # --ignore-times : chaque fichier texte est renvoyé, même inchangé. Sinon rclone ne
+          # met à jour que sa date, par une copie côté serveur qui efface Content-Encoding : le
+          # navigateur reçoit alors du gzip qu'il ne sait pas lire (styles absents).
+          # --checksum (fichiers non texte) : un fichier inchangé est laissé tel quel, sans
+          # cette mise à jour de date qui effacerait aussi son Cache-Control.
+          rclone copy ./dist/assets "SCW:${BUCKET}/assets" --ignore-times \
             --filter "+ ${TEXT}" --filter "- *" \
             --header-upload "Content-Encoding: gzip" \
             --header-upload "Cache-Control: public, max-age=31536000, immutable"
-          rclone copy ./dist "SCW:${BUCKET}" \
+          rclone copy ./dist "SCW:${BUCKET}" --ignore-times \
             --filter "- /assets/**" --filter "+ ${TEXT}" --filter "- *" \
             --header-upload "Content-Encoding: gzip" \
             --header-upload "Cache-Control: no-cache"
-          rclone copy ./dist "SCW:${BUCKET}" \
+          rclone copy ./dist "SCW:${BUCKET}" --checksum --no-update-modtime \
             --filter "- ${TEXT}" --filter "+ *" \
             --header-upload "Cache-Control: no-cache"
           # Suppression des fichiers d'anciennes versions (rien n'est renvoyé). Les tuiles des
           # cultures, des haies et des lignes HTA (tiles/, workflow agri-tiles.yml) ne sont pas
           # dans dist : elles sont exclues de la synchro, qui les effacerait sinon.
-          rclone sync ./dist "SCW:${BUCKET}" --exclude "/tiles/**" --ignore-existing --progress
+          rclone sync ./dist "SCW:${BUCKET}" --exclude "/tiles/**" --ignore-existing --no-update-modtime --progress
+          # Contrôle : chaque fichier texte du bucket doit être servi avec Content-Encoding: gzip.
+          rclone lsjson -R -M --files-only "SCW:${BUCKET}" --exclude "/tiles/**" \
+            --filter "+ ${TEXT}" --filter "- *" \
+            | jq -r '.[] | select((.Metadata["content-encoding"] // "") != "gzip") | .Path' > missing.txt
+          if [ -s missing.txt ]; then
+            echo "::error::Fichiers texte sans Content-Encoding: gzip :"; cat missing.txt; exit 1
+          fi
 
       # Purge complète du cache Edge Services après chaque mise en ligne : la nouvelle
       # version (index.html notamment) est servie immédiatement, sans purge manuelle.
