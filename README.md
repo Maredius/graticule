@@ -306,7 +306,7 @@ src/
 │   ├── sheet-index.ts            Coupure DTM (DPS § 3.14.2)
 │   ├── objectives.ts             Objectifs routiers et ferroviaires en bord de cadre
 │   ├── barcode39.ts              Codes-barres Code 39 (ED. NO., NSN)
-│   └── margin-data.ts            Altitudes (RGE ALTI), limites (ADMIN EXPRESS), réseau, caches
+│   └── margin-data.ts            Altitudes (RGE ALTI), limites (ADMIN EXPRESS servi par le site), réseau, caches
 └── export/
     ├── pdf-exporter.ts           Préparation de l'export (thread principal)
     ├── pdf-worker.ts             Assemblage jsPDF (Web Worker)
@@ -315,7 +315,8 @@ src/
     └── pdf-types.ts              Contrat de données thread principal ↔ worker
 
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
-scripts/                          Obstacles du SIA, populations INSEE, tuiles RPG / BD HAIE / HTA
+public/sw.js                      Cache local des tuiles PMTiles (service worker)
+scripts/                          Obstacles du SIA, populations INSEE, limites ADMIN EXPRESS, tuiles RPG / BD HAIE / HTA / Plan IGN
 ```
 
 ### Principes d'architecture
