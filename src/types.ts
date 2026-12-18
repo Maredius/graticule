@@ -21,6 +21,8 @@ export type MapScale = 50000 | 100000;
  */
 export interface SheetGeometry {
   frameMm?: { w: number; h: number } | null;
+  /** Hauteur du papier (mm) au lieu du format préféré, pour un habillage bilingue (AC annexe B.2). */
+  paperHeightMm?: number;
 }
 
 /** Blocs d'habillage hors-cadre de la feuille militaire (activables individuellement). */

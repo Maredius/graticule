@@ -28,6 +28,7 @@ import {
   computeFreeCorridorCenterPx,
   computeLoupeViewParams,
   computeSheetExtent,
+  DTM_BILINGUAL_PAPER_H_MM,
   extentToScreenBox,
   formatScaleDenominator,
   getGroundSizeMeters,
@@ -447,7 +448,11 @@ export class PrintLayoutController {
 
   /** Géométrie de feuille courante : cadre utile imposé par la coupure DTM. */
   public getSheetGeometry(): SheetGeometry {
-    return { frameMm: this.getDtmContext().frameMm };
+    // Habillage bilingue : papier plus haut pour la bande inférieure (AC annexe B.2)
+    return {
+      frameMm: this.getDtmContext().frameMm,
+      ...(this.config.milLanguage === 'en-fr' ? { paperHeightMm: DTM_BILINGUAL_PAPER_H_MM } : {}),
+    };
   }
 
   /** Centre de la feuille calée, en EPSG:3857. */
@@ -643,7 +648,8 @@ export class PrintLayoutController {
     selLang?.addEventListener('change', () => {
       const v = selLang.value;
       this.config.milLanguage = v === 'en' || v === 'fr' ? v : 'en-fr';
-      this.renderOverlayCanvas();
+      // La hauteur du papier dépend de la langue (habillage bilingue plus haut)
+      this.refreshDtm();
     });
     const chkIt = document.getElementById('mil-tr-italic') as HTMLInputElement | null;
     chkIt?.addEventListener('change', () => {
