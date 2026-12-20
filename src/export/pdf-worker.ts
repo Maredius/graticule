@@ -4,6 +4,7 @@ import type { BorderSide } from '../layout/grid-engine.ts';
 import { hexToRgbTuple } from '../map/color.ts';
 import type { PdfWorkerPayload, PdfWorkerResponse } from './pdf-types.ts';
 import { paintMarginaliaOnPdf } from './pdf-marginalia.ts';
+import { placeVectorMap } from './pdf-vector-body.ts';
 
 /** 1 pixel CSS nominal (96 DPI) en millimètres papier */
 const CSS_PX_TO_MM = 25.4 / 96; // 0.264583333 mm
@@ -338,7 +339,7 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
 
   doc.setProperties({
     title: payload.title,
-    subject: `Carte topographique 1:${scaleDenominator} — ${payload.dpi} DPI — ${payload.epsgCode}`,
+    subject: `Carte topographique 1:${scaleDenominator} — ${payload.vectorMap ? 'fond vectoriel' : `${payload.dpi} DPI`} — ${payload.epsgCode}`,
     creator: 'Graticule — générateur de cartes DTM50 / DTM100',
   });
 
@@ -354,6 +355,10 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
     if (b.format === 'PNG') doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'SLOW');
     else doc.addImage(b.bytes, 'JPEG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'NONE');
   }
+  // Fond vectoriel : formulaire PDF découpé au cadre utile, composé après l'habillage (polices).
+  const vectorMap = payload.vectorMap
+    ? placeVectorMap(doc, payload.vectorMap, { x: payload.marginMm, y: mapTopMm, w: payload.mapWidthMm, h: payload.mapHeightMm })
+    : null;
   const tImages = performance.now();
 
   // 3. Quadrillage kilométrique vectoriel
@@ -379,6 +384,7 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   doc.line(cm, heightMm - cm, cm + cl, heightMm - cm);
   doc.line(cm, heightMm - cm - cl, cm, heightMm - cm);
   doc.restoreGraphicsState();
+  vectorMap?.finalize(true);
   const tVectors = performance.now();
 
   const buffer = doc.output('arraybuffer');

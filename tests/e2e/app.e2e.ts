@@ -10,6 +10,7 @@
  * si celui de Playwright n'est pas installé.
  */
 import { after, before, test } from 'node:test';
+import { inflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { preview, type PreviewServer } from 'vite';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -49,8 +50,9 @@ async function openApp(network: 'ok' | 'down'): Promise<Page> {
 
 const summary = (page: Page) => page.locator('#layout-floating-summary').textContent();
 
-async function exportPdf(page: Page): Promise<Buffer> {
+async function exportPdf(page: Page, background?: 'vector'): Promise<Buffer> {
   await page.selectOption('#layout-dpi', '150');
+  if (background) await page.selectOption('#layout-raster', background);
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 120_000 }),
     page.click('#btn-export-pdf'),
@@ -110,6 +112,28 @@ test('export PDF : 570 × 780 mm en bilingue (AC annexe B.2), 570 × 750 mm en a
     assert.ok(Math.abs(w - 570) < 0.1 && Math.abs(h - height) < 0.1, `${lang} : ${w.toFixed(1)} × ${h.toFixed(1)} mm`);
     await page.waitForFunction(() => !(document.getElementById('btn-export-pdf') as HTMLButtonElement).disabled);
   }
+  await page.context().close();
+});
+
+test('export PDF vectoriel : fond en formulaire PDF compressé, sans bloc raster', { timeout: 240_000 }, async () => {
+  const page = await openApp('ok');
+  const pdf = await exportPdf(page, 'vector');
+  const raw = pdf.toString('latin1');
+  assert.equal(raw.slice(0, 5), '%PDF-');
+  const ref = /\/GrtMap (\d+) 0 R/.exec(raw);
+  assert.ok(ref, 'formulaire du fond absent du dictionnaire des ressources');
+  assert.match(raw, /\/GrtMap Do/);
+  const at = raw.indexOf(`\n${ref[1]} 0 obj`);
+  assert.ok(at > 0, 'objet du formulaire introuvable');
+  const head = raw.indexOf('stream', at);
+  const dict = raw.slice(at, head);
+  assert.match(dict, /\/Subtype \/Form/);
+  assert.match(dict, /\/Filter \/FlateDecode/);
+  const start = raw.indexOf('\n', head) + 1;
+  const content = inflateSync(pdf.subarray(start, raw.indexOf('endstream', start))).toString('latin1');
+  assert.ok(content.length > 0);
+  // Pas de mosaïque raster : aucune image de la taille d'un bloc du fond.
+  assert.ok(!/\/Width (\d{4,})/.test(raw), 'bloc raster inattendu');
   await page.context().close();
 });
 

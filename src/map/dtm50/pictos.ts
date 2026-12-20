@@ -102,6 +102,37 @@ const patternCache = new Map<string, CanvasPattern | string>();
 const TRANSPARENT = 'rgba(0,0,0,0)';
 
 /**
+ * Origine des motifs et pictogrammes rastérisés, pour l'export PDF vectoriel : le motif y est
+ * redessiné à la résolution de sa tuile d'origine, le pictogramme retracé en vecteur.
+ */
+export interface PatternSource {
+  /** Tuile d'origine (masque alpha) et couleur du catalogue. */
+  img: HTMLImageElement;
+  color: string;
+  /** Taille de la cellule du motif en pixels du canevas où il est employé. */
+  cellW: number;
+  cellH: number;
+}
+export interface PictoSource {
+  /** Taille du pictogramme en mm et tracé, en mm depuis le coin haut gauche. */
+  w: number;
+  h: number;
+  draw: (ctx: Ctx) => void;
+}
+const patternSources = new WeakMap<CanvasPattern, PatternSource>();
+const pictoSources = new WeakMap<HTMLCanvasElement, PictoSource>();
+
+/** Motif d'origine d'un remplissage produit par `getPattern`. */
+export function patternSourceOf(pattern: CanvasPattern): PatternSource | undefined {
+  return patternSources.get(pattern);
+}
+
+/** Tracé d'origine d'un canevas produit par `getPicto`. */
+export function pictoSourceOf(canvas: unknown): PictoSource | undefined {
+  return typeof HTMLCanvasElement !== 'undefined' && canvas instanceof HTMLCanvasElement ? pictoSources.get(canvas) : undefined;
+}
+
+/**
  * Motif prêt à servir de remplissage OpenLayers, rastérisé pour le rapport de pixels donné.
  * `k` met le motif à l'échelle des symboles (vue d'ensemble, effet loupe).
  */
@@ -124,7 +155,11 @@ export function getPattern(name: PatternName, pixelRatio: number, k = 1): Canvas
     ctx.globalCompositeOperation = 'source-in';
     ctx.fillStyle = def.color;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    result = ctx.createPattern(canvas, 'repeat') ?? result;
+    const pattern = ctx.createPattern(canvas, 'repeat');
+    if (pattern) {
+      patternSources.set(pattern, { img, color: def.color, cellW: canvas.width, cellH: canvas.height });
+      result = pattern;
+    }
   }
   patternCache.set(key, result);
   return result;
@@ -730,6 +765,7 @@ export function getPicto(name: PictoName, pixelRatio: number, k = 1): { canvas: 
     ctx.scale(canvas.width / def.w, canvas.height / def.h);
     def.draw(ctx);
   }
+  pictoSources.set(canvas, { w: def.w, h: def.h, draw: def.draw });
   const entry = { canvas, anchor: [def.anchor[0] / def.w, def.anchor[1] / def.h] as [number, number] };
   pictoCache.set(key, entry);
   return entry;

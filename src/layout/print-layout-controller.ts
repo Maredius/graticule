@@ -715,11 +715,11 @@ export class PrintLayoutController {
       }
     });
 
-    // Fond de carte du PDF : palette 256 couleurs, sans perte (PNG) ou compressé (JPEG)
+    // Fond de carte du PDF : palette 256 couleurs, sans perte (PNG), compressé (JPEG) ou vectoriel
     const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
     selRaster?.addEventListener('change', () => {
       const v = selRaster.value;
-      this.config.rasterEncoding = v === 'png' || v === 'jpeg' ? v : 'palette';
+      this.config.rasterEncoding = v === 'png' || v === 'jpeg' || v === 'vector' ? v : 'palette';
       this.syncControlsFromState();
     });
 
@@ -812,7 +812,12 @@ export class PrintLayoutController {
     });
 
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
-    if (selDpi) selDpi.value = String(c.dpi);
+    if (selDpi) {
+      selDpi.value = String(c.dpi);
+      // Fond vectoriel : pas de rastérisation, la résolution est sans effet.
+      selDpi.disabled = c.rasterEncoding === 'vector';
+      selDpi.title = selDpi.disabled ? 'Sans effet : le fond vectoriel ne dépend pas de la résolution.' : '';
+    }
     const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
     if (selRaster) selRaster.value = c.rasterEncoding;
 
