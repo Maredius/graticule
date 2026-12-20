@@ -1,6 +1,6 @@
 # Graticule
 
-**Générateur de cartes topographiques militaires DTM50 / DTM100** dans le navigateur, à partir des seules **données souveraines françaises** (IGN, INSEE, SIA). L'application produit des feuilles au **1:50 000** et au **1:100 000** sur la coupure DTM (DPS DTM50 § 3.14.2), avec la symbologie du catalogue DGIWG DTM50, le quadrillage UTM / MGRS et un habillage complet, exportées en PDF haute résolution.
+**Générateur de cartes topographiques militaires DTM50 / DTM100** dans le navigateur, à partir des seules **données souveraines françaises** (IGN, INSEE, SIA). L'application produit des feuilles au **1:50 000** et au **1:100 000** sur la coupure DTM (DPS DTM50 § 3.14.2), avec la symbologie du catalogue DGIWG DTM50, le quadrillage UTM / MGRS et un habillage complet, exportées en PDF (vectoriel ou image) ou en GeoTIFF géoréférencé.
 
 👉 **[app.graticule.fr](https://app.graticule.fr)**
 
@@ -15,7 +15,7 @@ L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de car
 - [Prise en main](#prise-en-main)
 - [Fond DTM50](#fond-dtm50)
 - [Feuille militaire](#feuille-militaire)
-- [Export PDF](#export-pdf)
+- [Export](#export)
 - [Sources des données](#sources-des-données)
 - [Limites connues](#limites-connues)
 - [Raccourcis clavier](#raccourcis-clavier)
@@ -30,7 +30,7 @@ L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de car
 2. **Déplacez la carte** : la feuille DTM qui contient le centre de l'écran se cale automatiquement ; son numéro, ses feuilles adjacentes et son nom (par défaut la commune la plus peuplée de la feuille, d'après l'INSEE) sont calculés.
 3. **Fixez la feuille** (cadenas, touche `L`) pour naviguer librement sans la perdre ; `F` recadre la vue sur la feuille.
 4. Complétez au besoin le **bandeau et les mentions** (titre, éditeur, édition, classification, notes) et choisissez les **éléments d'habillage**.
-5. Vérifiez le rendu avec la **loupe 1:1** (extrait 5 × 5 cm à la taille réelle du papier), puis **exportez en PDF**.
+5. Vérifiez le rendu, choisissez le **format d'export** (PDF vectoriel par défaut, PDF image ou GeoTIFF), puis **exportez**.
 
 ---
 
@@ -184,15 +184,24 @@ Ces données se **mettent à jour** quand la feuille bouge (indicateur « Actual
 
 ---
 
-## Export PDF
+## Export
 
-- Format papier de la DPS (§ 7.2.4) : **570 × 750 mm**, agrandi seulement si la feuille ne tient pas, à **150, 200 ou 300 DPI**.
-- Nom de fichier explicite : série, numéro de feuille, titre, date, heure et résolution (ex. `DTM50_2221-3_Bourges_2026-12-13_165712_300dpi.pdf`).
+Trois formats, au choix dans « Format d'export » :
+
+| Format | Contenu | Résolution |
+| --- | --- | --- |
+| **PDF vectoriel** (par défaut) | Feuille complète : fond, quadrillage et habillage en objets PDF, nets à toute échelle | Sans objet |
+| **PDF image** | Feuille complète, fond en image (palette de 256 couleurs) | 150, 200 ou 300 DPI |
+| **GeoTIFF** | Fond du cadre cartographique seul (ni quadrillage ni habillage), géoréférencé | 150, 200 ou 300 DPI |
+
+- Format papier de la DPS (§ 7.2.4) : **570 × 750 mm**, agrandi seulement si la feuille ne tient pas.
+- Nom de fichier explicite : série, numéro de feuille, titre, date, heure et résolution (ex. `DTM50_2221-3_Bourges_2026-12-13_165712_vectoriel.pdf`, `…_300dpi.pdf`, `…_300dpi.tif`).
 - **Fond adapté à l'échelle** : chargé au niveau où un pixel mesure environ 0,28 mm sur le papier, puis dessiné directement à la résolution d'export (textes nets).
 - **Tuiles fiabilisées** : chaque tuile est relancée jusqu'à trois fois (10 s par essai) en cas d'erreur réseau, de 429 ou de 5xx. Une tuile toujours indisponible laisse une zone blanche (jamais une tuile d'un autre niveau) et l'alerte de fin d'export indique combien de tuiles manquent. Toutes les tuiles d'un bloc sont attendues avant sa capture (abandon après 30 s sans tuile reçue, 3 min au plus).
-- Fond rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon), réduit par défaut à une **palette de 256 couleurs** (PNG indexé recompressé en Flate dans le PDF : traits et écritures nets, sans artefacts JPEG, un octet par pixel ; palette exacte si le bloc a 256 couleurs ou moins), ou au choix (« Fond de carte du PDF ») **sans perte** en RVB (fichier trois à quatre fois plus lourd, environ 60 Mo pour une feuille à 300 DPI) ou en JPEG, PDF assemblé dans un **Web Worker** : pas de saturation mémoire, export annulable.
-- **Vectoriel** pour le quadrillage et l'habillage, calculés une seule fois en primitives millimétriques puis peints à l'identique à l'écran et dans le PDF. Les textes sont sélectionnables.
-- **Fond vectoriel (expérimental)** : l'option « Vectoriel » du menu « Fond de carte du PDF » remplace la mosaïque raster par des objets PDF. La feuille est dessinée en une seule image par OpenLayers, avec le même style et le même placement des écritures qu'à l'écran, mais chaque couche écrit dans un canevas « enregistreur » qui traduit les appels de dessin en opérateurs PDF : traits et aplats aux épaisseurs exactes du catalogue, toponymes en vrais textes dans la police incorporée (sélectionnables), pictogrammes retracés en vecteur, motifs du catalogue (forêts, vergers…) en motifs PDF répétés, à la taille exacte de leur cellule, dont le dessin est la tuile d'origine en pochoir 1 bit (600 DPI et plus), haies et lignes HTA effacées des zones bâties par un masque de transparence PDF. Pour rester lisible par les lecteurs mobiles, le fichier est allégé à l'écriture : tracés opaques consécutifs de même style réunis en un seul chemin, suites de remplissages par motif regroupées par motif, petites cellules de motif répétées dans une cellule d'environ 1 cm, `q`/`Q` émis seulement autour d'un découpage, sommets à moins de 0,05 mm du précédent omis. Le fond est écrit directement dans le flux de contenu de la page (compressé), couche par couche, et non dans un objet unique : les lecteurs l'affichent au fur et à mesure, surfaces puis réseaux puis écritures. La résolution choisie est alors sans effet (nom de fichier en `_vectoriel.pdf`). Sur la feuille 2221-3 : environ 43 s d'export et 19 Mo, contre 99 s et 22,3 Mo pour la palette à 300 DPI ; affichage complet de la page par poppler en 4,7 s à 50 DPI (21 s avant l'allègement, 1,4 s pour la palette). Une feuille vectorielle reste plus lente à afficher qu'une image : sur un téléphone, préférer la palette.
+- **Vectoriel** pour le quadrillage et l'habillage dans les deux PDF, calculés une seule fois en primitives millimétriques puis peints à l'identique à l'écran et dans le PDF. Les textes sont sélectionnables.
+- **PDF vectoriel** : la mosaïque raster est remplacée par des objets PDF. La feuille est dessinée en une seule image par OpenLayers, avec le même style et le même placement des écritures qu'à l'écran, mais chaque couche écrit dans un canevas « enregistreur » qui traduit les appels de dessin en opérateurs PDF : traits et aplats aux épaisseurs exactes du catalogue, toponymes en vrais textes dans la police incorporée (sélectionnables), pictogrammes retracés en vecteur, motifs du catalogue (forêts, vergers…) en motifs PDF répétés, à la taille exacte de leur cellule, dont le dessin est la tuile d'origine en pochoir 1 bit (600 DPI et plus), haies et lignes HTA effacées des zones bâties par un masque de transparence PDF. Pour rester lisible par les lecteurs mobiles, le fichier est allégé à l'écriture : tracés opaques consécutifs de même style réunis en un seul chemin, suites de remplissages par motif regroupées par motif, petites cellules de motif répétées dans une cellule d'environ 1 cm, `q`/`Q` émis seulement autour d'un découpage, sommets à moins de 0,05 mm du précédent omis. Le fond est écrit directement dans le flux de contenu de la page (compressé), couche par couche, et non dans un objet unique : les lecteurs l'affichent au fur et à mesure, surfaces puis réseaux puis écritures. Sur la feuille 2221-3 : environ 43 s d'export et 19 Mo ; affichage complet de la page par poppler en 4,7 s à 50 DPI (1,4 s pour le PDF image). Une feuille vectorielle reste plus lente à afficher qu'une image : sur un vieux téléphone, préférer le PDF image.
+- **PDF image** : fond rendu **par blocs** (2 048 px sur mobile, 3 400 px sinon), réduit à une **palette de 256 couleurs** (PNG indexé recompressé en Flate dans le PDF : traits et écritures nets, un octet par pixel ; palette exacte si le bloc a 256 couleurs ou moins), PDF assemblé dans un **Web Worker** : pas de saturation mémoire, export annulable. Feuille 2221-3 à 300 DPI : environ 99 s et 22 Mo.
+- **GeoTIFF** : fond du cadre cartographique, rendu par blocs comme le PDF image puis réduit à une palette de 256 couleurs commune à toute l'image. Fichier **COG** (Cloud Optimized GeoTIFF) : tuiles de 512 px compressées en Deflate, aperçus réduits de moitié en moitié, répertoires en tête ; il s'ouvre vite dans QGIS, ArcGIS, GDAL ou une application de terrain. Géoréférencement GeoTIFF dans la projection de la feuille (Mercator transverse WGS 84 centrée sur la feuille, facteur 0,9996) et résolution d'impression enregistrée (taille papier exacte). Compression dans un Web Worker. Feuille 2221-3 à 300 DPI : environ 80 s et 25 Mo (6 041 × 6 566 px, 4,23 m par pixel). L'image entière est gardée en mémoire (environ 120 Mo à 300 DPI) : sur téléphone, préférer 150 ou 200 DPI. L'ECW, format propriétaire dont l'encodeur est sous licence, n'est pas proposé.
 
 ---
 
@@ -242,7 +251,6 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
 | --- | --- |
 | `L` | Fixer / libérer la feuille sur le terrain |
 | `F` | Cadrer la vue sur la feuille |
-| `Échap` | Annuler le choix d'emplacement de la loupe |
 | `?` | Aide |
 
 ---
@@ -305,7 +313,7 @@ src/
 │   ├── color.ts                  Conversions de couleurs
 │   └── geometry-utils.ts         Distances et coordonnées du curseur
 ├── layout/
-│   ├── print-layout-controller.ts  Feuille : calage DTM, panneau, aperçu, loupe, export
+│   ├── print-layout-controller.ts  Feuille : calage DTM, panneau, aperçu, export
 │   ├── paper-math.ts             Papier, cadre utile, échelle, emprise terrain
 │   ├── sheet-mask.ts             Masque hors feuille et repères de coupe
 │   ├── grid-engine.ts            Quadrillage UTM / MGRS
@@ -324,7 +332,9 @@ src/
     ├── vector-recorder.ts        Canevas enregistreur : appels Canvas 2D → opérateurs PDF (fond vectoriel)
     ├── vector-export.ts          Rendu de la feuille entière dans les canevas enregistreurs
     ├── pdf-vector-body.ts        Fond vectoriel dans la page jsPDF (motifs, masques, opacités, écritures)
-    └── pdf-types.ts              Contrat de données thread principal ↔ worker
+    ├── pdf-types.ts              Contrat de données thread principal ↔ worker
+    ├── geotiff.ts                Écriture du GeoTIFF (COG en palette, clés de géoréférencement)
+    └── geotiff-worker.ts         Compression du GeoTIFF (Web Worker)
 
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
 tests/                            Tests unitaires (npm test) ; tests/e2e/ : bout en bout (npm run test:e2e)

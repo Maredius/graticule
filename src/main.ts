@@ -173,9 +173,7 @@ function showCoords(coord: number[] | null | undefined): void {
 
 function updateStatusBar(): void {
   if (!statusHelp || !printLayout) return;
-  statusHelp.textContent = printLayout.isPickingLoupe
-    ? 'Cliquez dans la feuille pour cibler l’extrait 5 × 5 cm de la loupe 1:1'
-    : printLayout.isExtentLocked
+  statusHelp.textContent = printLayout.isExtentLocked
     ? 'Feuille fixée : naviguez librement pour vérifier la carte, puis exportez en PDF'
     : 'Déplacez la carte : la feuille DTM qui contient le centre se cale automatiquement';
 }
@@ -192,10 +190,6 @@ statusCoords?.addEventListener('click', () => {
   showCoords(lastCursorCoord ?? map.getView().getCenter());
 });
 showCoords(map.getView().getCenter());
-
-map.on('singleclick', (evt) => {
-  if (printLayout?.handleMapClickForLoupePick(evt.coordinate)) updateStatusBar();
-});
 
 // ============================================================================
 // 4. FEUILLE MILITAIRE (toujours active) & RACCOURCIS
@@ -217,13 +211,6 @@ window.addEventListener('keydown', (e) => {
     case '?':
       e.preventDefault();
       modalHelp?.showModal();
-      break;
-    case 'Escape':
-      if (printLayout?.isPickingLoupe) {
-        e.preventDefault();
-        printLayout.cancelLoupePick();
-        updateStatusBar();
-      }
       break;
     case 'f':
     case 'F':

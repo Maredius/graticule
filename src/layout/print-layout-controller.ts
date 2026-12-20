@@ -1,17 +1,15 @@
 import OlMap from 'ol/Map.js';
 import View from 'ol/View.js';
-import type LayerGroup from 'ol/layer/Group.js';
 import type { Extent } from 'ol/extent.js';
-import { containsCoordinate } from 'ol/extent.js';
 import { fromLonLat, getPointResolution, toLonLat, transform as transformCoords } from 'ol/proj.js';
 
-import type { MapScale, PdfExportDpi, PrintLayoutConfig, SheetGeometry } from '../types.ts';
+import type { ExportFormat, MapScale, PdfExportDpi, PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import { type DtmSheet, dtmAdjoining, dtmIndexLines, dtmSheetAt } from './sheet-index.ts';
 import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
 import { loadMarginFonts } from './margin-fonts.ts';
 import { dtmSheetFrame } from './dtm-frame.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from '../map/dtm50/palette.ts';
-import { basemapCredits, createDtm50Basemap } from '../map/basemaps.ts';
+import { basemapCredits } from '../map/basemaps.ts';
 import { largestCommuneIn, loadCommunePopulations } from '../map/dtm50/communes.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
 import {
@@ -21,13 +19,8 @@ import {
   resolveLocalTmProjection,
 } from '../map/projection.ts';
 import {
-  LOUPE_CSS_PX,
-  LOUPE_DEVICE_PX,
-  LOUPE_PIXEL_RATIO,
-  DTM_FORMAT_SCALE,
   computeFitResolutionForSheet,
   computeFreeCorridorCenterPx,
-  computeLoupeViewParams,
   computeSheetExtent,
   DTM_BILINGUAL_PAPER_H_MM,
   extentToScreenBox,
@@ -52,6 +45,14 @@ import {
 } from './military-marginalia.ts';
 import { type PdfExportResult, MAX_EXPORT_TILES_WARNING, exportMapToPdf } from '../export/pdf-exporter.ts';
 
+function exportButtonLabel(format: ExportFormat): string {
+  return format === 'geotiff' ? 'Exporter en GeoTIFF' : 'Exporter en PDF';
+}
+
+function exportFormatLabel(format: ExportFormat, dpi: number): string {
+  return format === 'vector' ? 'PDF vectoriel' : format === 'geotiff' ? `GeoTIFF ${dpi} DPI` : `PDF ${dpi} DPI`;
+}
+
 export interface PrintLayoutControllerCallbacks {
   onStatusUpdate: () => void;
 }
@@ -67,7 +68,7 @@ interface DtmContext {
 
 /**
  * Feuille topographique militaire DTM50 / DTM100 : calage sur la coupure DTM, aperçu de
- * la feuille et de son habillage sur la carte, loupe 1:1 et export PDF.
+ * la feuille et de son habillage sur la carte, et export.
  */
 export class PrintLayoutController {
   private map: OlMap;
@@ -78,7 +79,7 @@ export class PrintLayoutController {
     orientation: 'landscape',
     scaleDenominator: 50000,
     dpi: 300,
-    rasterEncoding: 'palette',
+    exportFormat: 'vector',
     extentLocked: false,
     lockedCenter3857: null,
 
@@ -128,8 +129,6 @@ export class PrintLayoutController {
     milDtmOriginLon: -6,
     milDtmOriginLat: 41,
 
-    loupeEnabled: true,
-    loupeNormalizedOffset: [0, 0],
   };
 
   private started = false;
@@ -158,21 +157,13 @@ export class PrintLayoutController {
   } | null = null;
   /** Repeinture nette de l'habillage demandée pour la fin d'un zoom. */
   private marginaliaSharpenPending = false;
-  private userToggledLoupeManually = false;
   private savedViewBeforeLock: { lonLat: [number, number]; metersPerPixel: number } | null = null;
 
   private overlayCanvas: HTMLCanvasElement;
   private floatingBar: HTMLElement;
-  private pickingLoupeTarget = false;
   private isExportingPdf = false;
   private exportAbortController: AbortController | null = null;
   private exportHideTimer: number | null = null;
-
-  // Seconde carte dédiée à la loupe 1:1 (rendu réel 300 DPI 591 × 591 px affiché sur 189 px CSS)
-  private loupeMap: OlMap | null = null;
-  private loupeView: View | null = null;
-  private loupeBasemap: LayerGroup;
-  private loupeOverlayCanvas: HTMLCanvasElement;
 
   private cachedGridKey = '';
   private cachedGrid: ComputedGrid | null = null;
@@ -200,14 +191,6 @@ export class PrintLayoutController {
       const target = this.map.getTargetElement();
       if (target) ro.observe(target);
     }
-    this.loupeOverlayCanvas = document.getElementById('loupe-overlay-canvas') as HTMLCanvasElement;
-
-    // Loupe : seuils d'affichage de la symbologie DTM50 calés sur l'échelle de la feuille.
-    this.loupeBasemap = createDtm50Basemap({
-      pixelRatio: () => 1,
-      scaleDenominator: () => this.config.scaleDenominator,
-      viewProjection: () => this.loupeView?.getProjection(),
-    });
 
     // Nom automatique de la feuille (ville principale) : connu une fois les communes chargées.
     void loadCommunePopulations().then(() => {
@@ -217,7 +200,6 @@ export class PrintLayoutController {
       this.renderOverlayCanvas();
     });
 
-    this.initLoupeRuler();
     this.initLayoutAccordions();
     this.bindDomControls();
     this.bindMapListeners();
@@ -228,20 +210,12 @@ export class PrintLayoutController {
     return this.config.extentLocked;
   }
 
-  public get isPickingLoupe(): boolean {
-    return this.pickingLoupeTarget;
-  }
-
   /** Affiche la feuille et cadre la vue dessus (appelé une fois, au démarrage). */
   public start(): void {
     if (this.started) return;
     this.started = true;
-    // Sur petit écran (hauteur <= 820 px), la loupe est repliée pour dégager le formulaire.
-    this.config.loupeEnabled = window.innerHeight > 820;
     this.overlayCanvas.hidden = false;
     this.floatingBar.hidden = false;
-    this.ensureLoupeMapInitialized();
-    this.loupeMap?.updateSize();
     this.syncViewProjection();
     this.fitMapToSheet();
     this.syncControlsFromState();
@@ -357,32 +331,6 @@ export class PrintLayoutController {
       resolution: targetRes,
       duration: 220,
     });
-  }
-
-  public cancelLoupePick(): void {
-    if (!this.pickingLoupeTarget) return;
-    this.pickingLoupeTarget = false;
-    const mapEl = document.getElementById('map');
-    if (mapEl?.dataset.cursor === 'loupe-pick') delete mapEl.dataset.cursor;
-    this.syncControlsFromState();
-  }
-
-  public handleMapClickForLoupePick(coordView: number[]): boolean {
-    if (!this.pickingLoupeTarget) return false;
-    this.cancelLoupePick();
-
-    const ext = this.getSheetExtentActive();
-    const coord = this.toActive(this.to3857(coordView));
-    const spanX = Math.max(1, ext[2] - ext[0]);
-    const spanY = Math.max(1, ext[3] - ext[1]);
-    if (containsCoordinate(ext, coord)) {
-      const u = Math.max(-0.48, Math.min(0.48, (coord[0] - (ext[0] + ext[2]) / 2) / spanX));
-      const v = Math.max(-0.48, Math.min(0.48, (coord[1] - (ext[1] + ext[3]) / 2) / spanY));
-      this.config.loupeNormalizedOffset = [u, v];
-    }
-    this.syncControlsFromState();
-    this.renderAll();
-    return true;
   }
 
   /** Centre brut du corridor libre (sans calage), en EPSG:3857. */
@@ -511,44 +459,6 @@ export class PrintLayoutController {
     );
   }
 
-  private ensureLoupeMapInitialized(): void {
-    if (this.loupeMap) return;
-    const targetEl = document.getElementById('loupe-map');
-    if (!targetEl) return;
-
-    targetEl.style.width = `${LOUPE_DEVICE_PX}px`;
-    targetEl.style.height = `${LOUPE_DEVICE_PX}px`;
-    targetEl.style.transformOrigin = 'top left';
-    targetEl.style.transform = `scale(${(LOUPE_CSS_PX / LOUPE_DEVICE_PX).toFixed(6)})`;
-    this.loupeOverlayCanvas.style.width = `${LOUPE_CSS_PX}px`;
-    this.loupeOverlayCanvas.style.height = `${LOUPE_CSS_PX}px`;
-
-    this.loupeView = new View({ center: this.getSheetCenter3857(), resolution: 2, constrainResolution: false });
-    this.loupeMap = new OlMap({
-      target: targetEl,
-      pixelRatio: 1,
-      interactions: [],
-      controls: [],
-      layers: [this.loupeBasemap],
-      view: this.loupeView,
-    });
-    this.loupeMap.on('postrender', () => this.renderLoupeOverlayCanvas());
-  }
-
-  private initLoupeRuler(): void {
-    const rulerEl = document.getElementById('loupe-ruler-ticks');
-    if (!rulerEl) return;
-    rulerEl.style.width = `${LOUPE_CSS_PX}px`;
-    rulerEl.innerHTML = '';
-    for (let cm = 0; cm <= 5; cm++) {
-      const tick = document.createElement('span');
-      tick.className = 'sig-loupe-ruler__mark';
-      tick.style.left = `${(cm / 5) * 100}%`;
-      tick.innerHTML = `<i></i><b>${cm === 5 ? '5 cm' : cm}</b>`;
-      rulerEl.appendChild(tick);
-    }
-  }
-
   private initLayoutAccordions(): void {
     const accButtons = document.querySelectorAll<HTMLButtonElement>('#panel-view-layout .ui-accordion__btn');
     const setOpen = (btn: HTMLButtonElement, open: boolean) => {
@@ -586,7 +496,6 @@ export class PrintLayoutController {
       if (!this.started) return;
       this.renderOverlayCanvas();
       if (!this.config.extentLocked) {
-        this.syncLoupeView();
         this.syncDtmInfo();
       }
     });
@@ -598,10 +507,6 @@ export class PrintLayoutController {
 
     window.addEventListener('resize', () => {
       if (!this.started) return;
-      if (!this.userToggledLoupeManually) {
-        this.config.loupeEnabled = window.innerHeight > 820;
-        this.syncControlsFromState();
-      }
       this.renderAll();
     });
   }
@@ -705,7 +610,7 @@ export class PrintLayoutController {
       if (warnEl) warnEl.hidden = true;
     });
 
-    // Résolution d'export PDF (DPI) : finesse / temps de génération
+    // Résolution des exports image (DPI) : finesse / temps de génération
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     selDpi?.addEventListener('change', () => {
       const val = parseInt(selDpi.value, 10);
@@ -715,45 +620,14 @@ export class PrintLayoutController {
       }
     });
 
-    // Fond de carte du PDF : palette 256 couleurs, sans perte (PNG), compressé (JPEG) ou vectoriel
-    const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
-    selRaster?.addEventListener('change', () => {
-      const v = selRaster.value;
-      this.config.rasterEncoding = v === 'png' || v === 'jpeg' || v === 'vector' ? v : 'palette';
+    // Format d'export : PDF vectoriel, PDF image ou GeoTIFF du cadre cartographique
+    const selFormat = document.getElementById('layout-export-format') as HTMLSelectElement | null;
+    selFormat?.addEventListener('change', () => {
+      const v = selFormat.value;
+      this.config.exportFormat = v === 'palette' || v === 'geotiff' ? v : 'vector';
       this.syncControlsFromState();
     });
 
-    // Loupe 1:1
-    document.getElementById('btn-loupe-pick')?.addEventListener('click', () => {
-      if (this.pickingLoupeTarget) {
-        this.cancelLoupePick();
-      } else {
-        this.pickingLoupeTarget = true;
-        const mapEl = document.getElementById('map');
-        if (mapEl) mapEl.dataset.cursor = 'loupe-pick';
-        this.syncControlsFromState();
-      }
-      this.callbacks.onStatusUpdate();
-    });
-    document.getElementById('btn-loupe-center')?.addEventListener('click', () => {
-      this.cancelLoupePick();
-      this.config.loupeNormalizedOffset = [0, 0];
-      this.syncControlsFromState();
-      this.renderAll();
-    });
-    document.getElementById('btn-loupe-collapse')?.addEventListener('click', () => {
-      this.userToggledLoupeManually = true;
-      this.config.loupeEnabled = !this.config.loupeEnabled;
-      this.syncControlsFromState();
-      if (this.config.loupeEnabled) {
-        requestAnimationFrame(() => {
-          this.loupeMap?.updateSize();
-          this.renderAll();
-        });
-      } else {
-        this.renderOverlayCanvas();
-      }
-    });
   }
 
   public syncControlsFromState(): void {
@@ -814,25 +688,14 @@ export class PrintLayoutController {
     const selDpi = document.getElementById('layout-dpi') as HTMLSelectElement | null;
     if (selDpi) {
       selDpi.value = String(c.dpi);
-      // Fond vectoriel : pas de rastérisation, la résolution est sans effet.
-      selDpi.disabled = c.rasterEncoding === 'vector';
-      selDpi.title = selDpi.disabled ? 'Sans effet : le fond vectoriel ne dépend pas de la résolution.' : '';
     }
-    const selRaster = document.getElementById('layout-raster') as HTMLSelectElement | null;
-    if (selRaster) selRaster.value = c.rasterEncoding;
-
-    const loupeBody = document.getElementById('loupe-body');
-    const btnLoupeToggle = document.getElementById('btn-loupe-collapse');
-    const btnLoupePick = document.getElementById('btn-loupe-pick');
-    if (loupeBody) loupeBody.hidden = !c.loupeEnabled;
-    if (btnLoupeToggle) {
-      btnLoupeToggle.setAttribute('aria-expanded', String(c.loupeEnabled));
-      btnLoupeToggle.innerHTML = `<span class="${c.loupeEnabled ? 'ui-icon-arrow-down-s-line' : 'ui-icon-arrow-up-s-line'} ui-icon--sm" aria-hidden="true"></span>`;
-    }
-    if (btnLoupePick) {
-      btnLoupePick.classList.toggle('is-active', this.pickingLoupeTarget);
-      btnLoupePick.setAttribute('aria-pressed', String(this.pickingLoupeTarget));
-    }
+    // PDF vectoriel : pas de rastérisation, pas de résolution à choisir.
+    const dpiField = document.getElementById('layout-dpi-field');
+    if (dpiField) dpiField.hidden = c.exportFormat === 'vector';
+    const selFormat = document.getElementById('layout-export-format') as HTMLSelectElement | null;
+    if (selFormat) selFormat.value = c.exportFormat;
+    const btnExport = document.getElementById('btn-export-pdf') as HTMLButtonElement | null;
+    if (btnExport && !this.isExportingPdf) btnExport.textContent = exportButtonLabel(c.exportFormat);
 
     this.syncDtmInfo(true);
   }
@@ -896,8 +759,12 @@ export class PrintLayoutController {
     setText('layout-metric-paper', `${Math.round(metrics.widthMm)} × ${Math.round(metrics.heightMm)} mm`);
     setText('layout-metric-frame', `${Math.round(metrics.mapWidthMm)} × ${Math.round(metrics.mapHeightMm)} mm`);
     setText('layout-metric-ground', `${formatDistance(widthM)} × ${formatDistance(heightM)}`);
-    setText('layout-metric-dpi', `${group(widthPx)} × ${group(heightPx)} px`);
-    setText('layout-metric-dpi-label', `PDF ${c.dpi} DPI`);
+    // GeoTIFF : le cadre cartographique seul, comme dans l'export (arrondi au pixel).
+    const pxPerMm = c.dpi / 25.4;
+    const [outW, outH] =
+      c.exportFormat === 'geotiff' ? [Math.round(metrics.mapWidthMm * pxPerMm), Math.round(metrics.mapHeightMm * pxPerMm)] : [widthPx, heightPx];
+    setText('layout-metric-dpi', `${group(outW)} × ${group(outH)} px`);
+    setText('layout-metric-dpi-label', c.exportFormat === 'vector' ? `Équivalent ${c.dpi} DPI` : `${c.exportFormat === 'geotiff' ? 'GeoTIFF' : 'PDF image'} ${c.dpi} DPI`);
     this.updateDtm50Hint();
   }
 
@@ -952,7 +819,6 @@ export class PrintLayoutController {
     this.syncFloatingBarPosition();
     this.syncDtmInfo();
     this.renderOverlayCanvas();
-    this.syncLoupeView();
   }
 
   private renderOverlayCanvas(): void {
@@ -987,12 +853,8 @@ export class PrintLayoutController {
 
     const metrics = getPrintableSheetMetricsMm(this.config.format, this.config.orientation, this.getSheetGeometry());
     const screenPxPerMm = sheetBox.width / Math.max(1, metrics.mapWidthMm);
-    const projection = this.getActiveProjection();
-    const loupeParams = this.config.loupeEnabled
-      ? computeLoupeViewParams(sheetExtent, this.config.loupeNormalizedOffset, this.config.scaleDenominator, projection.code)
-      : null;
 
-    // 1. Masque extérieur, marges blanches et réticule de la loupe 1:1
+    // 1. Masque extérieur et marges blanches
     drawSheetMaskAndFrame(ctx, w, h, sheetBox, {
       marginPx: metrics.marginMm * screenPxPerMm,
       marginsPx: {
@@ -1002,7 +864,6 @@ export class PrintLayoutController {
         left: metrics.marginLeftMm * screenPxPerMm,
       },
       extentLocked: this.config.extentLocked,
-      loupeScreenBox: loupeParams ? extentToScreenBox(this.map, loupeParams.extent) : null,
     });
 
     // 2. Tableau d'assemblage DTM autour de la feuille (dans la zone masquée)
@@ -1369,10 +1230,10 @@ export class PrintLayoutController {
 
     if (btnExport) {
       btnExport.disabled = true;
-      btnExport.textContent = `Export ${this.config.dpi} DPI en cours…`;
+      btnExport.textContent = 'Export en cours…';
     }
     if (btnCancel) btnCancel.hidden = false;
-    updateProgressUi(0, `Initialisation de l’export PDF ${this.config.dpi} DPI…`);
+    updateProgressUi(0, `Initialisation de l’export ${exportFormatLabel(this.config.exportFormat, this.config.dpi)}…`);
 
     const signal = this.exportAbortController.signal;
     try {
@@ -1385,7 +1246,7 @@ export class PrintLayoutController {
         sheetCenter3857: this.getSheetCenter3857(),
         abortSignal: this.exportAbortController.signal,
         // Après une annulation, des tuiles encore en vol signalent leur arrivée : elles ne doivent
-        // pas effacer le message « Export PDF annulé. ».
+        // pas effacer le message « Export annulé. ».
         onProgress: (pct, label) => {
           if (!signal.aborted) updateProgressUi(pct, label);
         },
@@ -1404,126 +1265,21 @@ export class PrintLayoutController {
       return result;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        updateProgressUi(0, 'Export PDF annulé.');
+        updateProgressUi(0, 'Export annulé.');
         hideProgressLater(1200);
         return null;
       }
-      updateProgressUi(0, err instanceof Error ? err.message : 'Erreur lors de la génération du PDF');
-      console.error('[Graticule] Échec export PDF :', err);
+      updateProgressUi(0, err instanceof Error ? err.message : 'Erreur lors de l’export');
+      console.error('[Graticule] Échec de l’export :', err);
       return null;
     } finally {
       this.isExportingPdf = false;
       this.exportAbortController = null;
       if (btnExport) {
         btnExport.disabled = false;
-        btnExport.textContent = 'Exporter en PDF';
+        btnExport.textContent = exportButtonLabel(this.config.exportFormat);
       }
       if (btnCancel) btnCancel.hidden = true;
     }
-  }
-
-  /** Reprojection de la vue de la loupe 1:1 dans la projection de la feuille. */
-  private ensureLoupeViewProjection(code: string): void {
-    if (!this.loupeMap || !this.loupeView) return;
-    if (this.loupeView.getProjection().getCode() === code) return;
-    const center = this.loupeView.getCenter();
-    const resolution = this.loupeView.getResolution();
-    const oldCode = this.loupeView.getProjection().getCode();
-    let nextCenter = center;
-    let nextResolution = resolution ?? 1;
-    if (center && resolution != null) {
-      nextCenter = transformCoords(center, oldCode, code) as [number, number];
-      nextResolution = (resolution * getPointResolution(oldCode, 1, center)) / getPointResolution(code, 1, nextCenter);
-    }
-    this.loupeView = new View({ projection: code, center: nextCenter ?? undefined, resolution: nextResolution, constrainResolution: false });
-    this.loupeMap.setView(this.loupeView);
-  }
-
-  private syncLoupeView(): void {
-    if (!this.config.loupeEnabled) return;
-    this.ensureLoupeMapInitialized();
-    if (!this.loupeView || !this.loupeMap) return;
-
-    const projection = this.getActiveProjection();
-    this.ensureLoupeViewProjection(projection.code);
-    const { center, resolutionCss, resolution300Dpi, groundSpanMeters } = computeLoupeViewParams(
-      this.getSheetExtentActive(),
-      this.config.loupeNormalizedOffset,
-      this.config.scaleDenominator,
-      projection.code,
-    );
-
-    const prevCenter = this.loupeView.getCenter();
-    const prevRes = this.loupeView.getResolution();
-    if (!prevCenter || Math.abs(prevCenter[0] - center[0]) > 0.05 || Math.abs(prevCenter[1] - center[1]) > 0.05) {
-      this.loupeView.setCenter(center);
-    }
-    if (!prevRes || Math.abs(prevRes - resolution300Dpi) / resolution300Dpi > 1e-5) {
-      this.loupeView.setResolution(resolution300Dpi);
-    }
-
-    const loupeMetaEl = document.getElementById('loupe-scale-caption');
-    if (loupeMetaEl) {
-      loupeMetaEl.textContent = `5 × 5 cm papier = ${formatDistance(groundSpanMeters)} terrain • ${formatScaleDenominator(this.config.scaleDenominator)} (300 DPI)`;
-    }
-    const loupeCardEl = document.getElementById('loupe-encart');
-    if (loupeCardEl) {
-      loupeCardEl.dataset.loupeResolution = resolutionCss.toFixed(6);
-      loupeCardEl.dataset.loupeDeviceResolution = resolution300Dpi.toFixed(6);
-      loupeCardEl.dataset.loupeGroundMeters = String(Math.round(groundSpanMeters));
-      loupeCardEl.dataset.loupeScale = String(this.config.scaleDenominator);
-    }
-    this.renderLoupeOverlayCanvas();
-  }
-
-  private renderLoupeOverlayCanvas(): void {
-    if (!this.config.loupeEnabled || !this.loupeMap) return;
-    const canvas = this.loupeOverlayCanvas;
-    const dpr = Math.max(window.devicePixelRatio || 1, LOUPE_PIXEL_RATIO);
-    const w = LOUPE_CSS_PX;
-    const h = LOUPE_CSS_PX;
-    const targetW = Math.round(w * dpr);
-    const targetH = Math.round(h * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const grid = this.getOrComputeGrid(this.getSheetExtentActive());
-    const scaleDevToCss = LOUPE_CSS_PX / LOUPE_DEVICE_PX;
-    drawCoordinateGridOnCanvas(
-      ctx,
-      grid,
-      { left: 0, top: 0, right: w, bottom: h, width: w, height: h },
-      (coord) => {
-        const px = this.loupeMap!.getPixelFromCoordinate(coord);
-        return px ? [px[0] * scaleDevToCss, px[1] * scaleDevToCss] : null;
-      },
-      {
-        color: this.config.gridColor,
-        opacity: this.config.gridOpacity,
-        lineStyle: this.config.gridLineStyle,
-        haloEnabled: this.config.gridHaloEnabled,
-        labelsEnabled: false,
-        font: this.config.gridFont,
-        labelSize: this.config.gridLabelSize,
-        pixelScale: DTM_FORMAT_SCALE,
-      },
-    );
-
-    ctx.save();
-    ctx.strokeStyle = 'rgba(27, 73, 101, 0.28)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(w / 2 - 6, h / 2);
-    ctx.lineTo(w / 2 + 6, h / 2);
-    ctx.moveTo(w / 2, h / 2 - 6);
-    ctx.lineTo(w / 2, h / 2 + 6);
-    ctx.stroke();
-    ctx.restore();
   }
 }

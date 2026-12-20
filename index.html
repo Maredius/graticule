@@ -136,7 +136,7 @@
         </footer>
       </main>
 
-      <!-- Panneau droit : feuille militaire, habillage, export PDF + Loupe 1:1 -->
+      <!-- Panneau droit : feuille militaire, habillage, export -->
       <aside id="right-panel" aria-label="Feuille militaire">
         <div id="panel-view-layout" class="sig-panel-view" role="region" aria-label="Réglages de la feuille">
           <div class="sig-right-header sig-right-header--compact">
@@ -378,23 +378,22 @@
             </div>
           </div>
 
-          <!-- Pied fixe : export PDF -->
+          <!-- Pied fixe : export -->
           <div class="sig-layout-export-footer">
             <div class="sig-field">
-              <label class="sig-label" for="layout-dpi">Résolution d’export PDF</label>
+              <label class="sig-label" for="layout-export-format">Format d’export</label>
+              <select id="layout-export-format" class="ui-select sig-select-sm">
+                <option value="vector" selected>PDF vectoriel (net à toute échelle)</option>
+                <option value="palette">PDF image</option>
+                <option value="geotiff">GeoTIFF (fond géoréférencé)</option>
+              </select>
+            </div>
+            <div class="sig-field" id="layout-dpi-field" hidden>
+              <label class="sig-label" for="layout-dpi">Résolution</label>
               <select id="layout-dpi" class="ui-select sig-select-sm">
                 <option value="150">150 DPI (rapide)</option>
                 <option value="200">200 DPI (standard)</option>
                 <option value="300" selected>300 DPI (haute qualité)</option>
-              </select>
-            </div>
-            <div class="sig-field">
-              <label class="sig-label" for="layout-raster">Fond de carte du PDF</label>
-              <select id="layout-raster" class="ui-select sig-select-sm">
-                <option value="palette" selected>Palette 256 couleurs (net, léger)</option>
-                <option value="png">Sans perte (net, fichier très lourd)</option>
-                <option value="jpeg">Compressé JPEG (léger, flou autour des traits)</option>
-                <option value="vector">Vectoriel (expérimental : traits et textes nets à toute échelle)</option>
               </select>
             </div>
 
@@ -427,7 +426,7 @@
                 aria-valuemin="0"
                 aria-valuemax="100"
                 aria-valuenow="0"
-                aria-label="Progression du rendu PDF 300 DPI"
+                aria-label="Progression de l’export"
               >
                 <div id="pdf-export-progress-bar" class="sig-pdf-progress__bar" style="width: 0%"></div>
               </div>
@@ -448,7 +447,7 @@
                 type="button"
                 id="btn-export-pdf"
                 class="ui-btn ui-btn--sm ui-icon-download-line ui-btn--icon-left sig-btn-export-pdf"
-                title="Générer et télécharger la feuille en PDF (fond raster, carroyage et habillage vectoriels)"
+                title="Générer et télécharger la feuille au format choisi"
               >
                 Exporter en PDF
               </button>
@@ -456,7 +455,7 @@
                 type="button"
                 id="btn-cancel-export-pdf"
                 class="ui-btn ui-btn--secondary ui-btn--sm ui-icon-close-line ui-btn--icon-left sig-btn-cancel-export"
-                title="Interrompre immédiatement la génération du PDF"
+                title="Interrompre immédiatement l’export"
                 hidden
               >
                 Annuler
@@ -465,58 +464,6 @@
           </div>
         </div>
 
-        <!-- ENCART FIXE LOUPE 1:1 — Aperçu à l'échelle réelle du PDF final (5 cm x 5 cm, 300 DPI réel) -->
-        <section id="loupe-encart" class="sig-loupe-encart" aria-label="Aperçu à l'échelle réelle du PDF final (Loupe 1:1)">
-          <div class="sig-loupe-header">
-            <div class="sig-loupe-header__left">
-              <span class="ui-icon-search-line ui-icon--sm sig-loupe-header__icon" aria-hidden="true"></span>
-              <span class="sig-loupe-header__title">Loupe 1:1 (PDF réel)</span>
-              <span class="sig-loupe-badge">5 × 5 cm</span>
-            </div>
-            <div class="sig-loupe-header__actions">
-              <button
-                type="button"
-                id="btn-loupe-pick"
-                class="sig-icon-action sig-loupe-action"
-                aria-pressed="false"
-                title="Pointer une zone précise dans la feuille sur la carte"
-                aria-label="Pointer une zone sur la feuille"
-              >
-                <span class="ui-icon-focus-3-line ui-icon--sm" aria-hidden="true"></span>
-              </button>
-              <button
-                type="button"
-                id="btn-loupe-center"
-                class="sig-icon-action sig-loupe-action"
-                title="Recentrer la loupe au milieu de la feuille"
-                aria-label="Recentrer la loupe"
-              >
-                <span class="ui-icon-compasses-2-line ui-icon--sm" aria-hidden="true"></span>
-              </button>
-              <button
-                type="button"
-                id="btn-loupe-collapse"
-                class="sig-icon-action sig-loupe-action"
-                aria-expanded="true"
-                title="Afficher ou réduire l'aperçu 1:1"
-                aria-label="Afficher ou réduire l'aperçu 1:1"
-              >
-                <span class="ui-icon-arrow-down-s-line ui-icon--sm" aria-hidden="true"></span>
-              </button>
-            </div>
-          </div>
-
-          <div id="loupe-body" class="sig-loupe-body">
-            <div id="loupe-ruler-ticks" class="sig-loupe-ruler" aria-hidden="true"></div>
-            <div class="sig-loupe-stage">
-              <div id="loupe-map" class="sig-loupe-map" aria-label="Extrait cartographique échelle 1:1"></div>
-              <canvas id="loupe-overlay-canvas" class="sig-loupe-canvas" aria-hidden="true"></canvas>
-            </div>
-            <p id="loupe-scale-caption" class="sig-loupe-caption">
-              5 × 5 cm papier = 2,5 km terrain • 1 : 50 000 (300 DPI)
-            </p>
-          </div>
-        </section>
       </aside>
     </div>
 
@@ -542,7 +489,7 @@
           <ol class="sig-help-steps">
             <li>Choisissez la série : DTM50 (1:50 000) ou DTM100 (1:100 000).</li>
             <li>Déplacez la carte : la feuille de la coupure DTM qui contient le centre de l’écran se cale automatiquement.</li>
-            <li>Fixez la feuille, vérifiez le rendu avec la loupe 1:1, puis exportez en PDF.</li>
+            <li>Fixez la feuille, vérifiez le rendu, puis exportez en PDF ou en GeoTIFF.</li>
           </ol>
           <div id="help-product-status" class="ui-alert ui-alert--warning ui-alert--sm sig-help-status" role="note">
             <p class="sig-export-alert__text">
@@ -557,7 +504,6 @@
           <div class="sig-shortcuts-grid">
             <div class="sig-shortcut-row"><kbd>L</kbd><span>Fixer / libérer la feuille</span></div>
             <div class="sig-shortcut-row"><kbd>F</kbd><span>Cadrer la vue sur la feuille</span></div>
-            <div class="sig-shortcut-row"><kbd>Échap</kbd><span>Annuler le pointage de la loupe</span></div>
             <div class="sig-shortcut-row"><kbd>?</kbd><span>Afficher cette aide</span></div>
           </div>
           <div class="sig-modal__footer">

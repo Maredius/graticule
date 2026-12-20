@@ -36,15 +36,6 @@ export const FORMAT_PRINT_SCALE: Record<PaperFormat, number> = {
 export const PDF_DPI = 300;
 export const CSS_DPI = 96;
 
-/** Extrait physique de la loupe : 5 cm x 5 cm (50 mm x 50 mm) */
-const LOUPE_EXTRACT_MM = 50;
-/** Taille CSS 1:1 exacte d'un carré de 5 cm à 96 DPI (~189 px) */
-export const LOUPE_CSS_PX = Math.round((LOUPE_EXTRACT_MM / 25.4) * CSS_DPI); // 189 px
-/** Taille native 300 DPI exacte d'un carré de 5 cm (~591 px) */
-export const LOUPE_DEVICE_PX = Math.round((LOUPE_EXTRACT_MM / 25.4) * PDF_DPI); // 591 px
-/** Ratio de pixels 300 DPI / 96 DPI (3.125) */
-export const LOUPE_PIXEL_RATIO = PDF_DPI / CSS_DPI;
-
 export interface PrintableSheetMetricsMm {
   widthMm: number;
   heightMm: number;
@@ -342,55 +333,6 @@ export function computeFitResolutionForSheet(
   const spanX = Math.max(1, sheetExtent3857[2] - sheetExtent3857[0]);
   const spanY = Math.max(1, sheetExtent3857[3] - sheetExtent3857[1]);
   return Math.max(spanX / availMapW, spanY / availMapH);
-}
-
-/**
- * Calcule l'emprise géographique exacte (5 cm x 5 cm papier) et la résolution 300 DPI réelle
- * de la loupe PDF, totalement indépendante du zoom de la carte principale.
- */
-export function computeLoupeViewParams(
-  sheetExtent: Extent,
-  normalizedOffset: [number, number],
-  scaleDenominator: number,
-  projection = 'EPSG:3857',
-): {
-  center: [number, number];
-  extent: Extent;
-  resolutionCss: number;
-  resolution300Dpi: number;
-  groundSpanMeters: number;
-} {
-  const sheetSpanX = sheetExtent[2] - sheetExtent[0];
-  const sheetSpanY = sheetExtent[3] - sheetExtent[1];
-  const sheetCenterX = (sheetExtent[0] + sheetExtent[2]) / 2;
-  const sheetCenterY = (sheetExtent[1] + sheetExtent[3]) / 2;
-
-  const safeScale = Math.max(100, scaleDenominator);
-  const groundSpanMeters = (LOUPE_EXTRACT_MM / 1000) * safeScale;
-
-  const k = getMetersPerMapUnit([sheetCenterX, sheetCenterY], projection);
-  const loupeSpan = groundSpanMeters / k;
-
-  const maxOffsetX = Math.max(0, (sheetSpanX - loupeSpan) / 2);
-  const maxOffsetY = Math.max(0, (sheetSpanY - loupeSpan) / 2);
-
-  const rawOffsetX = normalizedOffset[0] * sheetSpanX;
-  const rawOffsetY = normalizedOffset[1] * sheetSpanY;
-
-  const clampedOffsetX = Math.max(-maxOffsetX, Math.min(maxOffsetX, rawOffsetX));
-  const clampedOffsetY = Math.max(-maxOffsetY, Math.min(maxOffsetY, rawOffsetY));
-
-  const cx = sheetCenterX + clampedOffsetX;
-  const cy = sheetCenterY + clampedOffsetY;
-  const half = loupeSpan / 2;
-
-  return {
-    center: [cx, cy],
-    extent: [cx - half, cy - half, cx + half, cy + half],
-    resolutionCss: loupeSpan / LOUPE_CSS_PX,
-    resolution300Dpi: loupeSpan / LOUPE_DEVICE_PX,
-    groundSpanMeters,
-  };
 }
 
 /**

@@ -50,9 +50,9 @@ async function openApp(network: 'ok' | 'down'): Promise<Page> {
 
 const summary = (page: Page) => page.locator('#layout-floating-summary').textContent();
 
-async function exportPdf(page: Page, background?: 'vector'): Promise<Buffer> {
-  await page.selectOption('#layout-dpi', '150');
-  if (background) await page.selectOption('#layout-raster', background);
+async function exportPdf(page: Page, format: 'vector' | 'palette' | 'geotiff' = 'palette'): Promise<Buffer> {
+  await page.selectOption('#layout-export-format', format);
+  if (format !== 'vector') await page.selectOption('#layout-dpi', '150');
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 120_000 }),
     page.click('#btn-export-pdf'),
@@ -144,6 +144,25 @@ test('export PDF vectoriel : fond dans le flux de la page (affichage progressif)
   await page.context().close();
 });
 
+test('export GeoTIFF : fond seul, en palette, géoréférencé dans la projection de la feuille', { timeout: 240_000 }, async () => {
+  const page = await openApp('ok');
+  assert.equal(await page.locator('#layout-export-format').inputValue(), 'vector', 'PDF vectoriel par défaut');
+  assert.ok(await page.locator('#layout-dpi-field').isHidden(), 'pas de résolution en vectoriel');
+  const tif = await exportPdf(page, 'geotiff');
+  assert.equal(tif.subarray(0, 4).toString('latin1'), 'II*\0');
+  const ifd = tif.readUInt32LE(4);
+  const tags = new Map<number, number>();
+  for (let i = 0; i < tif.readUInt16LE(ifd); i++) {
+    const e = ifd + 2 + i * 12;
+    tags.set(tif.readUInt16LE(e), tif.readUInt32LE(e + 8));
+  }
+  assert.equal(tags.get(262) & 0xffff, 3, 'image en palette');
+  for (const id of [320, 322, 324, 33550, 33922, 34735]) assert.ok(tags.has(id), `étiquette ${id} absente`);
+  assert.ok(tif.includes(Buffer.from('Transverse Mercator')), 'projection de la feuille absente');
+  assert.equal(await page.locator('#btn-export-pdf').textContent().then((t) => t?.trim()), 'Exporter en GeoTIFF');
+  await page.context().close();
+});
+
 test('tuiles indisponibles : l’export aboutit et le signale', { timeout: 240_000 }, async () => {
   const page = await openApp('down');
   const pdf = await exportPdf(page);
@@ -155,6 +174,7 @@ test('tuiles indisponibles : l’export aboutit et le signale', { timeout: 240_0
 
 test('annulation : aucun PDF, bouton rendu', { timeout: 60_000 }, async () => {
   const page = await openApp('ok');
+  await page.selectOption('#layout-export-format', 'palette');
   await page.selectOption('#layout-dpi', '150');
   let downloaded = false;
   page.on('download', () => (downloaded = true));

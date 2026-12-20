@@ -3,7 +3,7 @@ import View from 'ol/View.js';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
 import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
-import type { PdfRasterEncoding, PrintLayoutConfig, SheetGeometry } from '../types.ts';
+import type { PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import { encodeIndexedPng, quantizeToPalette } from './palette-png.ts';
 import { basemapCredits, createDtm50Basemap, dtm50MainLayer, type ExportTileStats } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
@@ -21,6 +21,7 @@ import type { DtmSheet } from '../layout/sheet-index.ts';
 import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
 import { type LayoutProjection, resolveLayoutProjection } from '../map/projection.ts';
 import { installRecorders } from './vector-export.ts';
+import { type GeoTiffInput, geoTiffProjectionOf } from './geotiff.ts';
 import type {
   VectorMapBody,
   PdfRasterBlock,
@@ -264,29 +265,58 @@ function compositeOlLayersToBlockCanvas(
   outCtx.restore();
 }
 
-/**
- * Encodage d'un bloc du fond. PNG (sans perte, par défaut) : traits fins et écritures restent
- * nets à l'impression, sans les halos du JPEG ; le canevas est opaque, jsPDF n'ajoute pas de
- * masque alpha. JPEG (qualité 0,92) : fichier trois à cinq fois plus léger.
- */
-async function encodeBlock(
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-  encoding: PdfRasterEncoding,
-): Promise<Uint8Array> {
-  if (encoding === 'palette') {
-    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    return encodeIndexedPng(quantizeToPalette(img));
-  }
-  const lossless = encoding === 'png';
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((b) => resolve(b), lossless ? 'image/png' : 'image/jpeg', lossless ? undefined : 0.92);
+/** Encodage d'un bloc du fond en PNG indexé (palette de 256 couleurs au plus). */
+function encodeBlock(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D): Uint8Array {
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return encodeIndexedPng(quantizeToPalette(img));
+}
+
+/** Compression du GeoTIFF dans un Worker (l'image RVB lui est transférée). */
+function encodeGeoTiffInWorker(
+  input: GeoTiffInput,
+  abortSignal: AbortSignal | undefined,
+  onRatio: (ratio: number) => void,
+): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./geotiff-worker.ts', import.meta.url), { type: 'module' });
+    const finish = () => {
+      abortSignal?.removeEventListener('abort', onAbort);
+      worker.terminate();
+    };
+    const onAbort = () => {
+      finish();
+      reject(new DOMException('Export annulé par l’utilisateur.', 'AbortError'));
+    };
+    if (abortSignal?.aborted) return onAbort();
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+    worker.onmessage = (evt: MessageEvent<{ type: string; ratio?: number; buffer?: ArrayBuffer; message?: string }>) => {
+      const m = evt.data;
+      if (m.type === 'progress') {
+        onRatio(m.ratio ?? 0);
+        return;
+      }
+      finish();
+      if (m.type === 'done' && m.buffer) resolve(m.buffer);
+      else reject(new Error(m.message || 'Échec de l’encodage GeoTIFF.'));
+    };
+    worker.onerror = (err) => {
+      finish();
+      reject(new Error(err.message || 'Erreur interne du Worker GeoTIFF.'));
+    };
+    worker.postMessage(input, [input.rgb.buffer]);
   });
-  if (!blob) {
-    throw new Error(`Échec de l’encodage ${lossless ? 'PNG' : 'JPEG'} d’un bloc du fond.`);
-  }
-  const ab = await blob.arrayBuffer();
-  return new Uint8Array(ab);
+}
+
+function downloadBlob(blob: Blob, fileName: string): void {
+  const blobUrl = URL.createObjectURL(blob);
+  const downloadLink = document.createElement('a');
+  downloadLink.href = blobUrl;
+  downloadLink.download = fileName;
+  downloadLink.style.display = 'none';
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  downloadLink.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
 }
 
 function assemblePdfInWorker(
@@ -445,7 +475,10 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const tileUnitsPerPx = unitsPerDevicePx * detailFactor;
   // Fond vectoriel : même niveau de tuiles et mêmes symboles, mais dessinés en objets PDF (un
   // pixel CSS de la vue = 0,28 mm de papier, sans rastérisation : rapport de pixels 1).
-  const vectorMode = config.rasterEncoding === 'vector';
+  const vectorMode = config.exportFormat === 'vector';
+  // GeoTIFF : le fond du cadre cartographique seul (ni quadrillage ni habillage), rendu comme
+  // le PDF image puis géoréférencé.
+  const geotiffMode = config.exportFormat === 'geotiff';
   const renderPixelRatio = vectorMode ? 1 : detailFactor;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
@@ -482,7 +515,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const transforms = createSheetTransforms(mapExtent, sheetMetricsForMarginalia, epsgCode, projection.gridCode);
   const marginDataStart = performance.now();
   let marginDataJob: { job: Promise<MarginData>; key: string; want: MarginWant } | null = null;
-  if (config.milBlocks.elevationGuide || config.milBlocks.boundaries || config.milBlocks.objectives) {
+  if (!geotiffMode && (config.milBlocks.elevationGuide || config.milBlocks.boundaries || config.milBlocks.objectives)) {
     const want: MarginWant = {
       elevation: config.milBlocks.elevationGuide,
       boundaries: config.milBlocks.boundaries,
@@ -624,6 +657,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   }
 
   const blocks: PdfRasterBlock[] = [];
+  const geoRgb = geotiffMode ? new Uint8Array(totalPxW * totalPxH * 3) : null;
   let vectorMap: VectorMapBody | null = null;
   const vectorRecorders = vectorMode
     ? (() => {
@@ -741,11 +775,27 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         const upscale = blockPxW / renderW;
         compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, upscale, blockPadCss * upscale);
 
-        const encoding = config.rasterEncoding ?? 'palette';
-        const bytes = await encodeBlock(blockCanvas, blockCtx, encoding);
+        if (geoRgb) {
+          // Fond seul, sans quadrillage : copie du bloc (sans son recouvrement de 2 px).
+          const keepW = px1Base - px0;
+          const keepH = py1Base - py0;
+          const data = blockCtx.getImageData(0, 0, keepW, keepH).data;
+          for (let y = 0; y < keepH; y++) {
+            let o = ((py0 + y) * totalPxW + px0) * 3;
+            let i = y * keepW * 4;
+            for (let x = 0; x < keepW; x++, i += 4, o += 3) {
+              geoRgb[o] = data[i];
+              geoRgb[o + 1] = data[i + 1];
+              geoRgb[o + 2] = data[i + 2];
+            }
+          }
+          await nextAnimationFrame();
+          continue;
+        }
+        const bytes = encodeBlock(blockCanvas, blockCtx);
         blocks.push({
           bytes,
-          format: encoding === 'jpeg' ? 'JPEG' : 'PNG',
+          format: 'PNG',
           xMm: marginMm + (px0 / totalPxW) * mapWidthMm,
           yMm: mapTopMm + (py0 / totalPxH) * mapHeightMm,
           wMm: ((px1 - px0) / totalPxW) * mapWidthMm,
@@ -764,6 +814,55 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   }
 
   throwIfAborted(abortSignal);
+
+  // Nom de fichier : série, feuille, titre, date et heure (HHMMSS) de l'export, résolution.
+  // Ex. DTM50_2221-1_caen_2026-12-02_165712_300dpi.pdf
+  const title = config.mapTitle.trim();
+  const titleSlug = title ? `_${slugifyFilenamePart(title)}` : '';
+  const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((v) => String(v).padStart(2, '0'))
+    .join('');
+  const resolutionSlug = vectorMode ? 'vectoriel' : `${config.dpi}dpi`;
+  const baseName = `${series}_${slugifyFilenamePart(dtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${resolutionSlug}`;
+
+  if (geoRgb) {
+    onProgress?.(88, 'Compression du GeoTIFF…');
+    const tiff = await encodeGeoTiffInWorker(
+      {
+        width: totalPxW,
+        height: totalPxH,
+        rgb: geoRgb,
+        originX: mapExtent[0],
+        originY: mapExtent[3],
+        pixelSizeX: unitsPerDevicePx,
+        pixelSizeY: spanY / totalPxH,
+        projection: geoTiffProjectionOf(epsgCode, projection.proj4Definition),
+        dpi,
+        description: `${[series, dtm.sheet.number, title].filter(Boolean).join(' ')} — 1:${safeScale} — cadre cartographique`,
+      },
+      abortSignal,
+      (ratio) => onProgress?.(Math.round(88 + ratio * 10), 'Compression du GeoTIFF…'),
+    );
+    throwIfAborted(abortSignal);
+    const fileName = `${baseName}.tif`;
+    const blob = new Blob([tiff], { type: 'image/tiff' });
+    downloadBlob(blob, fileName);
+    onProgress?.(100, `GeoTIFF généré (${fileName})`);
+    return {
+      fileName,
+      fileSizeBytes: blob.size,
+      widthMm,
+      heightMm,
+      mapWidthMm,
+      mapHeightMm,
+      scaleDenominator: safeScale,
+      dpi,
+      blocksRendered: totalBlocks,
+      failedTiles: latestStats.failed,
+      estimatedTiles,
+    };
+  }
+
   onProgress?.(90, 'Assemblage vectoriel hors-thread (carroyage, habillage)…');
   await nextAnimationFrame();
 
@@ -875,26 +974,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   onProgress?.(98, 'Préparation du téléchargement PDF…');
   await nextAnimationFrame();
 
-  // Nom de fichier : série, feuille, titre, date et heure (HHMMSS) de l'export, résolution.
-  // Ex. DTM50_2221-1_caen_2026-12-02_165712_300dpi.pdf
-  const title = config.mapTitle.trim();
-  const titleSlug = title ? `_${slugifyFilenamePart(title)}` : '';
-  const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
-    .map((v) => String(v).padStart(2, '0'))
-    .join('');
-  const resolutionSlug = vectorMode ? 'vectoriel' : `${config.dpi}dpi`;
-  const fileName = `${series}_${slugifyFilenamePart(dtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${resolutionSlug}.pdf`;
-
+  const fileName = `${baseName}.pdf`;
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
-  const blobUrl = URL.createObjectURL(pdfBlob);
-  const downloadLink = document.createElement('a');
-  downloadLink.href = blobUrl;
-  downloadLink.download = fileName;
-  downloadLink.style.display = 'none';
-  document.body.appendChild(downloadLink);
-  downloadLink.click();
-  downloadLink.remove();
-  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+  downloadBlob(pdfBlob, fileName);
 
   onProgress?.(100, `PDF généré (${fileName})`);
 
