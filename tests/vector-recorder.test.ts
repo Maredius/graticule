@@ -125,7 +125,7 @@ test('cercle : quatre courbes de Bézier qui reviennent au point de départ', ()
   assert.match(s, /60 50 c\n/);
 });
 
-test('save/restore : q/Q, et l’état PDF restauré n’est pas réémis à tort', () => {
+test('save/restore : q/Q seulement autour d’un découpage, état PDF suivi au plus juste', () => {
   const { rec, text } = recorder();
   rec.fillStyle = '#ff0000';
   rec.fillRect(0, 0, 1, 1);
@@ -135,9 +135,42 @@ test('save/restore : q/Q, et l’état PDF restauré n’est pas réémis à tor
   rec.restore();
   rec.fillStyle = '#ff0000';
   rec.fillRect(0, 0, 1, 1);
+  // Sans découpage, pas de q/Q : le rouge doit donc être réémis après le vert.
+  let s = text();
+  assert.ok(!/(^|\n)[qQ]\n/.test(s));
+  assert.equal((s.match(/1 0 0 rg/g) ?? []).length, 2);
+  rec.save();
+  rec.beginPath();
+  rec.rect(0, 0, 5, 5);
+  rec.clip();
+  rec.fillStyle = '#0000ff';
+  rec.fillRect(0, 0, 1, 1);
+  rec.restore();
+  rec.fillStyle = '#ff0000';
+  rec.fillRect(0, 0, 1, 1);
+  s = text();
+  // Q rétablit le rouge d'avant le découpage : pas de nouvelle couleur après.
+  assert.match(s, /q\n0 0 m\n5 0 l\n5 5 l\n0 5 l\nh\nW n\n0 0 1 rg\n[\s\S]*f\nQ\n0 0 m\n1 0 l\n1 1 l\n0 1 l\nh\nf\n$/);
+});
+
+test('regroupement : tracés opaques de même style en un seul chemin, motifs regroupés par motif', () => {
+  const { rec, text } = recorder();
+  rec.strokeStyle = '#000';
+  for (let i = 0; i < 3; i++) {
+    rec.beginPath();
+    rec.moveTo(i, 0);
+    rec.lineTo(i, 1);
+    rec.stroke();
+  }
   const s = text();
-  assert.equal((s.match(/1 0 0 rg/g) ?? []).length, 1);
-  assert.match(s, /q\n0 1 0 rg\n[\s\S]*Q\n0 0 m\n/);
+  assert.equal((s.match(/\nS\n/g) ?? []).length, 1);
+  assert.equal((s.match(/ m\n/g) ?? []).length, 3);
+  // Une opacité partielle n'est jamais regroupée (les recouvrements se cumulent).
+  const t = recorder();
+  t.rec.fillStyle = 'rgba(0,0,0,0.5)';
+  t.rec.fillRect(0, 0, 1, 1);
+  t.rec.fillRect(0, 0, 1, 1);
+  assert.equal((t.text().match(/\nf\n/g) ?? []).length, 2);
 });
 
 test('effacement (destination-out) : formes envoyées au masque, pas au contenu', () => {

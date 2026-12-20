@@ -147,7 +147,9 @@ export function placeVectorMap(
     const patternObjects = new Map<string, number>();
     for (const p of b.patterns) {
       const id = pdf.newObject();
-      const cell = `q ${mat([p.cellW, 0, 0, -p.cellH, 0, p.cellH])} cm /${p.image} Do Q`;
+      const tint = b.images.find((i) => i.name === p.image)?.color;
+      const color = tint ? `${tint.map((c) => Math.round(c * 1000) / 1000).join(' ')} rg ` : '';
+      const cell = `${color}q ${mat([p.cellW, 0, 0, -p.cellH, 0, p.cellH])} cm /${p.image} Do Q`;
       pdf.putStream({
         data: cell,
         filters: [],
@@ -227,26 +229,24 @@ export function placeVectorMap(
   return { finalize };
 }
 
-/** Image RVB (teinte unie pour les motifs) et son masque d'opacité. */
+/**
+ * Image RVB et son masque d'opacité ; cellule de motif (teinte unie) en pochoir 1 bit, peint de
+ * la couleur courante : bien plus rapide à afficher qu'une image à masque de transparence, et
+ * net à l'impression (tuiles de l'annexe I à 600 DPI et plus).
+ */
 function putImage(pdf: JsPdfInternal, img: VecImage): number {
+  if (img.color) return putStencil(pdf, img);
   const n = img.w * img.h;
   const rgb = new Uint8Array(n * 3);
   const alpha = new Uint8Array(n);
   let translucent = false;
-  const tint = img.color?.map((c) => Math.round(c * 255));
   for (let i = 0; i < n; i++) {
     const a = img.rgba[i * 4 + 3];
     alpha[i] = a;
     if (a < 255) translucent = true;
-    if (tint) {
-      rgb[i * 3] = tint[0];
-      rgb[i * 3 + 1] = tint[1];
-      rgb[i * 3 + 2] = tint[2];
-    } else {
-      rgb[i * 3] = img.rgba[i * 4];
-      rgb[i * 3 + 1] = img.rgba[i * 4 + 1];
-      rgb[i * 3 + 2] = img.rgba[i * 4 + 2];
-    }
+    rgb[i * 3] = img.rgba[i * 4];
+    rgb[i * 3 + 1] = img.rgba[i * 4 + 1];
+    rgb[i * 3 + 2] = img.rgba[i * 4 + 2];
   }
   let smaskId = 0;
   if (translucent) {
@@ -279,6 +279,34 @@ function putImage(pdf: JsPdfInternal, img: VecImage): number {
   ];
   if (smaskId) keys.push({ key: 'SMask', value: `${smaskId} 0 R` });
   pdf.putStream({ data: flate(rgb), filters: [], alreadyAppliedFilters: ['/FlateDecode'], objectId: id, additionalKeyValues: keys });
+  pdf.write('endobj');
+  return id;
+}
+
+function putStencil(pdf: JsPdfInternal, img: VecImage): number {
+  const rowBytes = Math.ceil(img.w / 8);
+  const bits = new Uint8Array(rowBytes * img.h).fill(0xff);
+  for (let y = 0; y < img.h; y++) {
+    for (let x = 0; x < img.w; x++) {
+      // Pochoir : 0 = peint (Decode par défaut [0 1]).
+      if (img.rgba[(y * img.w + x) * 4 + 3] >= 128) bits[y * rowBytes + (x >> 3)] &= ~(0x80 >> (x & 7));
+    }
+  }
+  const id = pdf.newObject();
+  pdf.putStream({
+    data: flate(bits),
+    filters: [],
+    alreadyAppliedFilters: ['/FlateDecode'],
+    objectId: id,
+    additionalKeyValues: [
+      { key: 'Type', value: '/XObject' },
+      { key: 'Subtype', value: '/Image' },
+      { key: 'Width', value: img.w },
+      { key: 'Height', value: img.h },
+      { key: 'ImageMask', value: 'true' },
+      { key: 'BitsPerComponent', value: 1 },
+    ],
+  });
   pdf.write('endobj');
   return id;
 }

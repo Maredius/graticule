@@ -25,6 +25,9 @@ export type Mat = [number, number, number, number, number, number];
 
 const IDENTITY: Mat = [1, 0, 0, 1, 0, 0];
 
+/** Écart minimal entre deux sommets écrits (points PDF ; 0,14 pt = 0,05 mm). */
+const MIN_STEP_PT = 0.14;
+
 /** Composition : `mul(A, B)` applique B puis A. */
 export function mul(A: Mat, B: Mat): Mat {
   return [
@@ -222,33 +225,45 @@ export class VectorResources {
    * cellule de `cellW × cellH` unités de l'espace du motif, placée par `m` dans la page.
    */
   pattern(img: HTMLImageElement, color: string, cellW: number, cellH: number, m: Mat): string | null {
+    // Petites cellules (vergers, vignes : 1 à 4 mm) répétées dans une cellule d'environ 1 cm :
+    // le lecteur PDF dessine la cellule à chaque répétition, cent fois moins souvent ainsi.
+    const scale = linearScale(m);
+    const nx = Math.max(1, Math.floor(PATTERN_CELL_PT / (cellW * scale)));
+    const ny = Math.max(1, Math.floor(PATTERN_CELL_PT / (cellH * scale)));
+    const imageKey = `${color}|${nx}|${ny}`;
     let byColor = this.patternImages.get(img);
-    let imageName = byColor?.get(color);
+    let imageName = byColor?.get(imageKey);
     if (!imageName) {
       const w = img.naturalWidth || img.width;
       const h = img.naturalHeight || img.height;
-      const rgba = readPixels(img, 0, 0, w, h, w, h);
+      const rgba = readPixels(img, 0, 0, w, h, w * nx, h * ny, nx, ny);
       const rgb = parseColor(color);
       if (!rgba || !rgb) return null;
       imageName = `Im${this.images.length + 1}`;
-      this.images.push({ name: imageName, w, h, rgba, color: [rgb.r, rgb.g, rgb.b] });
+      this.images.push({ name: imageName, w: w * nx, h: h * ny, rgba, color: [rgb.r, rgb.g, rgb.b] });
       if (!byColor) {
         byColor = new Map();
         this.patternImages.set(img, byColor);
       }
-      byColor.set(color, imageName);
+      byColor.set(imageKey, imageName);
     }
-    const key = `${imageName}|${cellW}|${cellH}|${m.map((v) => v.toFixed(4)).join(',')}`;
+    const cw = cellW * nx;
+    const ch = cellH * ny;
+    const key = `${imageName}|${cw}|${ch}|${m.map((v) => v.toFixed(4)).join(',')}`;
     let name = this.patternNames.get(key);
     if (!name) {
       name = `Pt${this.patterns.length + 1}`;
-      this.patterns.push({ name, image: imageName, cellW, cellH, matrix: m });
+      this.patterns.push({ name, image: imageName, cellW: cw, cellH: ch, matrix: m });
       this.patternNames.set(key, name);
     }
     return name;
   }
 }
 
+/** Taille visée d'une cellule de motif dans le PDF (points, ≈ 1 cm). */
+const PATTERN_CELL_PT = 28.35;
+
+/** Pixels RVBA d'une source (cadrée), répétée `nx × ny` fois (cellules de motifs). */
 function readPixels(
   source: CanvasImageSource,
   sx: number,
@@ -257,6 +272,8 @@ function readPixels(
   sh: number,
   w: number,
   h: number,
+  nx = 1,
+  ny = 1,
 ): Uint8Array | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
@@ -265,7 +282,11 @@ function readPixels(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   try {
-    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, w, h);
+    const cw = w / nx;
+    const ch = h / ny;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) ctx.drawImage(source, sx, sy, sw, sh, i * cw, j * ch, cw, ch);
+    }
     const data = ctx.getImageData(0, 0, w, h).data;
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   } catch {
@@ -348,10 +369,21 @@ export class RecordingContext2D {
   private st: DrawState = defaultState();
   private stack: DrawState[] = [];
   private pdf: PdfState = { ...EMPTY_PDF_STATE };
-  private pdfStack: PdfState[] = [];
+  /**
+   * Niveaux de `save()` : le `q` PDF n'est émis qu'au premier découpage (`clip`) du niveau, le
+   * reste de l'état (couleurs, épaisseurs) étant suivi ici. `pdfAtQ` : état PDF que rétablit `Q`.
+   */
+  private levels: Array<{ q: boolean; pdfAtQ: PdfState | null }> = [];
+  /** Remplissages par motif en attente, regroupés par motif (voir `flushPatterns`). */
+  private pending = new Map<string, string[]>();
+  /** Dernière peinture émise, pour la prolonger d'un tracé de même style. */
+  private last: { key: string; end: number } | null = null;
   private path: string[] = [];
   private cur: [number, number] | null = null;
   private start: [number, number] | null = null;
+  /** Dernier point écrit et point sauté (trop proche), à écrire s'il termine le sous-chemin. */
+  private written: [number, number] | null = null;
+  private skipped: [number, number] | null = null;
 
   private res: VectorResources;
   private measure: TextMeasurer;
@@ -368,7 +400,9 @@ export class RecordingContext2D {
     this.st = defaultState();
     this.stack = [];
     this.pdf = { ...EMPTY_PDF_STATE };
-    this.pdfStack = [];
+    this.levels = [];
+    this.pending.clear();
+    this.last = null;
     this.items = [];
     this.mask = null;
     this.path = [];
@@ -478,16 +512,18 @@ export class RecordingContext2D {
 
   save(): void {
     this.stack.push({ ...this.st, dash: [...this.st.dash] });
-    this.pdfStack.push({ ...this.pdf });
-    this.emit('q\n');
+    this.levels.push({ q: false, pdfAtQ: null });
   }
 
   restore(): void {
     const prev = this.stack.pop();
     if (!prev) return;
     this.st = prev;
-    this.pdf = this.pdfStack.pop() ?? { ...EMPTY_PDF_STATE };
-    this.emit('Q\n');
+    const level = this.levels.pop();
+    if (level?.q) {
+      this.raw('Q\n');
+      this.pdf = level.pdfAtQ ?? { ...EMPTY_PDF_STATE };
+    }
   }
 
   setTransform(a: number | DOMMatrix2DInit = 1, b = 0, c = 0, d = 1, e = 0, f = 0): void {
@@ -532,11 +568,15 @@ export class RecordingContext2D {
     this.path = [];
     this.cur = null;
     this.start = null;
+    this.written = null;
+    this.skipped = null;
   }
 
   moveTo(x: number, y: number): void {
     const p = this.pt(x, y);
     if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) return;
+    this.flushSkip();
+    this.written = p;
     this.path.push(`${num(p[0])} ${num(p[1])} m\n`);
     this.cur = p;
     this.start = p;
@@ -546,16 +586,33 @@ export class RecordingContext2D {
     const p = this.pt(x, y);
     if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) return;
     if (!this.cur) {
+      this.flushSkip();
       this.path.push(`${num(p[0])} ${num(p[1])} m\n`);
       this.start = p;
+      this.written = p;
+    } else if (this.written && Math.abs(p[0] - this.written[0]) < MIN_STEP_PT && Math.abs(p[1] - this.written[1]) < MIN_STEP_PT) {
+      // Sommet à moins de 0,05 mm du précédent : invisible à l'impression, coûteux à l'affichage.
+      this.skipped = p;
     } else {
       this.path.push(`${num(p[0])} ${num(p[1])} l\n`);
+      this.written = p;
+      this.skipped = null;
     }
     this.cur = p;
   }
 
+  /** Écrit le dernier sommet sauté : un sous-chemin garde toujours son extrémité. */
+  private flushSkip(): void {
+    if (this.skipped) {
+      this.path.push(`${num(this.skipped[0])} ${num(this.skipped[1])} l\n`);
+      this.written = this.skipped;
+      this.skipped = null;
+    }
+  }
+
   closePath(): void {
     if (!this.cur) return;
+    this.skipped = null;
     this.path.push('h\n');
     this.cur = this.start;
   }
@@ -565,8 +622,10 @@ export class RecordingContext2D {
     const a = this.pt(x1, y1);
     const b = this.pt(x2, y2);
     const p = this.pt(x, y);
+    this.flushSkip();
     this.path.push(`${num(a[0])} ${num(a[1])} ${num(b[0])} ${num(b[1])} ${num(p[0])} ${num(p[1])} c\n`);
     this.cur = p;
+    this.written = p;
   }
 
   quadraticCurveTo(cx: number, cy: number, x: number, y: number): void {
@@ -633,8 +692,50 @@ export class RecordingContext2D {
   // Peinture
   // -------------------------------------------------------------------------------------------
 
-  private emit(s: string): void {
-    if (this.active) this.items.push(s);
+  /** Émission brute : les motifs en attente passent d'abord, la peinture suivante repart. */
+  private raw(...parts: VecItem[]): void {
+    if (!this.active) return;
+    this.flushPatterns();
+    for (const p of parts) if (p !== '') this.items.push(p);
+    this.last = null;
+  }
+
+  /**
+   * Peinture du chemin courant. Un tracé opaque de même style que la peinture précédente, sans
+   * rien entre les deux, la prolonge (un seul chemin à plusieurs sous-chemins) : les lecteurs
+   * PDF paient chaque opération de peinture, et le fond en compte des centaines de milliers.
+   */
+  private paint(state: string, key: string, op: string): void {
+    this.flushPatterns();
+    const last = this.last;
+    if (!state && this.pdf.gs === '' && last && last.key === key && last.end === this.items.length && this.items[this.items.length - 1] === op) {
+      this.items.pop();
+    } else if (state) {
+      this.items.push(state);
+    }
+    for (const p of this.path) this.items.push(p);
+    this.items.push(op);
+    this.last = { key, end: this.items.length };
+  }
+
+  /**
+   * Remplissages par motif : une suite de remplissages (sans trait, aplat ni texte entre eux) est
+   * regroupée par motif, chaque motif en un seul remplissage. Le lecteur ne prépare ainsi la
+   * cellule du motif qu'une fois par suite, au lieu d'une fois par morceau de parcelle.
+   */
+  private flushPatterns(): void {
+    if (!this.pending.size) return;
+    for (const [key, paths] of this.pending) {
+      const [gs, name, rule] = key.split('|');
+      this.items.push('q\n', ...(gs ? [`/${gs} gs\n`] : []), `/Pattern cs /${name} scn\n`, ...paths, `${rule}\nQ\n`);
+    }
+    this.pending.clear();
+    this.last = null;
+  }
+
+  /** Fin d'image : vide les remplissages en attente. */
+  finish(): void {
+    this.flushPatterns();
   }
 
   private get erasing(): boolean {
@@ -722,6 +823,7 @@ export class RecordingContext2D {
       return;
     }
     const rule = (a ?? b) === 'evenodd' ? 'f*' : 'f';
+    this.flushSkip();
     if (!this.active || !this.path.length) return;
     if (this.erasing) {
       this.erase('fill');
@@ -731,7 +833,7 @@ export class RecordingContext2D {
     if (typeof style === 'string') {
       const color = parseColor(style);
       if (!color || color.a * this.st.globalAlpha <= 0.001) return;
-      this.items.push(this.paintState('fill', color), ...this.path, `${rule}\n`);
+      this.paint(this.paintState('fill', color), `fill|${rule}`, `${rule}\n`);
       this.res.stats.paths += 1;
       return;
     }
@@ -742,7 +844,10 @@ export class RecordingContext2D {
       const name = this.res.pattern(src.img, src.color, src.cellW, src.cellH, m);
       if (!name) return;
       const gsAlpha = this.st.globalAlpha >= 0.999 ? '' : this.res.alpha(this.st.globalAlpha, this.st.globalAlpha);
-      this.items.push('q\n', gsAlpha ? `/${gsAlpha} gs\n` : '', `/Pattern cs /${name} scn\n`, ...this.path, `${rule}\nQ\n`);
+      const key = `${gsAlpha}|${name}|${rule}`;
+      const paths = this.pending.get(key);
+      if (paths) paths.push(...this.path);
+      else this.pending.set(key, [...this.path]);
       this.res.stats.patternFills += 1;
       return;
     }
@@ -754,6 +859,7 @@ export class RecordingContext2D {
       this.res.stats.ignored += 1;
       return;
     }
+    this.flushSkip();
     if (!this.active || !this.path.length) return;
     if (this.erasing) {
       this.erase('stroke');
@@ -766,35 +872,47 @@ export class RecordingContext2D {
       return;
     }
     if (color.a * this.st.globalAlpha <= 0.001) return;
-    this.items.push(this.paintState('stroke', color), ...this.path, 'S\n');
+    this.paint(this.paintState('stroke', color), 'stroke', 'S\n');
     this.res.stats.paths += 1;
   }
 
   clip(a?: Path2D | CanvasFillRule, b?: CanvasFillRule): void {
     if (typeof a === 'object' && a !== null) return;
+    this.flushSkip();
     if (!this.path.length) return;
-    this.emit(this.path.join(''));
-    this.emit((a ?? b) === 'evenodd' ? 'W* n\n' : 'W n\n');
+    if (!this.active) return;
+    // Le découpage dure jusqu'au `restore` du niveau : c'est lui qui ouvre le `q` PDF.
+    const level = this.levels[this.levels.length - 1];
+    if (level && !level.q) {
+      this.raw('q\n');
+      level.q = true;
+      level.pdfAtQ = { ...this.pdf };
+    }
+    this.raw(this.path.join(''), (a ?? b) === 'evenodd' ? 'W* n\n' : 'W n\n');
   }
 
   fillRect(x: number, y: number, w: number, h: number): void {
-    const saved = { path: this.path, cur: this.cur, start: this.start };
+    const saved = { path: this.path, cur: this.cur, start: this.start, written: this.written, skipped: this.skipped };
     this.beginPath();
     this.rect(x, y, w, h);
     this.fill();
     this.path = saved.path;
     this.cur = saved.cur;
     this.start = saved.start;
+    this.written = saved.written;
+    this.skipped = saved.skipped;
   }
 
   strokeRect(x: number, y: number, w: number, h: number): void {
-    const saved = { path: this.path, cur: this.cur, start: this.start };
+    const saved = { path: this.path, cur: this.cur, start: this.start, written: this.written, skipped: this.skipped };
     this.beginPath();
     this.rect(x, y, w, h);
     this.stroke();
     this.path = saved.path;
     this.cur = saved.cur;
     this.start = saved.start;
+    this.written = saved.written;
+    this.skipped = saved.skipped;
   }
 
   /** Effacement complet du canevas (début d'image d'OpenLayers) : l'enregistrement repart. */
@@ -802,6 +920,8 @@ export class RecordingContext2D {
     if (x <= 0 && y <= 0 && x + w >= this.canvas.width && y + h >= this.canvas.height && this.active) {
       this.items = [];
       this.mask = null;
+      this.pending.clear();
+      this.last = null;
       this.pdf = { ...EMPTY_PDF_STATE };
     }
   }
@@ -835,8 +955,7 @@ export class RecordingContext2D {
     const s = font.sizePx;
     // Espace du glyphe (y vers le haut) → canevas (y vers le bas) → page.
     const m = mul(mul(this.base, this.st.m), [s, 0, 0, -s, x + dx, y + dy]);
-    this.items.push(this.paintState(mode === 0 ? 'fill' : 'stroke', color));
-    this.items.push({ k: 't', s: text, weight: font.weight, italic: font.italic, m, mode });
+    this.raw(this.paintState(mode === 0 ? 'fill' : 'stroke', color), { k: 't', s: text, weight: font.weight, italic: font.italic, m, mode });
     this.res.stats.texts += 1;
   }
 
@@ -894,7 +1013,7 @@ export class RecordingContext2D {
     // Carré unité de l'image PDF (rangée 0 en haut) → rectangle de destination.
     const m = mul(mul(this.base, this.st.m), [dw, 0, 0, -dh, dx, dy + dh]);
     const gs = this.st.globalAlpha >= 0.999 ? '' : this.res.alpha(this.st.globalAlpha, this.st.globalAlpha);
-    this.items.push(`q\n${gs ? `/${gs} gs\n` : ''}${m.map(num4).join(' ')} cm\n/${name} Do\nQ\n`);
+    this.raw(`q\n${gs ? `/${gs} gs\n` : ''}${m.map(num4).join(' ')} cm\n/${name} Do\nQ\n`);
   }
 
   // Méthodes sans effet sur l'export, présentes pour qu'OpenLayers ne les trouve pas manquantes.
@@ -962,6 +1081,7 @@ export function collectVectorBody(
     }
   };
   for (const rec of recorders) {
+    rec.finish();
     if (!rec.items.length) continue;
     if (rec.mask && rec.mask.items.length) {
       rec.mask.name = `Mk${res.masks.length + 1}`;

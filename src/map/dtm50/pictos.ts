@@ -109,7 +109,7 @@ export interface PatternSource {
   /** Tuile d'origine (masque alpha) et couleur du catalogue. */
   img: HTMLImageElement;
   color: string;
-  /** Taille de la cellule du motif en pixels du canevas où il est employé. */
+  /** Taille exacte de la cellule du motif en pixels du canevas où il est employé. */
   cellW: number;
   cellH: number;
 }
@@ -157,7 +157,8 @@ export function getPattern(name: PatternName, pixelRatio: number, k = 1): Canvas
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const pattern = ctx.createPattern(canvas, 'repeat');
     if (pattern) {
-      patternSources.set(pattern, { img, color: def.color, cellW: canvas.width, cellH: canvas.height });
+      // Taille exacte de la cellule (le canevas, lui, est arrondi au pixel).
+      patternSources.set(pattern, { img, color: def.color, cellW: def.w * scale, cellH: def.h * scale });
       result = pattern;
     }
   }
