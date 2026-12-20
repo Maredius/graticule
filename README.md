@@ -258,7 +258,7 @@ npm run preview  # sert le build de production
 npm test         # tests du chargement des tuiles et du WFS (node:test, sans dépendance)
 ```
 
-`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Il n'y a pas de linter séparé.
+`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build et tests, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi.
 
 Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA) demandent Python 3.
 

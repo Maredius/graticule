@@ -1,0 +1,38 @@
+name: Vérifications
+
+# Sur chaque PR : types, build et tests, puis audit des dépendances livrées au navigateur.
+# L'audit tourne aussi chaque lundi, pour voir les failles publiées entre deux PR. Il est
+# volontairement hors du déploiement : une alerte nouvelle ne bloque pas une mise en ligne.
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Dépendances de production seulement (celles du site), failles élevées ou critiques.
+      - run: npm audit --omit=dev --audit-level=high
