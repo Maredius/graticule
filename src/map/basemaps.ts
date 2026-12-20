@@ -121,6 +121,11 @@ export interface Dtm50LayerOptions {
    * chargement, au lieu d'une fois par couche et par image (voir `dtm50/tile-projection.ts`).
    */
   viewProjection?: TargetProjection;
+  /**
+   * Rendu des tuiles vectorielles : `hybrid` (défaut, surfaces et lignes pré-rendues en image
+   * par tuile) ou `vector` (tout est redessiné à chaque image : export PDF vectoriel).
+   */
+  renderMode?: 'hybrid' | 'vector';
 }
 
 /** Dénominateur d'échelle d'une résolution exprimée en mètres au sol par pixel normalisé. */
@@ -270,6 +275,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     });
   const buildingsLayer = (role: Dtm50StyleRole, background?: string | ((resolution: number) => string)) =>
     new VectorTileLayer({
+      renderMode: options.renderMode,
       source: buildingsSource,
       declutter: true,
       background,
@@ -280,6 +286,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     });
   const mainLayer = (role: Dtm50StyleRole, background?: (resolution: number) => string) =>
     new VectorTileLayer({
+      renderMode: options.renderMode,
       source: mainSource,
       declutter: true,
       background,
@@ -320,6 +327,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   ): [VectorTileLayer, VectorLayer<VectorSource<Feature<Geometry>>>] => {
     const maxResolution = (maxScale / scaleDenominator(1)) * 1.0001;
     const tiles = new VectorTileLayer({
+      renderMode: options.renderMode,
       source: createAgriTileSource(name, {
         sourceResolutionFactor: options.sourceResolutionFactor,
         onProgress,
@@ -375,6 +383,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // Lignes électriques HTA (voir `dtm50/power-lines.ts`) : tuiles PMTiles seules, sans repli.
   // Au-dessus des surfaces (végétation, eau) et des bâtiments, sous les routes.
   const htaTiles = new VectorTileLayer({
+      renderMode: options.renderMode,
     source: createAgriTileSource('hta', {
       sourceResolutionFactor: options.sourceResolutionFactor,
       viewProjection: options.viewProjection,

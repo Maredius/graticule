@@ -20,7 +20,9 @@ import { loadMarginFonts, marginFontsForPdf } from '../layout/margin-fonts.ts';
 import type { DtmSheet } from '../layout/sheet-index.ts';
 import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData, marginDataKey } from '../layout/margin-data.ts';
 import { type LayoutProjection, resolveLayoutProjection } from '../map/projection.ts';
+import { installRecorders } from './vector-export.ts';
 import type {
+  VectorMapBody,
   PdfRasterBlock,
   PdfWorkerPayload,
   PdfWorkerResponse,
@@ -339,6 +341,9 @@ function assemblePdfInWorker(
     };
 
     const transferList: Transferable[] = payload.blocks.map((b) => b.bytes.buffer);
+    for (const img of payload.vectorMap?.images ?? []) {
+      if (!transferList.includes(img.rgba.buffer)) transferList.push(img.rgba.buffer);
+    }
     worker.postMessage(payload, transferList);
   });
 }
@@ -438,6 +443,10 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   // leur taille de lecture, et le nombre de tuiles est divisé par (DPI / 90,7)².
   const detailFactor = Math.max(1, (config.dpi * 0.28) / 25.4);
   const tileUnitsPerPx = unitsPerDevicePx * detailFactor;
+  // Fond vectoriel : même niveau de tuiles et mêmes symboles, mais dessinés en objets PDF (un
+  // pixel CSS de la vue = 0,28 mm de papier, sans rastérisation : rapport de pixels 1).
+  const vectorMode = config.rasterEncoding === 'vector';
+  const renderPixelRatio = vectorMode ? 1 : detailFactor;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
   const computedGrid =
@@ -536,7 +545,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     const pct = Math.min(86, Math.round(blockBasePct + tileRatio * blockSpanPct * 0.85));
     onProgress?.(
       pct,
-      `Tuiles ${dpiLabel} (${tileStats.settled}/${tileStats.requested}) — bloc ${currentBlockIdx + 1}/${totalBlocks}…`,
+      vectorMode
+        ? `Tuiles du fond vectoriel (${tileStats.settled}/${tileStats.requested})…`
+        : `Tuiles ${dpiLabel} (${tileStats.settled}/${tileStats.requested}) — bloc ${currentBlockIdx + 1}/${totalBlocks}…`,
     );
   };
 
@@ -549,7 +560,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
   const exportBasemapLayer = createDtm50Basemap({
     sourceResolutionFactor: () => sourceFactor,
-    pixelRatio: () => detailFactor,
+    pixelRatio: () => renderPixelRatio,
+    renderMode: vectorMode ? 'vector' : 'hybrid',
     scaleDenominator: (resolution) => (safeScale * resolution) / tileUnitsPerPx,
     onTileProgress: onExportTileProgress,
     viewProjection: () => epsgCode,
@@ -595,7 +607,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   const exportMap = new OlMap({
     target: hostEl,
-    pixelRatio: detailFactor,
+    pixelRatio: renderPixelRatio,
     maxTilesLoading: 64,
     interactions: [],
     controls: [],
@@ -612,6 +624,26 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   }
 
   const blocks: PdfRasterBlock[] = [];
+  let vectorMap: VectorMapBody | null = null;
+  const vectorRecorders = vectorMode
+    ? (() => {
+        const hostW = Math.ceil(spanX / tileUnitsPerPx) + 2 * blockPadCss;
+        const hostH = Math.ceil(spanY / tileUnitsPerPx) + 2 * blockPadCss;
+        return {
+          hostW,
+          hostH,
+          rec: installRecorders(exportBasemapLayer, {
+            mmPerCss: (mapWidthMm * tileUnitsPerPx) / spanX,
+            u0: hostW / 2 - spanX / (2 * tileUnitsPerPx),
+            v0: hostH / 2 - spanY / (2 * tileUnitsPerPx),
+            mapLeftMm: marginMm,
+            mapTopMm,
+            pageWidthMm: widthMm,
+            pageHeightMm: heightMm,
+          }),
+        };
+      })()
+    : null;
 
   try {
     // Pré-chargement d'aperçu basse résolution sur toute l'emprise (garantit un fond de secours sans trou blanc)
@@ -634,7 +666,26 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
     const failedDuringWarmup = latestStats.failed;
 
-    for (let row = 0; row < rows; row++) {
+    if (vectorRecorders) {
+      // Feuille entière en une seule image, enregistrée en objets PDF.
+      const { hostW, hostH, rec } = vectorRecorders;
+      currentBlockIdx = 0;
+      onProgress?.(8, 'Chargement des tuiles du fond vectoriel…');
+      hostEl.style.width = `${hostW}px`;
+      hostEl.style.height = `${hostH}px`;
+      exportMap.setSize([hostW, hostH]);
+      exportView.setResolution(tileUnitsPerPx);
+      exportView.setCenter(centerActive);
+      await waitForTilesSettled(exportMap, abortSignal, () => lastTileActivity, 30000, 300000);
+      throwIfAborted(abortSignal);
+      onProgress?.(84, 'Conversion du fond en objets PDF…');
+      await nextAnimationFrame();
+      rec.record(exportMap);
+      vectorMap = rec.collect(hostEl);
+      console.log('[SIG-Graticule] Fond vectoriel :', JSON.stringify(vectorMap.stats));
+    }
+
+    for (let row = 0; row < (vectorMode ? 0 : rows); row++) {
       for (let col = 0; col < cols; col++) {
         throwIfAborted(abortSignal);
         currentBlockIdx = row * cols + col;
@@ -785,6 +836,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     mapHeightMm,
     formatScale,
     blocks,
+    vectorMap,
     grid: {
       enabled: true,
       color: config.gridColor,
@@ -830,7 +882,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   const timeSlug = [now.getHours(), now.getMinutes(), now.getSeconds()]
     .map((v) => String(v).padStart(2, '0'))
     .join('');
-  const fileName = `${series}_${slugifyFilenamePart(dtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${config.dpi}dpi.pdf`;
+  const resolutionSlug = vectorMode ? 'vectoriel' : `${config.dpi}dpi`;
+  const fileName = `${series}_${slugifyFilenamePart(dtm.sheet.number)}${titleSlug}_${formatDateIso(now)}_${timeSlug}_${resolutionSlug}.pdf`;
 
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
   const blobUrl = URL.createObjectURL(pdfBlob);
@@ -854,7 +907,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     mapHeightMm,
     scaleDenominator: safeScale,
     dpi,
-    blocksRendered: totalBlocks,
+    blocksRendered: vectorMode ? 1 : totalBlocks,
     failedTiles: latestStats.failed,
     estimatedTiles,
   };
