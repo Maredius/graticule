@@ -98,10 +98,10 @@ export interface IndexedImage {
 }
 
 /** Palette exacte si le bloc a au plus 256 couleurs, sinon `null`. */
-function exactPalette(px: Uint8ClampedArray, n: number): IndexedImage['palette'] | null {
+function exactPalette(px: ArrayLike<number>, n: number, step: number): IndexedImage['palette'] | null {
   const seen = new Map<number, number>();
   for (let i = 0; i < n; i++) {
-    const o = i * 4;
+    const o = i * step;
     const c = (px[o] << 16) | (px[o + 1] << 8) | px[o + 2];
     if (!seen.has(c)) {
       if (seen.size >= MAX_COLORS) return null;
@@ -117,20 +117,27 @@ function exactPalette(px: Uint8ClampedArray, n: number): IndexedImage['palette']
   return pal;
 }
 
-/** Réduit une image RGBA opaque à 256 couleurs au plus (coupe médiane, sans tramage). */
-export function quantizeToPalette(img: ImageData): IndexedImage {
+/**
+ * Réduit une image opaque à 256 couleurs au plus (coupe médiane, sans tramage). Pixels RVBA
+ * (`ImageData`, par défaut) ou RVB (`channels` = 3).
+ */
+export function quantizeToPalette(
+  img: { width: number; height: number; data: ArrayLike<number> },
+  channels: 3 | 4 = 4,
+): IndexedImage {
   const { width, height, data: px } = img;
+  const step = channels;
   const n = width * height;
   const indices = new Uint8Array(n);
 
-  const exact = exactPalette(px, n);
+  const exact = exactPalette(px, n, step);
   if (exact) {
     const lookup = new Map<number, number>();
     for (let i = 0; i < exact.length / 3; i++) {
       lookup.set((exact[i * 3] << 16) | (exact[i * 3 + 1] << 8) | exact[i * 3 + 2], i);
     }
     for (let i = 0; i < n; i++) {
-      const o = i * 4;
+      const o = i * step;
       indices[i] = lookup.get((px[o] << 16) | (px[o + 1] << 8) | px[o + 2]) ?? 0;
     }
     return { width, height, palette: exact, indices, exact: true };
@@ -144,7 +151,7 @@ export function quantizeToPalette(img: ImageData): IndexedImage {
   const sumG = new Float64Array(cells);
   const sumB = new Float64Array(cells);
   for (let i = 0; i < n; i++) {
-    const o = i * 4;
+    const o = i * step;
     const r = px[o];
     const g = px[o + 1];
     const b = px[o + 2];
@@ -194,7 +201,7 @@ export function quantizeToPalette(img: ImageData): IndexedImage {
   });
 
   for (let i = 0; i < n; i++) {
-    const o = i * 4;
+    const o = i * step;
     indices[i] = lut[binKey(px[o], px[o + 1], px[o + 2])];
   }
   return { width, height, palette, indices, exact: false };

@@ -60,21 +60,21 @@ export type GridLineStyle = 'solid' | 'dash';
 /** Résolution d'export PDF sélectionnable (DPI du rendu raster du fond cartographique). */
 export type PdfExportDpi = 150 | 200 | 300;
 
-export type PdfRasterEncoding = 'palette' | 'png' | 'jpeg' | 'vector';
+/**
+ * Format d'export : PDF vectoriel (par défaut : traits, aplats et écritures en objets PDF), PDF
+ * image (fond en palette de 256 couleurs à la résolution choisie) ou GeoTIFF du seul cadre
+ * cartographique, géoréférencé dans la projection de la feuille.
+ */
+export type ExportFormat = 'vector' | 'palette' | 'geotiff';
 
 export interface PrintLayoutConfig {
   /** Repli de calcul tant que la coupure DTM n'est pas connue. */
   format: PaperFormat;
   orientation: PaperOrientation;
   scaleDenominator: MapScale;
-  /** Résolution (DPI) du rendu raster de l'export PDF (150/200/300). */
+  /** Résolution (DPI) des exports image (PDF image et GeoTIFF : 150/200/300). */
   dpi: PdfExportDpi;
-  /**
-   * Encodage du fond de carte du PDF : palette de 256 couleurs (PNG indexé, net et léger, par
-   * défaut), PNG sans perte (fichier lourd), JPEG, ou vectoriel (expérimental : traits, aplats
-   * et écritures en objets PDF, indépendants de la résolution).
-   */
-  rasterEncoding: PdfRasterEncoding;
+  exportFormat: ExportFormat;
   extentLocked: boolean;
   lockedCenter3857: [number, number] | null;
 
@@ -117,7 +117,4 @@ export interface PrintLayoutConfig {
   milDtmOriginLon: number;
   milDtmOriginLat: number;
 
-  // Loupe 1:1 (extrait réel 5 cm x 5 cm du PDF final)
-  loupeEnabled: boolean;
-  loupeNormalizedOffset: [number, number]; // [-0.5..0.5, -0.5..0.5] dans la feuille
 }

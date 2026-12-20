@@ -2,7 +2,7 @@ import type { ScreenBox } from './paper-math.ts';
 
 /**
  * Dessine l'aperçu de la feuille complète autour du cadre utile (`box`) : masque semi-opaque
- * extérieur, marges blanches portant l'habillage, réticule de la loupe 1:1 et hirondelles de coupe.
+ * extérieur, marges blanches portant l'habillage et hirondelles de coupe.
  */
 export function drawSheetMaskAndFrame(
   ctx: CanvasRenderingContext2D,
@@ -14,7 +14,6 @@ export function drawSheetMaskAndFrame(
     /** Marges asymétriques de la feuille militaire ; à défaut, `marginPx` sur les 4 côtés. */
     marginsPx?: { top: number; right: number; bottom: number; left: number };
     extentLocked: boolean;
-    loupeScreenBox: ScreenBox | null;
   },
 ): void {
   const m = Math.max(2, options.marginPx);
@@ -53,58 +52,7 @@ export function drawSheetMaskAndFrame(
   ctx.setLineDash([]);
   ctx.restore();
 
-  // 3. Réticule discret de la zone 5x5 cm observée par la loupe 1:1 (clippé au cadre utile)
-  if (options.loupeScreenBox && options.loupeScreenBox.width >= 4) {
-    const lb = options.loupeScreenBox;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(box.left, box.top, box.width, box.height);
-    ctx.clip();
-
-    ctx.strokeStyle = 'rgba(27, 73, 101, 0.65)';
-    ctx.lineWidth = 1.15;
-    ctx.setLineDash([4, 3]);
-    ctx.strokeRect(lb.left, lb.top, lb.width, lb.height);
-    ctx.setLineDash([]);
-
-    const cLen = Math.min(6, lb.width * 0.25);
-    if (cLen >= 2.5) {
-      ctx.strokeStyle = '#1b4965';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(lb.left, lb.top + cLen);
-      ctx.lineTo(lb.left, lb.top);
-      ctx.lineTo(lb.left + cLen, lb.top);
-      ctx.moveTo(lb.right - cLen, lb.top);
-      ctx.lineTo(lb.right, lb.top);
-      ctx.lineTo(lb.right, lb.top + cLen);
-      ctx.moveTo(lb.right, lb.bottom - cLen);
-      ctx.lineTo(lb.right, lb.bottom);
-      ctx.lineTo(lb.right - cLen, lb.bottom);
-      ctx.moveTo(lb.left + cLen, lb.bottom);
-      ctx.lineTo(lb.left, lb.bottom);
-      ctx.lineTo(lb.left, lb.bottom - cLen);
-      ctx.stroke();
-    }
-
-    if (lb.width >= 30 && lb.height >= 24) {
-      ctx.font = '700 8.5px Inter, sans-serif';
-      const tagW = 20;
-      const tagH = 11;
-      const tx = lb.right - tagW;
-      const ty = lb.bottom - tagH;
-      ctx.fillStyle = 'rgba(27, 73, 101, 0.78)';
-      ctx.fillRect(tx, ty, tagW, tagH);
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('1:1', tx + tagW / 2, ty + tagH / 2 + 0.5);
-    }
-
-    ctx.restore();
-  }
-
-  // 4. Hirondelles de coupe (le filet du cadre utile est dessiné par l'habillage militaire)
+  // 3. Hirondelles de coupe (le filet du cadre utile est dessiné par l'habillage militaire)
   ctx.save();
   const cm = Math.max(1.5, m * 0.2);
   const cl = Math.max(3, m * 0.34);

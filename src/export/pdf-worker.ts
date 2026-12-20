@@ -349,13 +349,9 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   doc.rect(0, 0, widthMm, heightMm, 'F');
   const tFonts = performance.now();
 
-  // 2. Mosaïque du fond cartographique. PNG (indexé 256 couleurs ou RVB sans perte) : décodé par
-  // jsPDF puis recompressé en `/FlateDecode` (prédicteur Paeth, niveau 9 ; une image indexée reste
-  // en `/Indexed`, un octet par pixel). JPEG : flux `/DCTDecode` tel quel.
-  for (const b of blocks) {
-    if (b.format === 'PNG') doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'SLOW');
-    else doc.addImage(b.bytes, 'JPEG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'NONE');
-  }
+  // 2. Mosaïque du fond cartographique (PDF image). PNG indexé décodé par jsPDF puis recompressé
+  // en `/FlateDecode` (prédicteur Paeth, niveau 9), en `/Indexed` : un octet par pixel.
+  for (const b of blocks) doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'SLOW');
   // Fond vectoriel : écrit dans la page, couche par couche, découpé au cadre utile (polices de
   // l'habillage enregistrées d'abord, pour les écritures de la carte).
   if (payload.vectorMap) {
