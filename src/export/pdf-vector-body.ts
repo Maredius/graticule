@@ -1,17 +1,15 @@
 /**
  * Incorporation du fond vectoriel (voir `vector-recorder.ts`) dans le PDF de jsPDF.
  *
- * Le fond devient un objet de formulaire PDF (« Form XObject ») qui a ses propres ressources :
- * polices de l'habillage (déjà incorporées par jsPDF), motifs répétés, images, opacités et
- * masques d'effacement. jsPDF ne sait pas écrire ces objets lui-même ; ils sont ajoutés à la
- * sortie du document par ses points d'extension (`putResources`, `putXobjectDict`).
+ * Le fond est écrit dans le flux de contenu de la page, couche par couche. Ses ressources
+ * (motifs répétés, images, opacités et masques d'effacement) ne sont pas des objets que jsPDF
+ * sait écrire lui-même : elles sont ajoutées à la sortie du document par ses points d'extension
+ * (`putResources`, `putGStateDict`, `putXobjectDict`).
  */
 
-import type { jsPDF } from 'jspdf';
+import { GState, type jsPDF } from 'jspdf';
 import { zlibSync } from 'fflate';
 import type { VecImage, VectorMapBody } from './pdf-types.ts';
-
-const FORM_NAME = 'GrtMap';
 
 /** Familles de la police étroite enregistrées par `pdf-marginalia.ts`. */
 const CONDENSED = 'GratCondensed';
@@ -85,148 +83,150 @@ function mat(m: number[]): string {
   return m.map((v) => String(Math.round(v * 10000) / 10000)).join(' ');
 }
 
+/** Taille des morceaux écrits dans le flux de la page. */
+const CHUNK_CHARS = 1 << 16;
+
 /**
- * Place le fond vectoriel dans la page courante (sous le quadrillage et l'habillage), découpé au
- * cadre utile. Le contenu est composé à la fin, une fois les polices enregistrées : appeler
- * `finalize` avant `doc.output`.
+ * Écrit le fond vectoriel directement dans le flux de contenu de la page courante (sous le
+ * quadrillage et l'habillage), découpé au cadre utile et dans l'ordre des couches : les lecteurs
+ * PDF affichent alors la carte au fur et à mesure (surfaces, puis réseaux, puis écritures) au
+ * lieu d'attendre la fin d'un formulaire unique. Les polices de l'habillage doivent déjà être
+ * enregistrées (`registerCondensed`) ; `condensedFonts` dit si elles le sont.
  */
 export function placeVectorMap(
   doc: jsPDF,
   body: VectorMapBody,
   clipMm: { x: number; y: number; w: number; h: number },
-): { finalize: (condensedFonts: boolean) => void } {
+  condensedFonts: boolean,
+): void {
+  const internal = doc.internal as unknown as JsPdfInternal;
+  // Le dictionnaire `/ExtGState` de la page n'est écrit (avec l'évènement `putGStateDict`) que si
+  // jsPDF connaît au moins un état graphique : on lui en déclare un, neutre.
+  if (body.alphas.length > 0 || body.masks.length > 0) {
+    doc.addGState('GrtOpaque', new GState({ opacity: 1 }));
+  }
+
   doc.saveGraphicsState();
   doc.rect(clipMm.x, clipMm.y, clipMm.w, clipMm.h, null);
   doc.clip();
   doc.discardPath();
-  const internal = doc.internal as unknown as JsPdfInternal;
-  internal.write(`/${FORM_NAME} Do`);
-  doc.restoreGraphicsState();
-
-  let stream = '';
-  const fonts = new Set<JsPdfFont>();
-
-  const finalize = (condensedFonts: boolean) => {
-    const parts: string[] = [];
-    const fontCache = new Map<string, JsPdfFont>();
-    for (const it of body.items) {
-      if (typeof it === 'string') {
-        parts.push(it);
-        continue;
-      }
+  const fontCache = new Map<string, JsPdfFont>();
+  let chunk = '';
+  for (const it of body.items) {
+    if (typeof it === 'string') {
+      chunk += it;
+    } else {
       const key = `${it.weight}|${it.italic}`;
       let font = fontCache.get(key);
       if (!font) {
         font = fontFor(doc, condensedFonts, it.weight, it.italic);
         fontCache.set(key, font);
       }
-      fonts.add(font);
-      parts.push(`BT\n/${font.id} 1 Tf\n${it.mode} Tr\n${mat(it.m)} Tm\n${encodeText(doc, font, it.s)} Tj\nET\n`);
+      chunk += `BT\n/${font.id} 1 Tf\n${it.mode} Tr\n${mat(it.m)} Tm\n${encodeText(doc, font, it.s)} Tj\nET\n`;
     }
-    stream = flate(asciiBytes(parts.join('')));
-  };
+    if (chunk.length >= CHUNK_CHARS) {
+      internal.write(chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk);
+      chunk = '';
+    }
+  }
+  if (chunk) internal.write(chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk);
+  doc.restoreGraphicsState();
 
+  // Ressources de la page : images, motifs, opacités et masques, écrits à la sortie du document.
+  let written = false;
+  const imageObjects = new Map<string, number>();
+  const patternObjects = new Map<string, number>();
+  const gsEntries: string[] = [];
   internal.events.subscribe('putResources', () => {
-    writeObjects(internal, body, stream, fonts);
+    if (written) return;
+    written = true;
+    writeObjects(internal, body, imageObjects, patternObjects, gsEntries);
+    // Abonnés ici, à la sortie, pour passer après ceux de jsPDF (le greffon d'images s'abonne à
+    // `putXobjectDict` lors du premier `addImage`, qui peut suivre le fond).
+    internal.events.subscribe('putGStateDict', () => {
+      if (gsEntries.length) internal.write(gsEntries.join(' '));
+    });
+    internal.events.subscribe('putXobjectDict', () => {
+      const images = [...imageObjects].map(([n, id]) => `/${n} ${id} 0 R`).join(' ');
+      if (images) internal.write(images);
+      // jsPDF n'a pas de motif à lui (pas de `/Pattern` écrit) : on ferme `/XObject` et on ouvre
+      // `/Pattern`, que le `>>` de jsPDF refermera.
+      if (patternObjects.size > 0) {
+        internal.write(`>> /Pattern << ${[...patternObjects].map(([n, id]) => `/${n} ${id} 0 R`).join(' ')}`);
+      }
+    });
   });
-  internal.events.subscribe('putXobjectDict', () => {
-    if (formObject > 0) internal.write(`/${FORM_NAME} ${formObject} 0 R`);
-  });
+}
 
-  let formObject = 0;
-  const writeObjects = (pdf: JsPdfInternal, b: VectorMapBody, content: string, usedFonts: Set<JsPdfFont>) => {
-    if (formObject > 0) return;
-    const out = pdf.write;
-    // Images (cellules des motifs et replis raster).
-    const imageObjects = new Map<string, number>();
-    for (const img of b.images) imageObjects.set(img.name, putImage(pdf, img));
-    const xobjects = (names: Iterable<string>) =>
-      [...names].map((n) => `/${n} ${imageObjects.get(n)} 0 R`).join(' ');
+function writeObjects(
+  pdf: JsPdfInternal,
+  b: VectorMapBody,
+  imageObjects: Map<string, number>,
+  patternObjects: Map<string, number>,
+  gsEntries: string[],
+): void {
+  const out = pdf.write;
+  // Images (cellules des motifs et replis raster).
+  for (const img of b.images) imageObjects.set(img.name, putImage(pdf, img));
 
-    // Motifs répétés : une image par cellule, dans l'espace du canevas (y vers le bas).
-    const patternObjects = new Map<string, number>();
-    for (const p of b.patterns) {
-      const id = pdf.newObject();
-      const tint = b.images.find((i) => i.name === p.image)?.color;
-      const color = tint ? `${tint.map((c) => Math.round(c * 1000) / 1000).join(' ')} rg ` : '';
-      const cell = `${color}q ${mat([p.cellW, 0, 0, -p.cellH, 0, p.cellH])} cm /${p.image} Do Q`;
-      pdf.putStream({
-        data: cell,
-        filters: [],
-        objectId: id,
-        additionalKeyValues: [
-          { key: 'Type', value: '/Pattern' },
-          { key: 'PatternType', value: 1 },
-          { key: 'PaintType', value: 1 },
-          { key: 'TilingType', value: 1 },
-          { key: 'BBox', value: `[0 0 ${p.cellW} ${p.cellH}]` },
-          { key: 'XStep', value: p.cellW },
-          { key: 'YStep', value: p.cellH },
-          { key: 'Matrix', value: `[${mat(p.matrix)}]` },
-          { key: 'Resources', value: `<< /XObject << ${xobjects([p.image])} >> >>` },
-        ],
-      });
-      out('endobj');
-      patternObjects.set(p.name, id);
-    }
-
-    // Opacités.
-    const gsEntries: string[] = [];
-    for (const a of b.alphas) {
-      const id = pdf.newObject();
-      out(`<< /Type /ExtGState /ca ${a.ca} /CA ${a.CA} >>`);
-      out('endobj');
-      gsEntries.push(`/${a.name} ${id} 0 R`);
-    }
-
-    // Masques d'effacement : groupe de luminance blanc (visible), formes effacées en noir.
-    const bbox = `[0 0 ${b.widthPt} ${b.heightPt}]`;
-    for (const m of b.masks) {
-      const groupId = pdf.newObject();
-      const data = flate(asciiBytes(`1 g\n0 0 ${b.widthPt} ${b.heightPt} re f\n${m.items.join('')}`));
-      pdf.putStream({
-        data,
-        filters: [],
-        alreadyAppliedFilters: ['/FlateDecode'],
-        objectId: groupId,
-        additionalKeyValues: [
-          { key: 'Type', value: '/XObject' },
-          { key: 'Subtype', value: '/Form' },
-          { key: 'BBox', value: bbox },
-          { key: 'Group', value: '<< /Type /Group /S /Transparency /CS /DeviceGray >>' },
-          { key: 'Resources', value: '<< >>' },
-        ],
-      });
-      out('endobj');
-      const gsId = pdf.newObject();
-      out(`<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G ${groupId} 0 R >> >>`);
-      out('endobj');
-      gsEntries.push(`/${m.name} ${gsId} 0 R`);
-    }
-
-    // Formulaire du fond.
-    const fontDict = [...usedFonts].map((f) => `/${f.id} ${f.objectNumber} 0 R`).join(' ');
-    const patternDict = [...patternObjects].map(([n, id]) => `/${n} ${id} 0 R`).join(' ');
-    const resources =
-      `<< /ProcSet [/PDF /Text /ImageB /ImageC] /Font << ${fontDict} >> /XObject << ${xobjects(imageObjects.keys())} >>` +
-      ` /Pattern << ${patternDict} >> /ExtGState << ${gsEntries.join(' ')} >> >>`;
-    formObject = pdf.newObject();
+  // Motifs répétés : une image par cellule, dans l'espace du canevas (y vers le bas).
+  for (const p of b.patterns) {
+    const id = pdf.newObject();
+    const tint = b.images.find((i) => i.name === p.image)?.color;
+    const color = tint ? `${tint.map((c) => Math.round(c * 1000) / 1000).join(' ')} rg ` : '';
+    const cell = `${color}q ${mat([p.cellW, 0, 0, -p.cellH, 0, p.cellH])} cm /${p.image} Do Q`;
     pdf.putStream({
-      data: content,
+      data: cell,
+      filters: [],
+      objectId: id,
+      additionalKeyValues: [
+        { key: 'Type', value: '/Pattern' },
+        { key: 'PatternType', value: 1 },
+        { key: 'PaintType', value: 1 },
+        { key: 'TilingType', value: 1 },
+        { key: 'BBox', value: `[0 0 ${p.cellW} ${p.cellH}]` },
+        { key: 'XStep', value: p.cellW },
+        { key: 'YStep', value: p.cellH },
+        { key: 'Matrix', value: `[${mat(p.matrix)}]` },
+        { key: 'Resources', value: `<< /XObject << /${p.image} ${imageObjects.get(p.image)} 0 R >> >>` },
+      ],
+    });
+    out('endobj');
+    patternObjects.set(p.name, id);
+  }
+
+  // Opacités.
+  for (const a of b.alphas) {
+    const id = pdf.newObject();
+    out(`<< /Type /ExtGState /ca ${a.ca} /CA ${a.CA} >>`);
+    out('endobj');
+    gsEntries.push(`/${a.name} ${id} 0 R`);
+  }
+
+  // Masques d'effacement : groupe de luminance blanc (visible), formes effacées en noir.
+  const bbox = `[0 0 ${b.widthPt} ${b.heightPt}]`;
+  for (const m of b.masks) {
+    const groupId = pdf.newObject();
+    const data = flate(asciiBytes(`1 g\n0 0 ${b.widthPt} ${b.heightPt} re f\n${m.items.join('')}`));
+    pdf.putStream({
+      data,
       filters: [],
       alreadyAppliedFilters: ['/FlateDecode'],
-      objectId: formObject,
+      objectId: groupId,
       additionalKeyValues: [
         { key: 'Type', value: '/XObject' },
         { key: 'Subtype', value: '/Form' },
         { key: 'BBox', value: bbox },
-        { key: 'Resources', value: resources },
+        { key: 'Group', value: '<< /Type /Group /S /Transparency /CS /DeviceGray >>' },
+        { key: 'Resources', value: '<< >>' },
       ],
     });
     out('endobj');
-  };
-
-  return { finalize };
+    const gsId = pdf.newObject();
+    out(`<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G ${groupId} 0 R >> >>`);
+    out('endobj');
+    gsEntries.push(`/${m.name} ${gsId} 0 R`);
+  }
 }
 
 /**

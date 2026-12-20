@@ -115,23 +115,30 @@ test('export PDF : 570 × 780 mm en bilingue (AC annexe B.2), 570 × 750 mm en a
   await page.context().close();
 });
 
-test('export PDF vectoriel : fond en formulaire PDF compressé, sans bloc raster', { timeout: 240_000 }, async () => {
+test('export PDF vectoriel : fond dans le flux de la page (affichage progressif), sans bloc raster', { timeout: 240_000 }, async () => {
   const page = await openApp('ok');
   const pdf = await exportPdf(page, 'vector');
   const raw = pdf.toString('latin1');
   assert.equal(raw.slice(0, 5), '%PDF-');
-  const ref = /\/GrtMap (\d+) 0 R/.exec(raw);
-  assert.ok(ref, 'formulaire du fond absent du dictionnaire des ressources');
-  assert.match(raw, /\/GrtMap Do/);
+  assert.ok(!raw.includes('/GrtMap'), 'formulaire unique inattendu');
+  // Flux de contenu de la page, compressé.
+  const ref = /\/Type \/Page\b[^]*?\/Contents (\d+) 0 R/.exec(raw);
+  assert.ok(ref, 'contenu de la page introuvable');
   const at = raw.indexOf(`\n${ref[1]} 0 obj`);
-  assert.ok(at > 0, 'objet du formulaire introuvable');
   const head = raw.indexOf('stream', at);
-  const dict = raw.slice(at, head);
-  assert.match(dict, /\/Subtype \/Form/);
-  assert.match(dict, /\/Filter \/FlateDecode/);
+  assert.match(raw.slice(at, head), /\/Filter \/FlateDecode/);
   const start = raw.indexOf('\n', head) + 1;
   const content = inflateSync(pdf.subarray(start, raw.indexOf('endstream', start))).toString('latin1');
-  assert.ok(content.length > 0);
+  // Fond (tracés et écritures de la carte) avant le quadrillage et l'habillage.
+  assert.ok((content.match(/ re\b/g) ?? []).length > 0);
+  assert.ok((content.match(/ [lc]\n/g) ?? []).length > 100, 'tracés du fond absents du flux de la page');
+  assert.ok((content.match(/\bBT\b/g) ?? []).length > 10);
+  // Dictionnaire des ressources de la page bien formé : images de l'habillage dans `/XObject`,
+  // seuls les motifs du fond dans `/Pattern`.
+  const res = /<<\n\/ProcSet \[[^\]]*\][^]*?\nendobj/.exec(raw)?.[0] ?? '';
+  assert.equal((res.match(/<</g) ?? []).length, (res.match(/>>/g) ?? []).length, 'dictionnaire des ressources déséquilibré');
+  const patterns = /\/Pattern <<([^>]*)/.exec(res)?.[1] ?? '';
+  assert.ok(!/\/I\d/.test(patterns), 'image de l’habillage rangée parmi les motifs');
   // Pas de mosaïque raster : aucune image de la taille d'un bloc du fond.
   assert.ok(!/\/Width (\d{4,})/.test(raw), 'bloc raster inattendu');
   await page.context().close();

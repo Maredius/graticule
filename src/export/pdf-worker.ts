@@ -3,7 +3,7 @@ import type { LabelFont } from '../types.ts';
 import type { BorderSide } from '../layout/grid-engine.ts';
 import { hexToRgbTuple } from '../map/color.ts';
 import type { PdfWorkerPayload, PdfWorkerResponse } from './pdf-types.ts';
-import { paintMarginaliaOnPdf } from './pdf-marginalia.ts';
+import { paintMarginaliaOnPdf, registerCondensed } from './pdf-marginalia.ts';
 import { placeVectorMap } from './pdf-vector-body.ts';
 
 /** 1 pixel CSS nominal (96 DPI) en millimètres papier */
@@ -328,13 +328,14 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   } = payload;
   currentMapTopMm = mapTopMm;
 
-  // `compress: false` : flux de page non compressés (les images ont leur propre filtre).
+  // Raster : flux de page non compressés (les images ont leur propre filtre). Fond vectoriel : le
+  // flux de la page porte toute la carte (plusieurs dizaines de Mo de texte), compressé.
   // Le format DTM est calculé : l'orientation suit les dimensions réelles de la feuille.
   const doc = new jsPDF({
     orientation: widthMm > heightMm ? 'landscape' : widthMm < heightMm ? 'portrait' : orientation,
     unit: 'mm',
     format: [widthMm, heightMm],
-    compress: false,
+    compress: Boolean(payload.vectorMap),
   });
 
   doc.setProperties({
@@ -355,10 +356,12 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
     if (b.format === 'PNG') doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'SLOW');
     else doc.addImage(b.bytes, 'JPEG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'NONE');
   }
-  // Fond vectoriel : formulaire PDF découpé au cadre utile, composé après l'habillage (polices).
-  const vectorMap = payload.vectorMap
-    ? placeVectorMap(doc, payload.vectorMap, { x: payload.marginMm, y: mapTopMm, w: payload.mapWidthMm, h: payload.mapHeightMm })
-    : null;
+  // Fond vectoriel : écrit dans la page, couche par couche, découpé au cadre utile (polices de
+  // l'habillage enregistrées d'abord, pour les écritures de la carte).
+  if (payload.vectorMap) {
+    const condensed = registerCondensed(doc, payload.marginFonts ?? null);
+    placeVectorMap(doc, payload.vectorMap, { x: payload.marginMm, y: mapTopMm, w: payload.mapWidthMm, h: payload.mapHeightMm }, condensed);
+  }
   const tImages = performance.now();
 
   // 3. Quadrillage kilométrique vectoriel
@@ -384,7 +387,6 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   doc.line(cm, heightMm - cm, cm + cl, heightMm - cm);
   doc.line(cm, heightMm - cm - cl, cm, heightMm - cm);
   doc.restoreGraphicsState();
-  vectorMap?.finalize(true);
   const tVectors = performance.now();
 
   const buffer = doc.output('arraybuffer');
