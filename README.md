@@ -257,10 +257,11 @@ npm install      # installe les dépendances
 npm run dev      # serveur de développement Vite
 npm run build    # vérifie les types (tsc) puis génère dist/
 npm run preview  # sert le build de production
-npm test         # tests du chargement des tuiles et du WFS (node:test, sans dépendance)
+npm test         # tests unitaires (node:test) : coupure, projections, papier, quadrillage, Code 39, tuiles, WFS
+npm run test:e2e # build puis test de bout en bout (Playwright, réseau simulé)
 ```
 
-`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build et tests, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi.
+`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Les valeurs attendues viennent de références externes (proj4, arcs de l'ellipsoïde WGS 84, DPS et AC DTM50, norme Code 39), pas du code testé. `npm run test:e2e` construit le site, le sert avec `vite preview` et le pilote dans Chromium : chargement, changement de série et déplacement de la feuille, export PDF (570 × 750 mm, 780 mm en bilingue), tuiles indisponibles et annulation ; aucune requête ne sort vers la Géoplateforme (`PW_CHROMIUM_PATH` pour un Chromium local). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build, tests unitaires et test de bout en bout, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi.
 
 Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA) demandent Python 3.
 
@@ -282,6 +283,7 @@ src/
 ├── map/
 │   ├── basemaps.ts               Fond DTM50 (tuiles Plan IGN), attributions
 │   ├── tile-loader.ts            Chargement d'une tuile : copie du site, relances, repli, échec
+│   ├── mgrs.ts                   Import commun du paquet mgrs (navigateur et tests)
 │   ├── fetch-timeout.ts          Délais et annulation des requêtes (tuiles, WFS)
 │   ├── dtm50/                    Symbologie DTM50
 │   │   ├── palette.ts            Couleurs, unités papier (mm, pt), facteur des symboles selon l'échelle
@@ -309,6 +311,7 @@ src/
 │   ├── military-marginalia.ts    Habillage (primitives en mm, peinture Canvas)
 │   ├── margin-fonts.ts           Police étroite de l'habillage (aperçu et PDF)
 │   ├── sheet-index.ts            Coupure DTM (DPS § 3.14.2)
+│   ├── dtm-frame.ts              Cadre utile d'une feuille (mm) dans sa Mercator transverse locale
 │   ├── objectives.ts             Objectifs routiers et ferroviaires en bord de cadre
 │   ├── barcode39.ts              Codes-barres Code 39 (ED. NO., NSN)
 │   └── margin-data.ts            Altitudes (RGE ALTI), limites (ADMIN EXPRESS servi par le site), réseau, caches
@@ -320,7 +323,7 @@ src/
     └── pdf-types.ts              Contrat de données thread principal ↔ worker
 
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
-tests/                            Tests du chargement des tuiles et du WFS (npm test)
+tests/                            Tests unitaires (npm test) ; tests/e2e/ : bout en bout (npm run test:e2e)
 public/sw.js                      Cache local des tuiles PMTiles (service worker)
 scripts/                          Obstacles du SIA, populations INSEE, limites ADMIN EXPRESS, tuiles RPG / BD HAIE / HTA / Plan IGN
 ```
@@ -329,7 +332,7 @@ scripts/                          Obstacles du SIA, populations INSEE, limites A
 
 - **Une seule géométrie de feuille.** `paper-math.ts` calcule le papier, les marges et le cadre utile d'après la coupure DTM ; l'aperçu et l'export en dépendent tous les deux.
 - **Habillage en primitives.** `military-marginalia.ts` produit une liste de traits, aplats et textes en millimètres, peinte par Canvas 2D à l'écran et par jsPDF (`pdf-marginalia.ts`) à l'export.
-- **Projection de la feuille.** Chaque feuille DTM est affichée dans une Mercator transverse centrée sur son méridien ; le quadrillage UTM y est tracé avec sa convergence.
+- **Projection de la feuille.** Chaque feuille DTM est affichée dans une Mercator transverse centrée sur son méridien ; le quadrillage UTM y est tracé avec sa convergence. L'échelle nominale s'applique aux mètres du quadrillage (10 km mesurent exactement 20 cm au 1:50 000), et non aux distances mesurées sur la sphère par OpenLayers.
 - **Données externes asynchrones.** `margin-data.ts` charge et met en cache altitudes et limites, affichées au fur et à mesure ; l'export les attend dans un délai borné.
 
 ---

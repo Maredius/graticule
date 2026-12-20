@@ -1,6 +1,6 @@
 name: Vérifications
 
-# Sur chaque PR : types, build et tests, puis audit des dépendances livrées au navigateur.
+# Sur chaque PR : types, build, tests unitaires et test de bout en bout (Playwright), puis audit des dépendances livrées au navigateur.
 # L'audit tourne aussi chaque lundi, pour voir les failles publiées entre deux PR. Il est
 # volontairement hors du déploiement : une alerte nouvelle ne bloque pas une mise en ligne.
 
@@ -26,6 +26,21 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  e2e:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # Réseau extérieur simulé dans le test : aucune requête vers la Géoplateforme.
+      - run: npm run test:e2e
 
   audit:
     runs-on: ubuntu-latest
