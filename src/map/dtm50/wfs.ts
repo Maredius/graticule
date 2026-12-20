@@ -14,6 +14,7 @@ import type { Extent } from 'ol/extent.js';
 import { transformExtent } from 'ol/proj.js';
 import type Projection from 'ol/proj/Projection.js';
 import VectorSource from 'ol/source/Vector.js';
+import { abortableDelay, attemptController } from '../fetch-timeout.ts';
 
 /** Service WFS de la Géoplateforme. */
 export const GEOPF_WFS_URL = 'https://data.geopf.fr/wfs/ows';
@@ -100,27 +101,51 @@ export function wfsGetFeatureUrl(
   return `${GEOPF_WFS_URL}?${params.toString()}`;
 }
 
+/** Délai d'un essai WFS (temps où la page était disponible), lecture de la réponse comprise. */
+export const WFS_TIMEOUT_MS = 30000;
+
+export interface FetchJsonOptions {
+  attempts?: number;
+  /** Délai par essai, `WFS_TIMEOUT_MS` par défaut. */
+  timeoutMs?: number;
+  /** Annule la requête en cours et les essais suivants (la promesse est alors rejetée). */
+  signal?: AbortSignal;
+  /** Pour les tests. */
+  fetchImpl?: typeof fetch;
+  timeout?: (ctrl: AbortController, ms: number) => () => void;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
 /**
- * Requête JSON avec nouveaux essais : erreur réseau, 5xx, ou 429 (le service limite le débit ;
- * l'attente s'allonge à chaque essai, en suivant `Retry-After` s'il est donné).
+ * Requête JSON avec nouveaux essais : erreur réseau, délai dépassé, 5xx, ou 429 (le service
+ * limite le débit ; l'attente s'allonge à chaque essai, en suivant `Retry-After` s'il est
+ * donné). Chaque essai est borné par `timeoutMs` ; `signal` arrête tout, attentes comprises.
  */
-async function fetchJson(url: string, attempts = 5): Promise<unknown> {
+export async function fetchJson(url: string, options: FetchJsonOptions = {}): Promise<unknown> {
+  const attempts = options.attempts ?? 5;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const sleep = options.sleep ?? abortableDelay;
+  const { signal } = options;
   let lastError: unknown = null;
   for (let i = 0; i < attempts; i++) {
+    if (signal?.aborted) throw signal.reason;
+    const attempt = attemptController(options.timeoutMs ?? WFS_TIMEOUT_MS, signal, options.timeout);
+    let retryAfter = 0;
     try {
-      const response = await fetch(url);
+      const response = await fetchImpl(url, { signal: attempt.signal });
       if (response.ok) return await response.json();
       lastError = new Error(`HTTP ${response.status}`);
       if (response.status < 500 && response.status !== 429) break;
-      const retryAfter = Number(response.headers.get('Retry-After'));
-      if (i < attempts - 1 && retryAfter > 0) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(retryAfter, 10) * 1000));
-        continue;
-      }
+      retryAfter = Number(response.headers.get('Retry-After'));
     } catch (err) {
+      if (signal?.aborted) throw signal.reason;
       lastError = err;
+    } finally {
+      attempt.done();
     }
-    if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 800 * 2 ** i));
+    if (i < attempts - 1) {
+      await sleep(retryAfter > 0 ? Math.min(retryAfter, 10) * 1000 : 800 * 2 ** i, signal);
+    }
   }
   throw lastError;
 }
@@ -129,6 +154,8 @@ async function fetchJson(url: string, attempts = 5): Promise<unknown> {
 export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource<Feature<Geometry>> {
   const stats: WfsLoadStats = { requested: 0, settled: 0, failed: 0 };
   const format = new GeoJSON();
+  // Vider la source annule les chargements en cours : leurs objets n'y reviendraient pas.
+  let loads = new AbortController();
   const source: VectorSource<Feature<Geometry>> = new VectorSource({
     attributions: options.attributions,
     strategy: cellStrategy(options.cellSizeM ?? CELL_SIZE_M),
@@ -136,11 +163,15 @@ export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource
       stats.requested += 1;
       options.onProgress?.(stats);
       const bbox = transformExtent(extent, projection, 'EPSG:3857');
+      const { signal } = loads;
       void (async () => {
         const loaded: Feature<Geometry>[] = [];
         try {
           for (let start = 0; ; start += WFS_PAGE_SIZE) {
-            const json = await fetchJson(wfsGetFeatureUrl(options.typeName, options.propertyNames, bbox, start, options.cqlFilter));
+            const json = await fetchJson(
+              wfsGetFeatureUrl(options.typeName, options.propertyNames, bbox, start, options.cqlFilter),
+              { signal },
+            );
             const features = format.readFeatures(json, {
               dataProjection: 'EPSG:3857',
               featureProjection: projection,
@@ -155,6 +186,12 @@ export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource
           options.onProgress?.(stats);
           success?.(loaded);
         } catch (err) {
+          if (signal.aborted) {
+            stats.settled += 1;
+            options.onProgress?.(stats);
+            failure?.();
+            return;
+          }
           console.warn(`[SIG-Graticule] ${options.label} indisponibles :`, err);
           stats.settled += 1;
           stats.failed += 1;
@@ -163,6 +200,10 @@ export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource
         }
       })();
     },
+  });
+  source.on('clear', () => {
+    loads.abort(new DOMException('source vidée', 'AbortError'));
+    loads = new AbortController();
   });
   return source;
 }
