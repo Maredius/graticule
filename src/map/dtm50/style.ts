@@ -22,6 +22,7 @@ import MultiPoint from 'ol/geom/MultiPoint.js';
 import LineString from 'ol/geom/LineString.js';
 import MultiLineString from 'ol/geom/MultiLineString.js';
 import type SimpleGeometry from 'ol/geom/SimpleGeometry.js';
+import { douglasPeucker } from 'ol/geom/flat/simplify.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
@@ -31,9 +32,6 @@ import { COVERED_BY_SIA } from './obstacles.ts';
 import { POPULATION_RANK } from './communes.ts';
 import {
   STREET,
-  TOWN_ZONE,
-  zoneContains,
-  type TownZone,
   BRIDGE_INFO,
   type BridgeInfo,
   CHRISTIAN_BUILDINGS,
@@ -43,6 +41,17 @@ import {
   ORDINARY_BUILDINGS,
   VERY_LARGE,
 } from './buildings.ts';
+import {
+  LABEL_ANCHOR,
+  SPOT_SPACING_MM,
+  SPOT_THINNED,
+  WATER_AREA_NAME_LAYER,
+  WATER_LINE_NAME_LAYER,
+  WATER_MAJOR,
+  WATER_NAME_REPLACED,
+  spotValue,
+  type LabelAnchor,
+} from './labels.ts';
 
 export interface Dtm50StyleOptions {
   /** Rapport de pixels du rendu (écran : `devicePixelRatio`, export : facteur de détail). */
@@ -161,12 +170,12 @@ function bestWindow(
   start: number,
   end: number,
   window: number,
-): { coords: number[]; mid: [number, number]; partLength: number } {
+): { coords: number[]; mid: [number, number]; partLength: number; from: number } {
   let length = 0;
   for (let i = start + 2; i < end; i += 2) length += Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
   if (window <= 0 || length <= window) {
     const m = pointAt(flat, start, end, length / 2);
-    return { coords: flat.slice(start, end), mid: [m.x, m.y], partLength: length };
+    return { coords: flat.slice(start, end), mid: [m.x, m.y], partLength: length, from: 0 };
   }
   const step = window / 3;
   let best = { score: -Infinity, from: (length - window) / 2 };
@@ -178,11 +187,33 @@ function bestWindow(
     const score = straightness + 0.05 * centrality;
     if (score > best.score) best = { score, from };
   }
-  const a = pointAt(flat, start, end, best.from);
-  const b = pointAt(flat, start, end, best.from + window);
-  const coords = [a.x, a.y, ...flat.slice(a.i, Math.max(a.i, b.i)), b.x, b.y];
   const m = pointAt(flat, start, end, best.from + window / 2);
-  return { coords, mid: [m.x, m.y], partLength: length };
+  return { coords: windowAt(flat, start, end, best.from, window), mid: [m.x, m.y], partLength: length, from: best.from };
+}
+
+/** Tronçon de longueur `window` commençant à la distance `from`. */
+function windowAt(flat: number[], start: number, end: number, from: number, window: number): number[] {
+  const a = pointAt(flat, start, end, from);
+  const b = pointAt(flat, start, end, from + window);
+  return [a.x, a.y, ...flat.slice(a.i, Math.max(a.i, b.i)), b.x, b.y];
+}
+
+/**
+ * Positions de repli d'une écriture sur une ligne, si la meilleure est prise par une autre
+ * écriture au dégroupage : tronçons décalés de 0,3 et 0,6 fois la longueur de l'écriture.
+ * Tous chevauchent la position retenue et se chevauchent entre eux : OpenLayers en écrit au
+ * plus un (le premier qui a la place), jamais deux côte à côte.
+ */
+function alternateWindows(flat: number[], start: number, end: number, from: number, window: number, need: number, length: number): number[][] {
+  const out: number[][] = [];
+  for (const shift of [0.3, -0.3, 0.6, -0.6]) {
+    if (out.length === 3) break;
+    const f = from + shift * need;
+    // Au plus trois : +0,6 et -0,6 ne se chevauchent pas, un seul des deux est gardé.
+    if (f < 0 || f + window > length) continue;
+    out.push(windowAt(flat, start, end, f, window));
+  }
+  return out;
 }
 
 /** Distance minimale entre deux cotes d'une même courbe (séries tous les 100 à 150 mm, § 3.11.3). */
@@ -1359,8 +1390,20 @@ interface LabelDef {
  */
 const LABEL_Z = {
   contour: Z.point + 0.5,
+  /** Points cotés : cèdent la place aux noms (§ 2.4.4.5 : jamais au hasard d'une pente). */
+  spot: Z.point + 0.8,
   other: Z.point + 1,
+  /** Noms des cours d'eau et plans d'eau (le réseau hydrographique doit rester nommé). */
+  water: Z.point + 1.2,
+  /** Écarts et fermes (6 pt). */
+  farm: Z.point + 1.4,
   hamlet: Z.point + 1.5,
+  /**
+   * Cours d'eau et plans d'eau importants : devant les hameaux. Le catalogue (§ 3.1.4) fait
+   * passer les lieux habités d'abord, mais dans un bocage aux hameaux serrés les rivières et
+   * étangs principaux n'auraient sinon jamais de nom ; villes et villages restent devant.
+   */
+  majorWater: Z.point + 1.7,
   routeMarker: Z.point + 2,
   /** Communes, du rang 5 (village) au rang 1 (grande ville) : `town - rang / 10`. */
   town: Z.point + 4,
@@ -1407,7 +1450,7 @@ defLoc(['TYPO_A_9', 'TYPO_A_10', 'TYPO_E_GE'], {
   color: DTM50.black,
   weight: 300,
   maxScale: 75_000,
-  z: LABEL_Z.hamlet,
+  z: LABEL_Z.farm,
 });
 
 /** Styles des noms de villes du 1er au 5e rang (annexe D, caractéristiques 47 à 50 et 42). */
@@ -1423,7 +1466,8 @@ defHl(['HYD_LIN_2', 'TYPO_D_4', 'TYPO_D_LIN_2'], { size: 8, color: WATER, italic
 defHl(['HYD_SURF_2', 'HYD_SURF_2_T'], { size: 9, color: WATER, italic: true, upper: true, maxScale: 600_000, placement: 'line' });
 defHl(['HYD_LIN_3', 'HYD_LIN_4', 'HYD_LIN_5', 'TYPO_D_LIN_3', 'TYPO_D_LIN_4', 'TYPO_D_5', 'TYPO_D_7'], { size: 7, color: WATER, italic: true, maxScale: 150_000, placement: 'line' });
 defHl(['HYD_SURF_3', 'HYD_SURF_3_T', 'HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T'], { size: 7, color: WATER, italic: true, upper: true, maxScale: 150_000, placement: 'line' });
-defHl(['TYPO_D_6', 'TYPO_D_8', 'TYPO_D_9', 'TYPO_D_10'], { size: 6.5, color: WATER, italic: true, maxScale: 75_000, placement: 'line' });
+// Caractéristique 58 (cours d'eau, ligne) : 7 à 9 pt.
+defHl(['TYPO_D_6', 'TYPO_D_8', 'TYPO_D_9', 'TYPO_D_10'], { size: 7, color: WATER, italic: true, maxScale: 110_000, placement: 'line' });
 defHl(['ORO_GLACIER_1', 'ORO_GLACIER_2'], { size: 8, color: WATER, italic: true, maxScale: 400_000, placement: 'line' });
 
 const HYDRO_POINT: Record<string, LabelDef> = {};
@@ -1495,6 +1539,10 @@ function labelDef(layer: string, typo: string, symbo: string): LabelDef | null {
       return LOCALITY[typo] ?? null;
     case 'toponyme_hydro_lin':
       return HYDRO_LINE[typo] ?? null;
+    case WATER_LINE_NAME_LAYER:
+      return HYDRO_LINE[typo] ?? HYDRO_LINE.TYPO_D_8;
+    case WATER_AREA_NAME_LAYER:
+      return waterAreaDef(typo);
     case 'toponyme_hydro_ponc':
       return HYDRO_POINT[typo] ?? null;
     case 'toponyme_oro_ponc':
@@ -1526,6 +1574,37 @@ function labelDef(layer: string, typo: string, symbo: string): LabelDef | null {
       return null;
   }
 }
+
+/**
+ * Nom d'un lac ou d'un étang écrit dans l'eau : caractéristique 37 (« river & inland water
+ * (area/surface) »), capitales de 7 à 16 pt, corps selon la classe IGN du nom.
+ */
+function waterAreaDef(typo: string): LabelDef {
+  const p = HYDRO_POINT[typo];
+  return { size: Math.max(7, p?.size ?? 7), color: WATER, italic: true, upper: true, maxScale: Math.max(p?.maxScale ?? 0, 150_000) };
+}
+
+/** Corps et casse d'un nom de lieu habité, pour son placement au chargement (voir `labels.ts`). */
+export function localityLabelSize(feature: FeatureLike): { size: number; upper?: boolean } | null {
+  const def = localityDef(feature);
+  return def ? { size: def.size, upper: def.upper } : null;
+}
+
+/** Corps d'un nom d'eau (ligne ou plan d'eau) de classe IGN `typo`, voir `labels.ts`. */
+export function waterNameSize(typo: string, area: boolean): number {
+  return area ? waterAreaDef(typo).size : (HYDRO_LINE[typo] ?? HYDRO_LINE.TYPO_D_8).size;
+}
+
+/** Style d'un nom de lieu habité : classe IGN, ou rang du catalogue si la population est connue. */
+function localityDef(feature: FeatureLike): LabelDef | null {
+  const def = labelDef('toponyme_localite_ponc', String(feature.get('txt_typo') ?? ''), String(feature.get('symbo') ?? ''));
+  // Ville ou village dont la population est connue : rang du catalogue (§ 3.6.1.1).
+  const rank = def ? Number(feature.get(POPULATION_RANK)) : NaN;
+  return rank >= 1 && rank <= 5 ? TOWN_BY_RANK[rank - 1] : def;
+}
+
+const isWaterLayer = (layer: string) =>
+  layer === 'toponyme_hydro_lin' || layer === 'toponyme_hydro_ponc' || layer === WATER_LINE_NAME_LAYER || layer === WATER_AREA_NAME_LAYER;
 
 function fontFor(def: LabelDef, ctx: Ctx): string {
   return `${def.italic ? 'italic ' : ''}${def.weight ?? 400} ${(pt(def.size) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`;
@@ -1570,15 +1649,14 @@ function labelStyle(
   feature: FeatureLike,
   placeLinear: LinearPlacer,
   role: Dtm50StyleRole,
-  resolution: number,
 ): Style | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
-  let def = labelDef(layer, typo, symbo);
-  // Ville ou village dont la population est connue : rang du catalogue (§ 3.6.1.1).
-  const rank = def && layer === 'toponyme_localite_ponc' ? Number(feature.get(POPULATION_RANK)) : NaN;
-  if (rank >= 1 && rank <= 5) def = TOWN_BY_RANK[rank - 1];
+  const locality = layer === 'toponyme_localite_ponc';
+  const def = locality ? localityDef(feature) : labelDef(layer, typo, symbo);
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
+  // Nom d'eau du Plan IGN repris sur le tracé du cours d'eau ou dans le plan d'eau.
+  if (feature.get(WATER_NAME_REPLACED) === true) return null;
   // Noms des villes et villages : sur leur couche à part quand le fond en a une.
   if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainAbove' && isTownLabel(def)) return null;
   let text = textOf(feature);
@@ -1619,21 +1697,23 @@ function labelStyle(
       }),
     });
   }
-  // Noms des villes et villages (§ 3.6.2, figure 21) : dans la zone bâtie s'il y tient, sinon à
-  // côté, en haut à droite (position préférée du catalogue).
+  // Position calculée au chargement de la tuile (voir `labels.ts`) : nom d'un lieu habité en
+  // haut à droite de sa zone bâtie ou de ses bâtiments (§ 3.6.2, figure 21), nom d'un plan
+  // d'eau trop petit à sa droite (figure 18). Sans position, centré sur le point.
   let textAlign: CanvasTextAlign | undefined;
   let textBaseline: CanvasTextBaseline | undefined;
   let offsetX = 0;
   let offsetY = 0;
-  if (isTownLabel(def) && !geometry) {
-    const placed = townLabelPlacement(ctx, def, text, feature, resolution);
-    if (placed) {
-      geometry = placed;
-      textAlign = 'left';
-      textBaseline = 'bottom';
-      offsetX = mm(TOWN_LABEL_GAP_MM) * ctx.k;
-      offsetY = -offsetX;
-    }
+  const anchor = geometry ? undefined : (feature.get(LABEL_ANCHOR) as LabelAnchor | undefined);
+  if (anchor === 'ne') {
+    textAlign = 'left';
+    textBaseline = 'bottom';
+    offsetX = mm(LABEL_GAP_MM) * ctx.k;
+    offsetY = -offsetX;
+  } else if (anchor === 'e') {
+    textAlign = 'left';
+    textBaseline = 'middle';
+    offsetX = mm(2 * LABEL_GAP_MM) * ctx.k;
   }
   // Col (PO_1751) : symbole P00029 sur le point, nom à droite (LPO_036). Les tuiles ne donnent
   // pas l'axe de la route : le symbole reste droit, ouvertures vers le haut et le bas.
@@ -1645,8 +1725,11 @@ function labelStyle(
     textBaseline = 'bottom';
     offsetX = mm(2.0) * ctx.k;
   }
+  // Noms d'eau importants (voir `WATER_MAJOR`) devant les hameaux, les autres devant les fermes.
+  const majorWater = def.size >= 8 || feature.get(WATER_MAJOR) === true;
+  const zIndex = def.z ?? (isWaterLayer(layer) ? (majorWater ? LABEL_Z.majorWater : LABEL_Z.water) : LABEL_Z.other);
   return new Style({
-    zIndex: def.z ?? LABEL_Z.other,
+    zIndex,
     geometry,
     image,
     text: new Text({
@@ -1660,62 +1743,16 @@ function labelStyle(
       offsetY,
       placement: def.placement ?? 'point',
       overflow: def.placement !== 'line',
-      maxAngle: Math.PI / 5,
+      // Noms d'eau : le texte peut suivre une courbe (§ 3.8), un peu plus que les autres.
+      maxAngle: isWaterLayer(layer) ? Math.PI / 4 : Math.PI / 5,
       rotation: Number.isFinite(rotation) && def.wideHalo ? (rotation * Math.PI) / 180 : 0,
       padding: [1, 1, 1, 1],
     }),
   });
 }
 
-/** Écart entre la zone bâtie et le nom posé à côté (mm papier). */
-const TOWN_LABEL_GAP_MM = 0.5;
-/** Largeur moyenne d'un caractère de Roboto Condensed, en fraction du corps. */
-const CONDENSED_CHAR_WIDTH = 0.5;
-/** Distance maximale (mm papier) entre le centre du bourg et un nom posé à côté de la zone. */
-const TOWN_LABEL_MAX_SHIFT_MM = 12;
-
-const insideExtent = (e: number[], x: number, y: number) => x >= e[0] && x <= e[2] && y >= e[1] && y <= e[3];
-
-/**
- * Point d'écriture d'un nom de ville trop grand pour sa zone bâtie (figure 21, « preferred:
- * upper right ») : le bord de la zone, en partant du centre du bourg vers le nord-est. `null`
- * garde le nom au point de l'IGN, au centre du bourg :
- * - le nom tient dans la zone ;
- * - le bourg n'a pas de zone bâtie dans la tuile ;
- * - le bord de la zone n'est pas atteint dans la tuile ni à moins de 12 mm du centre (zone
- *   coupée au bord de la tuile, ou très étendue). Un point d'ancrage hors de la tuile ferait
- *   disparaître le nom : OpenLayers n'écrit pas un texte ancré hors de sa tuile.
- */
-function townLabelPlacement(ctx: Ctx, def: LabelDef, text: string, feature: FeatureLike, resolution: number): Point | null {
-  const zone = feature.get(TOWN_ZONE) as TownZone | undefined;
-  const flat = (feature as RenderFeature).getFlatCoordinates?.();
-  if (!zone || !flat || flat.length < 2) return null;
-  const tile = zone.tileExtent;
-  const mmToMap = mm(1) * ctx.k * resolution;
-  const fontPx = pt(def.size) * ctx.k;
-  const halfW = ((text.length * fontPx * CONDENSED_CHAR_WIDTH) / 2) * resolution + TOWN_LABEL_GAP_MM * mmToMap;
-  const halfH = (fontPx / 2) * resolution + TOWN_LABEL_GAP_MM * mmToMap;
-  const [x, y] = flat;
-  // Le nom tient-il dans la zone ? Hors de la tuile, la zone est inconnue : on la suppose là.
-  const fits = [
-    [x - halfW, y - halfH],
-    [x, y - halfH],
-    [x + halfW, y - halfH],
-    [x - halfW, y + halfH],
-    [x, y + halfH],
-    [x + halfW, y + halfH],
-  ].every(([px, py]) => !insideExtent(tile, px, py) || zoneContains(zone, px, py));
-  if (fits) return null;
-  // Bord de la zone vers le nord-est, par pas de 0,5 mm.
-  const step = (0.5 * mmToMap) / Math.SQRT2;
-  for (let d = step; d * Math.SQRT2 <= TOWN_LABEL_MAX_SHIFT_MM * mmToMap; d += step) {
-    const px = x + d;
-    const py = y + d;
-    if (!insideExtent(tile, px, py)) return null;
-    if (!zoneContains(zone, px, py)) return new Point([px, py]);
-  }
-  return null;
-}
+/** Écart entre un nom et l'objet (zone bâtie, bâtiments, plan d'eau) qu'il désigne (mm papier). */
+const LABEL_GAP_MM = 0.5;
 
 /** Courbe maîtresse : symbole IGN, ou altitude multiple de 50 m (équidistance de 10 m). */
 function isIndexContour(symbo: string, feature: FeatureLike): boolean {
@@ -1751,29 +1788,73 @@ function contourLabel(ctx: Ctx, feature: FeatureLike, placeLinear: LinearPlacer)
   });
 }
 
-/** Points cotés et points géodésiques : symbole et cote à droite (texte 25, 8 pt). */
-function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string): Style[] | null {
+/**
+ * Points cotés, points géodésiques et blocs rocheux (`oro_ponc`).
+ *
+ * - Point coté (P00205, PO_1773) : rond noir et cote au sud-est (§ 3.10.1), texte 25 (8 pt).
+ *   Symbole et cote forment un seul objet au dégroupage : une cote masquée par un nom emporte
+ *   son rond (pas de point sans valeur). Espacement minimal de 25 mm, les plus hauts d'abord
+ *   (§ 2.4.4.6 et § 2.4.4.7, voir `labels.ts`).
+ * - Point géodésique (P00179) : toujours dessiné (§ 2.4.4.1), cote au sud-est (§ 3.9.1).
+ * - Bloc rocheux isolé : symbole P00071 (rocher), nom à droite (texte 5, 6 pt). Ce n'est pas
+ *   un point coté : il n'a pas de cote.
+ */
+function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string, reserveSpot: (x: number, y: number) => boolean): Style[] | null {
   if (ctx.s > 110_000) return null;
-  const geodetic = symbo === 'POINT_RBF';
-  const out = [picto(ctx, geodetic ? 'geodetic' : 'spot')];
-  const text = textOf(feature);
-  if (text) {
-    out.push(
+  const font = fontFor({ size: 8, color: DTM50.black, maxScale: 0 }, ctx);
+  const halo = new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k });
+  if (symbo === 'BLOC_ROCHEUX_ISOLE') {
+    const { canvas, anchor } = getPicto('rock', ctx.pr, ctx.k);
+    const name = textOf(feature);
+    return [
       new Style({
         zIndex: LABEL_Z.other,
-        text: new Text({
-          text,
-          font: fontFor({ size: 8, color: DTM50.black, maxScale: 0 }, ctx),
-          fill: new Fill({ color: DTM50.black }),
-          stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
-          textAlign: 'left',
-          offsetX: mm(geodetic ? 1.2 : 0.6) * ctx.k,
-          offsetY: -mm(0.6) * ctx.k,
-        }),
+        image: new Icon({ img: canvas, scale: 1 / ctx.pr, anchor }),
+        text: name
+          ? new Text({
+              text: name,
+              font: fontFor({ size: 6, color: DTM50.black, maxScale: 0 }, ctx),
+              fill: new Fill({ color: DTM50.black }),
+              stroke: halo,
+              textAlign: 'left',
+              offsetX: mm(1.2) * ctx.k,
+            })
+          : undefined,
       }),
-    );
+    ];
   }
-  return out;
+  const z = spotValue(feature);
+  // Sud-est du symbole : à droite, sous le point.
+  const southEast = (dx: number) =>
+    z === null
+      ? undefined
+      : new Text({
+          text: String(z),
+          font,
+          fill: new Fill({ color: DTM50.black }),
+          stroke: halo,
+          textAlign: 'left',
+          textBaseline: 'top',
+          offsetX: mm(dx) * ctx.k,
+          offsetY: mm(0.1) * ctx.k,
+        });
+  if (symbo === 'POINT_RBF') {
+    const out = [picto(ctx, 'geodetic')];
+    const text = southEast(1.0);
+    if (text) out.push(new Style({ zIndex: LABEL_Z.spot, text }));
+    return out;
+  }
+  if (z === null || feature.get(SPOT_THINNED) === true) return null;
+  const flat = (feature as RenderFeature).getFlatCoordinates?.();
+  if (!flat || flat.length < 2 || !reserveSpot(flat[0], flat[1])) return null;
+  const { canvas, anchor } = getPicto('spot', ctx.pr, ctx.k);
+  return [
+    new Style({
+      zIndex: LABEL_Z.spot,
+      image: new Icon({ img: canvas, scale: 1 / ctx.pr, anchor }),
+      text: southEast(0.4),
+    }),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1820,12 +1901,32 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     placed.set(key, list);
     return true;
   };
+  // Points cotés : espacement minimal aussi entre tuiles voisines (le tri dans la tuile est fait
+  // au chargement, voir `labels.ts`).
+  const reserveSpot = (x: number, y: number) => reserve('spot', x, y, mm(SPOT_SPACING_MM) * currentK * currentResolution);
   const placeLinear: LinearPlacer = (text, feature, kind, textWidthPx) => {
     const rf = feature as RenderFeature;
     const type = rf.getType();
     if (type !== 'LineString' && type !== 'MultiLineString') return undefined;
-    const flat = rf.getFlatCoordinates();
-    const ends = type === 'MultiLineString' ? (rf.getEnds() as number[]) : [flat.length];
+    let flat = rf.getFlatCoordinates();
+    let ends = type === 'MultiLineString' ? (rf.getEnds() as number[]) : [flat.length];
+    // Noms : tracé simplifié à 1 mm près, pour que l'écriture suive l'allure d'un cours d'eau
+    // sinueux au lieu de ses méandres (§ 3.8 : de préférence sur les parties droites ; OpenLayers
+    // n'écrit pas un texte dont les lettres tourneraient trop).
+    if (kind === 'line') {
+      const tol = mm(1) * currentK * currentResolution;
+      const simplified: number[] = [];
+      const simplifiedEnds: number[] = [];
+      let start = 0;
+      for (const end of ends) {
+        const n = douglasPeucker(flat, start, end, 2, tol * tol, simplified, simplified.length);
+        simplified.length = n;
+        simplifiedEnds.push(n);
+        start = end;
+      }
+      flat = simplified;
+      ends = simplifiedEnds;
+    }
     const spacingMm =
       kind === 'marker' ? ROUTE_MARKER_SPACING_MM : kind === 'contour' ? CONTOUR_LABEL_SPACING_MM : LINEAR_NAME_SPACING_MM;
     const min = mm(spacingMm) * currentK * currentResolution;
@@ -1833,12 +1934,16 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     // Morceaux du plus long au plus court : l'écriture va d'abord sur le plus long. Sur chaque
     // morceau, on ne garde qu'un tronçon de la longueur de l'écriture, le plus rectiligne
     // (§ 3.8) : OpenLayers écrirait sinon le nom une fois par tuile de rendu traversée.
-    const parts: { coords: number[]; length: number; mid: [number, number] }[] = [];
+    const parts: { coords: number[]; length: number; mid: [number, number]; alternates: number[][] }[] = [];
     let offset = 0;
     for (const end of ends) {
       const window = kind === 'marker' ? 0 : need * 1.5;
       const piece = end - offset >= 4 ? bestWindow(flat, offset, end, window) : null;
-      if (piece && piece.partLength >= need) parts.push({ coords: piece.coords, length: piece.partLength, mid: piece.mid });
+      if (piece && piece.partLength >= need) {
+        const alternates =
+          kind === 'line' && piece.partLength > window ? alternateWindows(flat, offset, end, piece.from, window, need, piece.partLength) : [];
+        parts.push({ coords: piece.coords, length: piece.partLength, mid: piece.mid, alternates });
+      }
       offset = end;
     }
     parts.sort((a, b) => b.length - a.length);
@@ -1847,12 +1952,14 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     if (kind === 'marker') {
       return kept.length === 1 ? new Point(kept[0].mid) : new MultiPoint(kept.map((p) => p.mid));
     }
-    if (kept.length === 1) return new LineString(kept[0].coords, 'XY');
+    if (kept.length === 1 && !kept[0].alternates.length) return new LineString(kept[0].coords, 'XY');
     const coords: number[] = [];
     const partEnds: number[] = [];
     for (const p of kept) {
-      coords.push(...p.coords);
-      partEnds.push(coords.length);
+      for (const c of [p.coords, ...p.alternates]) {
+        coords.push(...c);
+        partEnds.push(coords.length);
+      }
     }
     return new MultiLineString(coords, 'XY', partEnds);
   };
@@ -1882,11 +1989,11 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     currentResolution = resolution;
     currentK = ctx.k;
     if (layer.startsWith('toponyme_')) {
-      return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role, resolution) ?? undefined);
+      return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role) ?? undefined);
     }
     if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
-    if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo) ?? undefined);
+    if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
     const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     const geomType = feature.getGeometry()?.getType() ?? '';
     // Haies de la BD TOPO : le Plan IGN les verse dans ses zones boisées, en bandes étroites qui
