@@ -1,5 +1,5 @@
 import { toLonLat } from 'ol/proj.js';
-import { forward as toMgrs } from 'mgrs';
+import { toMgrs } from './mgrs.ts';
 import type { CoordFormat } from '../types.ts';
 
 export function formatDistance(meters: number): string {

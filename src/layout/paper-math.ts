@@ -216,13 +216,29 @@ export function getGroundSizeMeters(
 }
 
 /**
- * Calcule le facteur d'échelle ponctuel (mètres réels par unité cartographique) au point
- * considéré dans la projection donnée (Web Mercator par défaut).
+ * Projections en mètres du quadrillage (Mercator transverses : fuseaux UTM, projection locale
+ * d'une feuille DTM). L'échelle nominale d'une telle carte s'applique aux coordonnées projetées :
+ * 10 000 m du quadrillage mesurent exactement 20 cm au 1:50 000, comme l'annonce la note
+ * d'échelle de la marge.
+ */
+export function isGridMetersProjection(projection: string): boolean {
+  return /^DTM-TM:/.test(projection) || /^EPSG:32[67]\d\d$/.test(projection);
+}
+
+/**
+ * Mètres par unité cartographique au point considéré, au sens de l'échelle de la carte : 1 en
+ * Mercator transverse (mètres du quadrillage, voir `isGridMetersProjection`), facteur d'échelle
+ * ponctuel sinon (Web Mercator par défaut).
+ *
+ * `getPointResolution` d'OpenLayers mesure sur une sphère : en Mercator transverse, il s'écartait
+ * de 0,1 à 0,15 % des mètres du quadrillage en France et outre-mer (cadre de 0,7 mm trop étroit,
+ * carreaux de 10 km de 199,7 mm au lieu de 200 mm).
  */
 export function getMetersPerMapUnit(
   coord: [number, number],
   projection = 'EPSG:3857',
 ): number {
+  if (isGridMetersProjection(projection)) return 1;
   const k = getPointResolution(projection, 1, coord);
   return Number.isFinite(k) && k > 0.02 ? k : 1;
 }

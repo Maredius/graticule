@@ -1,6 +1,6 @@
 import type { Extent } from 'ol/extent.js';
 import { fromLonLat, toLonLat } from 'ol/proj.js';
-import { forward as toMgrs } from 'mgrs';
+import { toMgrs } from '../map/mgrs.ts';
 import type { GridLineStyle, GridStepChoice, GridType, LabelFont } from '../types.ts';
 import type { ScreenBox } from './paper-math.ts';
 import { drawRoundedRectPath, hexToRgbTuple, hexToRgba } from '../map/color.ts';
@@ -73,7 +73,7 @@ function getZoneLonBounds(zone: number): [number, number] {
   return [minLon, minLon + 6];
 }
 
-function lonLatToUtm(
+export function lonLatToUtm(
   lon: number,
   lat: number,
   forcedZone?: number,
@@ -137,7 +137,7 @@ function lonLatToUtm(
   return { easting, northing, zone, hemisphere };
 }
 
-function utmToLonLat(
+export function utmToLonLat(
   easting: number,
   northing: number,
   zone: number,

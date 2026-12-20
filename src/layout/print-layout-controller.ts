@@ -9,6 +9,7 @@ import type { MapScale, PdfExportDpi, PrintLayoutConfig, SheetGeometry } from '.
 import { type DtmSheet, dtmAdjoining, dtmIndexLines, dtmSheetAt } from './sheet-index.ts';
 import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData, marginDataKey, marginDataRetryIn } from './margin-data.ts';
 import { loadMarginFonts } from './margin-fonts.ts';
+import { dtmSheetFrame } from './dtm-frame.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from '../map/dtm50/palette.ts';
 import { basemapCredits, createDtm50Basemap } from '../map/basemaps.ts';
 import { largestCommuneIn, loadCommunePopulations } from '../map/dtm50/communes.ts';
@@ -414,37 +415,12 @@ export class PrintLayoutController {
     // Mercator transverse centrée sur le méridien de la feuille : filet géographique droit et
     // quadrillage UTM incliné de la convergence, comme sur les cartes NGA.
     const projection = resolveLocalTmProjection((sheet.west + sheet.east) / 2, (sheet.south + sheet.north) / 2);
-    const code = projection.code;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const N = 16;
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      for (const [lo, la] of [
-        [sheet.west + (sheet.east - sheet.west) * t, sheet.north],
-        [sheet.west + (sheet.east - sheet.west) * t, sheet.south],
-        [sheet.west, sheet.south + (sheet.north - sheet.south) * t],
-        [sheet.east, sheet.south + (sheet.north - sheet.south) * t],
-      ]) {
-        const c = fromLonLat([lo, la], code);
-        minX = Math.min(minX, c[0]);
-        maxX = Math.max(maxX, c[0]);
-        minY = Math.min(minY, c[1]);
-        maxY = Math.max(maxY, c[1]);
-      }
-    }
-    const centerActive: [number, number] = [(minX + maxX) / 2, (minY + maxY) / 2];
-    const k = getPointResolution(code, 1, centerActive);
+    const { centerProjected: centerActive, frameMm } = dtmSheetFrame(sheet, scale, projection.code);
     this.cachedDtm = {
       sheet,
       adjoining: dtmAdjoining(sheet, origin),
-      center3857: transformCoords(centerActive, code, EPSG_WGS84_WEB_MERCATOR) as [number, number],
-      frameMm: {
-        w: (((maxX - minX) * k) / scale) * 1000,
-        h: (((maxY - minY) * k) / scale) * 1000,
-      },
+      center3857: transformCoords(centerActive, projection.code, EPSG_WGS84_WEB_MERCATOR) as [number, number],
+      frameMm,
       projection,
     };
     this.cachedDtmKey = key;

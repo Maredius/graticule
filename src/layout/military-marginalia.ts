@@ -7,7 +7,7 @@
  * l'aperçu écran (Canvas 2D) et dans le PDF vectoriel (jsPDF, Web Worker) : le rendu est
  * donc strictement identique entre la prévisualisation et l'export.
  */
-import { forward as toMgrs } from 'mgrs';
+import { toMgrs } from '../map/mgrs.ts';
 import * as geomagnetism from 'geomagnetism';
 import { fromLonLat, toLonLat } from 'ol/proj.js';
 
