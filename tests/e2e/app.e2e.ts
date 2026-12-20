@@ -130,9 +130,11 @@ test('annulation : aucun PDF, bouton rendu', { timeout: 60_000 }, async () => {
   await page.click('#btn-export-pdf');
   await page.waitForSelector('#btn-cancel-export-pdf:not([hidden])');
   await page.click('#btn-cancel-export-pdf');
-  await page.waitForFunction(() => /annulé/.test(document.getElementById('pdf-export-progress-label')?.textContent ?? ''));
-  await page.waitForFunction(() => !(document.getElementById('btn-export-pdf') as HTMLButtonElement).disabled);
+  await page.waitForFunction(() => !(document.getElementById('btn-export-pdf') as HTMLButtonElement).disabled, null, { timeout: 15_000 });
+  assert.ok(await page.locator('#btn-cancel-export-pdf').isHidden());
+  // Le message reste affiché malgré les tuiles encore en vol.
   await page.waitForTimeout(1000);
+  assert.match((await page.locator('#pdf-export-progress-label').textContent()) ?? '', /annulé/);
   assert.equal(downloaded, false);
   await page.context().close();
 });

@@ -108,6 +108,29 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
+/**
+ * Attente de `promise` interrompue dès l'annulation de l'export (rejet `AbortError`) : les
+ * attentes longues (données d'habillage, jusqu'à 40 s) ne retardent plus l'annulation.
+ */
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  throwIfAborted(signal);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Export PDF annulé par l’utilisateur.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
 function waitForMapRenderComplete(
   olMap: OlMap,
   abortSignal?: AbortSignal,
@@ -521,7 +544,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
   onProgress?.(3, 'Préparation de la symbologie DTM50…');
   // Cultures et haies : tuiles PMTiles ou WFS, choisi avant de créer le fond.
-  await Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus()]);
+  await abortable(Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus()]), abortSignal);
   const centerLat = toLonLat(sheetCenter3857)[1];
   const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
   const exportBasemapLayer = createDtm50Basemap({
@@ -604,10 +627,10 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     inWarmup = false;
     // Les polices des toponymes sont chargées à la volée : on attend qu'elles soient prêtes
     // pour ne pas figer une police de repli dans le PDF.
-    await Promise.race([
-      document.fonts.ready,
-      new Promise((resolve) => window.setTimeout(resolve, 5000)),
-    ]);
+    await abortable(
+      Promise.race([document.fonts.ready, new Promise((resolve) => window.setTimeout(resolve, 5000))]),
+      abortSignal,
+    );
 
     const failedDuringWarmup = latestStats.failed;
 
@@ -709,8 +732,12 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     const timeout = new Promise<null>((resolve) => {
       dataTimer = window.setTimeout(() => resolve(null), remaining);
     });
-    const got = await Promise.race([marginDataJob.job, timeout]);
-    window.clearTimeout(dataTimer);
+    let got: Awaited<typeof marginDataJob.job> | null;
+    try {
+      got = await abortable(Promise.race([marginDataJob.job, timeout]), abortSignal);
+    } finally {
+      window.clearTimeout(dataTimer);
+    }
     const snap = got ?? getCachedMarginData(marginDataJob.key, marginDataJob.want);
     marginData = { elevation: snap.elevation, boundaries: snap.boundaries, regions: snap.regions, hydro: snap.hydro };
     throwIfAborted(abortSignal);
@@ -718,7 +745,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   // Police étroite de l'habillage militaire : chargée avant la mesure des textes, puis
   // incorporée au PDF pour que les largeurs calculées correspondent au rendu.
-  const marginFonts = (await loadMarginFonts()) ? await marginFontsForPdf() : null;
+  const marginFonts = (await abortable(loadMarginFonts(), abortSignal)) ? await abortable(marginFontsForPdf(), abortSignal) : null;
 
   // Habillage hors-cadre, calculé ici (mesure des textes, WMM, MGRS)
   const marginalia = buildMilitaryMarginalia({

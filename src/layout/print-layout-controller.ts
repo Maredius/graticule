@@ -1369,6 +1369,7 @@ export class PrintLayoutController {
     if (btnCancel) btnCancel.hidden = false;
     updateProgressUi(0, `Initialisation de l’export PDF ${this.config.dpi} DPI…`);
 
+    const signal = this.exportAbortController.signal;
     try {
       const dtm = this.getDtmContext();
       const result = await exportMapToPdf({
@@ -1378,7 +1379,11 @@ export class PrintLayoutController {
         projection: dtm.projection,
         sheetCenter3857: this.getSheetCenter3857(),
         abortSignal: this.exportAbortController.signal,
-        onProgress: updateProgressUi,
+        // Après une annulation, des tuiles encore en vol signalent leur arrivée : elles ne doivent
+        // pas effacer le message « Export PDF annulé. ».
+        onProgress: (pct, label) => {
+          if (!signal.aborted) updateProgressUi(pct, label);
+        },
       });
 
       if (result.failedTiles > 0 && warningAlert && warningText) {
