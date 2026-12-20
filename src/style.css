@@ -1310,3 +1310,34 @@ dialog.sig-modal.ui-modal::backdrop {
   line-height: 1.5;
   color: var(--text-primary);
 }
+
+/* Statut du produit : non certifié (en-tête, export, aide). */
+.sig-header__status.ui-badge {
+  margin-left: 0.6rem;
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  cursor: pointer;
+  font-family: inherit;
+}
+.sig-header__status.ui-badge:focus-visible {
+  outline: 2px solid var(--warning-border);
+  outline-offset: 2px;
+}
+.sig-product-status.ui-alert {
+  padding-right: 0.6rem !important;
+  margin-bottom: 0.5rem !important;
+}
+.sig-help-status.ui-alert {
+  padding-right: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+/* Petits écrans : boutons de l'en-tête réduits à leur icône (texte gardé pour les lecteurs
+   d'écran), pour laisser la place au titre et au badge « Non certifié ». */
+@media (max-width: 720px) {
+  .sig-header__actions .ui-btn {
+    font-size: 0 !important;
+    gap: 0 !important;
+  }
+}

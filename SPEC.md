@@ -31,7 +31,7 @@
 - Encart affichant un extrait réel de 5 × 5 cm du PDF final, à la résolution et à l'échelle physique de l'export, positionnable sur la feuille.
 
 ## 6. Export PDF
-- Papier aux dimensions exactes de la feuille, 150 / 200 / 300 DPI ; fond rendu par blocs JPEG, quadrillage et habillage vectoriels, assemblage dans un Web Worker, export annulable.
+- Papier aux dimensions exactes de la feuille, 150 / 200 / 300 DPI ; fond rendu par blocs, réduit par défaut à une palette de 256 couleurs (PNG indexé), ou au choix sans perte (PNG RVB) ou en JPEG ; quadrillage et habillage vectoriels, assemblage dans un Web Worker, export annulable.
 - Nom de fichier : `<série>_<feuille>_<titre>_<date>_<heure>_<dpi>dpi.pdf`.
 
 ## Règles de développement

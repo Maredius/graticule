@@ -4,6 +4,8 @@
 
 👉 **[app.graticule.fr](https://app.graticule.fr)**
 
+> **Produit non certifié.** Les feuilles imitent le DTM50 sans validation par une autorité cartographique ni contrôle qualité des données ; les écarts connus au standard sont listés dans [Limites connues](#limites-connues). Chaque source a sa propre date (citée dans la marge de la feuille) : datez et validez les données avant tout usage réel, et ne vous fiez pas à ces cartes seules pour la navigation ou la sécurité. L'interface le rappelle par un badge « Non certifié » dans l'en-tête, au-dessus du bouton d'export et dans l'aide.
+
 L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de carte, pas de gabarit libre. Elle fonctionne **100 % côté client** (pas de serveur applicatif, pas de compte, aucune clé d'API) ; toutes les données proviennent de services publics français (voir [Sources des données](#sources-des-données)).
 
 ---

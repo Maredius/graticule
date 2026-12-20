@@ -26,7 +26,17 @@
                 <span class="ui-brandmark sig-header__logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M2 5l7-3 6 3 6.303-2.701a.5.5 0 0 1 .697.46V19l-7 3-6-3-6.303 2.701a.5.5 0 0 1-.697-.46V5zm14 14.395l4-1.714V5.033l-4 1.714v12.648zm-2-.131V6.736l-4-2v12.528l4 2zm-6-2.011V4.605L4 6.319v12.648l4-1.714z"/></svg></span>
               </div>
               <h1 class="sig-header__title">Graticule</h1>
-              <span class="sig-header__subtitle">Cartes militaires DTM50 / DTM100</span>
+              <span class="sig-header__subtitle">Cartes de type DTM50 / DTM100</span>
+              <button
+                type="button"
+                id="btn-product-status"
+                class="ui-badge ui-badge--sm sig-header__status"
+                aria-controls="modal-shortcuts"
+                aria-haspopup="dialog"
+                title="Produit non certifié : symbologie inspirée du DTM50, données à dater et à valider avant tout usage réel. Cliquer pour en savoir plus."
+              >
+                Non certifié
+              </button>
             </div>
 
             <div class="sig-header__actions">
@@ -422,6 +432,16 @@
               </div>
             </div>
 
+            <div class="ui-alert ui-alert--warning ui-alert--sm sig-export-alert sig-product-status" role="note">
+              <p class="sig-export-alert__text">
+                <strong>Produit non certifié.</strong> Cette feuille imite le DTM50 sans être validée par
+                une autorité cartographique, et ses écarts au standard sont listés dans le README. Ses
+                données (Plan IGN, RPG, BD HAIE, obstacles du SIA, INSEE) ont chacune leur date, citée
+                dans les sources de la marge : vérifiez-les avant tout usage réel, et n’utilisez pas
+                cette carte seule pour la navigation ou la sécurité.
+              </p>
+            </div>
+
             <div class="sig-export-btn-row">
               <button
                 type="button"
@@ -523,6 +543,16 @@
             <li>Déplacez la carte : la feuille de la coupure DTM qui contient le centre de l’écran se cale automatiquement.</li>
             <li>Fixez la feuille, vérifiez le rendu avec la loupe 1:1, puis exportez en PDF.</li>
           </ol>
+          <div id="help-product-status" class="ui-alert ui-alert--warning ui-alert--sm sig-help-status" role="note">
+            <p class="sig-export-alert__text">
+              <strong>Statut : produit non certifié.</strong> Graticule produit des cartes de type DTM50
+              (symbologie inspirée de la spécification DGIWG), sans validation par une autorité
+              cartographique ni contrôle qualité des données. Les écarts connus au standard sont listés
+              dans le README. Chaque source a sa propre date (citée dans la marge de la feuille) : datez
+              et validez les données avant tout usage réel ; ne vous fiez pas à cette carte seule pour
+              la navigation ou la sécurité.
+            </p>
+          </div>
           <div class="sig-shortcuts-grid">
             <div class="sig-shortcut-row"><kbd>L</kbd><span>Fixer / libérer la feuille</span></div>
             <div class="sig-shortcut-row"><kbd>F</kbd><span>Cadrer la vue sur la feuille</span></div>
