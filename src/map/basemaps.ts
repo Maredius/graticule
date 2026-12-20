@@ -10,6 +10,7 @@ import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
 import { reprojectTileFeatures, type TargetProjection } from './dtm50/tile-projection.ts';
 import { readPlanIgnTile, type PlanIgnArchive } from './dtm50/plan-ign-tiles.ts';
+import { loadVectorTile } from './tile-loader.ts';
 import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
@@ -45,38 +46,10 @@ export function basemapCredits(): string {
 const IGN_ATTRIBUTION_HTML =
   '© <a href="https://www.ign.fr/" target="_blank" rel="noopener">IGN — Géoplateforme</a>';
 
-const VECTOR_TILE_TIMEOUT_MS = 10000;
-const VECTOR_TILE_RETRY_DELAYS_MS = [500, 1500, 3000];
-
 /**
- * Délai d'abandon d'une requête qui ne compte que le temps où la page était disponible. Pendant
- * le dessin des tuiles, la page peut rester occupée plusieurs secondes : une minuterie simple
- * expirait alors avant que la réponse, déjà arrivée, ait pu être lue, et la tuile était jetée
- * puis redemandée (trois fois de suite au premier affichage, mesuré sur app.graticule.fr).
- * Ici, une seconde où la page a pris plus d'une demi-seconde de retard ne compte pas.
- */
-function patientTimeout(ctrl: AbortController, ms: number): () => void {
-  const step = 1000;
-  let waited = 0;
-  let last = performance.now();
-  const timer = window.setInterval(() => {
-    const now = performance.now();
-    if (now - last < step + 500) waited += now - last;
-    last = now;
-    if (waited >= ms) {
-      window.clearInterval(timer);
-      ctrl.abort();
-    }
-  }, step);
-  return () => window.clearInterval(timer);
-}
-
-/**
- * Chargement des tuiles vectorielles avec relances : délai de 10 s par essai (temps où la page
- * était disponible, voir `patientTimeout`), puis nouveaux
- * essais après 0,5, 1,5 et 3 s sur erreur réseau, 429 ou 5xx. Une tuile absente (204, 404)
- * est une tuile vide, pas une erreur. `onRetry` signale chaque relance (l'export y voit une
- * activité et n'abandonne pas l'attente du bloc).
+ * Chargement des tuiles vectorielles : copie du site d'abord, puis service avec délai et
+ * relances, et échec définitif toujours signalé (voir `tile-loader.ts`). `onRetry` signale
+ * chaque relance (l'export y voit une activité et n'abandonne pas l'attente du bloc).
  */
 export function retryingVectorTileLoad(
   format: FeatureFormat<FeatureLike>,
@@ -97,49 +70,27 @@ export function retryingVectorTileLoad(
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
     vt.setLoader((extent, _resolution, projection) => {
-      void (async () => {
-        if (archive) {
-          const [z, x, y] = vt.tileCoord;
-          const buf = await readPlanIgnTile(archive, z, x, y);
-          if (buf) {
-            const features = format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[];
-            await postProcess?.(features, projection, extent);
-            vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
-            return;
+      const [z, x, y] = vt.tileCoord;
+      void loadVectorTile({
+        url,
+        readArchive: archive ? () => readPlanIgnTile(archive, z, x, y) : undefined,
+        deliver: async (buf) => {
+          const features = buf.byteLength
+            ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
+            : [];
+          await postProcess?.(features, projection, extent);
+          vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
+        },
+        fail: () => {
+          if (onFinalFailure) {
+            onFinalFailure();
+            vt.setFeatures([]);
+          } else {
+            vt.onError();
           }
-        }
-        for (let attempt = 0; attempt <= VECTOR_TILE_RETRY_DELAYS_MS.length; attempt++) {
-          const ctrl = new AbortController();
-          const stopTimer = patientTimeout(ctrl, VECTOR_TILE_TIMEOUT_MS);
-          try {
-            const res = await fetch(url, { mode: 'cors', signal: ctrl.signal });
-            if (res.ok || res.status === 204 || res.status === 404) {
-              const buf = res.status === 404 || res.status === 204 ? new ArrayBuffer(0) : await res.arrayBuffer();
-              const features = buf.byteLength
-                ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
-                : [];
-              await postProcess?.(features, projection, extent);
-              vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
-              return;
-            }
-            if (res.status !== 429 && res.status < 500) break;
-          } catch {
-            // Erreur réseau ou délai dépassé : nouvel essai.
-          } finally {
-            stopTimer();
-          }
-          if (attempt < VECTOR_TILE_RETRY_DELAYS_MS.length) {
-            onRetry?.();
-            await new Promise((resolve) => window.setTimeout(resolve, VECTOR_TILE_RETRY_DELAYS_MS[attempt]));
-          }
-        }
-        if (onFinalFailure) {
-          onFinalFailure();
-          vt.setFeatures([]);
-        } else {
-          vt.onError();
-        }
-      })();
+        },
+        onRetry,
+      });
     });
   };
 }

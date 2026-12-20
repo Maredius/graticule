@@ -27,6 +27,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 // ============================================================================
 const btnThemeToggle = document.getElementById('btn-theme-toggle') as HTMLButtonElement | null;
 const btnHelp = document.getElementById('btn-shortcuts-modal') as HTMLButtonElement | null;
+const btnProductStatus = document.getElementById('btn-product-status') as HTMLButtonElement | null;
 const btnCloseHelp = document.getElementById('btn-close-shortcuts-modal') as HTMLButtonElement | null;
 const modalHelp = document.getElementById('modal-shortcuts') as HTMLDialogElement | null;
 
@@ -60,6 +61,14 @@ btnHelp?.addEventListener('click', () => {
   if (modalHelp && !modalHelp.open) {
     modalHelp.showModal();
     syncHelpState();
+  }
+});
+// Badge « Non certifié » : ouvre l'aide, qui détaille le statut du produit.
+btnProductStatus?.addEventListener('click', () => {
+  if (modalHelp && !modalHelp.open) {
+    modalHelp.showModal();
+    syncHelpState();
+    document.getElementById('help-product-status')?.scrollIntoView({ block: 'nearest' });
   }
 });
 btnCloseHelp?.addEventListener('click', () => modalHelp?.close());

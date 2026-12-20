@@ -4,6 +4,8 @@
 
 👉 **[app.graticule.fr](https://app.graticule.fr)**
 
+> **Produit non certifié.** Les feuilles imitent le DTM50 sans validation par une autorité cartographique ni contrôle qualité des données ; les écarts connus au standard sont listés dans [Limites connues](#limites-connues). Chaque source a sa propre date (citée dans la marge de la feuille) : datez et validez les données avant tout usage réel, et ne vous fiez pas à ces cartes seules pour la navigation ou la sécurité. L'interface le rappelle par un badge « Non certifié » dans l'en-tête, au-dessus du bouton d'export et dans l'aide.
+
 L'application ne fait que cela : pas d'outils de dessin, pas d'autre fond de carte, pas de gabarit libre. Elle fonctionne **100 % côté client** (pas de serveur applicatif, pas de compte, aucune clé d'API) ; toutes les données proviennent de services publics français (voir [Sources des données](#sources-des-données)).
 
 ---
@@ -106,7 +108,7 @@ Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme
 
 Les plages déjà lues dans ces fichiers sont gardées dans le navigateur par un service worker (`public/sw.js`), rangées sous l'ETag du fichier : une zone déjà vue se rouvre sans nouveau téléchargement, et un fichier régénéré remplace l'ancien.
 
-Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent.
+Au démarrage, le site lit l'en-tête de chaque fichier. S'il est absent (développement local) ou illisible, cultures et haies sont lues sur le WFS de la Géoplateforme (`RPG.LATEST:parcelles_graphiques`, `HAIES.BOCAGES:haie`), par dalles de 4 km et pages de 5 000 objets : même rendu, chargement plus lent. Chaque requête WFS est bornée à 30 s (lecture de la réponse comprise), avec jusqu'à quatre relances, et les requêtes en cours sont annulées quand la source est vidée.
 
 Les fichiers sont fabriqués par le script [`scripts/agri-tiles.py`](scripts/agri-tiles.py), à relancer quand un nouveau millésime paraît (le RPG une fois par an) :
 
@@ -116,7 +118,7 @@ Les fichiers sont fabriqués par le script [`scripts/agri-tiles.py`](scripts/agr
 
 Exemples : `python3 scripts/agri-tiles.py public/tiles --zones R75` (essai sur une région), ou `--from-files rpg=a.gpkg haies=b.gpkg` à partir de GeoPackage déjà téléchargés (outils requis : `curl`, `7z`, GDAL, tippecanoe). Le dossier `public/tiles/` est ignoré par Git.
 
-Le Plan IGN lui-même peut aussi être servi avec le site, en deux fichiers fabriqués par [`scripts/plan-ign-tiles.py`](scripts/plan-ign-tiles.py) (France métropolitaine avec `--france` : tuiles qui touchent les régions d'ADMIN EXPRESS, niveaux 6 à 14, environ 270 000 tuiles) : `tiles/plan-ign.pmtiles`, les tuiles de l'IGN compressées en gzip (le service les envoie brutes ; environ 40 % de données en moins), et `tiles/plan-ign-bati.pmtiles`, réduit aux couches `bati_surf` et `bati_zone_surf` que la carte lit dans le niveau suivant (environ dix fois moins lourd que les tuiles complètes). Les tuiles ne sont ni décodées ni réencodées : leur contenu reste celui de l'IGN, octet pour octet. La carte lit ces fichiers en premier et passe par data.geopf.fr hors de leur emprise ou de leurs niveaux, ou s'ils manquent. Exemple sur une petite emprise : `python3 scripts/plan-ign-tiles.py public/tiles --bbox 2.0,46.5,2.34,46.75` (paquets `pmtiles` et `shapely`).
+Le Plan IGN lui-même peut aussi être servi avec le site, en deux fichiers fabriqués par [`scripts/plan-ign-tiles.py`](scripts/plan-ign-tiles.py) (France métropolitaine avec `--france` : tuiles qui touchent les régions d'ADMIN EXPRESS, niveaux 6 à 14, environ 270 000 tuiles) : `tiles/plan-ign.pmtiles`, les tuiles de l'IGN compressées en gzip (le service les envoie brutes ; environ 40 % de données en moins), et `tiles/plan-ign-bati.pmtiles`, réduit aux couches `bati_surf` et `bati_zone_surf` que la carte lit dans le niveau suivant (environ dix fois moins lourd que les tuiles complètes). Les tuiles ne sont ni décodées ni réencodées : leur contenu reste celui de l'IGN, octet pour octet. La carte lit ces fichiers en premier et passe par data.geopf.fr hors de leur emprise ou de leurs niveaux, ou s'ils manquent. Exemple sur une petite emprise : `python3 scripts/plan-ign-tiles.py public/tiles --bbox 2.0,46.5,2.34,46.75` (paquets `pmtiles` et `shapely`). Une tuile de ces fichiers illisible (lecture, décodage ou traitement en échec) est relue sur data.geopf.fr ; sur le service, chaque essai est borné à 10 s, avec trois relances, et une tuile définitivement en échec est toujours signalée comme telle (elle ne reste jamais « en chargement »).
 
 Obstacles verticaux (§ 2.2.2 : ouvrages de 46 m ou plus) : les points du Plan IGN n'ont pas de hauteur ; la liste des obstacles à la navigation aérienne du SIA (AIP France, ENR 5.4 : plus de 50 m hors agglomération, 100 m en agglomération, hors zones de dégagement des aérodromes) fournit position, nature, hauteur et altitude du sommet. Chaque obstacle prend le symbole du catalogue (éolienne P00300, obstacle vertical P00008 pour les autres : le symbole « pylône » P00292 est réservé aux pylônes des lignes électriques, et ceux du SIA sont surtout des pylônes de télécommunication), écrit en bleu 072 avec son nom, l'altitude de son sommet et sa hauteur entre parenthèses, en mètres. Les obstacles sont représentés jusqu'au 1:250 000 et écrits jusqu'au 1:110 000. Des obstacles à moins de 5 mm l'un de l'autre sur la carte forment un symbole multiple (P00301, P00101) placé sur le plus haut ; des obstacles de même nature à moins de 10 mm partagent une écriture au pluriel. Un point du Plan IGN qui correspond à un obstacle du SIA (à moins de 120 m, éolienne avec éolienne) n'est pas dessiné : pas de doublon. Le SIA publie un nouveau fichier à chaque cycle AIRAC (28 jours, un jeudi). Le fichier `public/dtm50/obstacles-sia.json` du dépôt se régénère à la main avec `python3 scripts/sia-obstacles.py ObstaclesDataZone1MFRANCE_AAAAMMJJ.xlsx` (fichier téléchargé depuis la page ENR 5.4 de l'eAIP) ou `python3 scripts/sia-obstacles.py --fetch`. La date du cycle est citée dans les sources de la carte, comme l'exige la licence du SIA.
 
@@ -255,9 +257,10 @@ npm install      # installe les dépendances
 npm run dev      # serveur de développement Vite
 npm run build    # vérifie les types (tsc) puis génère dist/
 npm run preview  # sert le build de production
+npm test         # tests du chargement des tuiles et du WFS (node:test, sans dépendance)
 ```
 
-`npm run build` est la seule vérification automatique du projet : il n'y a ni tests automatisés ni linter séparé.
+`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build et tests, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi.
 
 Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA) demandent Python 3.
 
@@ -278,6 +281,8 @@ src/
 ├── theme.css · icons.css · style.css
 ├── map/
 │   ├── basemaps.ts               Fond DTM50 (tuiles Plan IGN), attributions
+│   ├── tile-loader.ts            Chargement d'une tuile : copie du site, relances, repli, échec
+│   ├── fetch-timeout.ts          Délais et annulation des requêtes (tuiles, WFS)
 │   ├── dtm50/                    Symbologie DTM50
 │   │   ├── palette.ts            Couleurs, unités papier (mm, pt), facteur des symboles selon l'échelle
 │   │   ├── pictos.ts             Motifs (annexe I) et pictogrammes (annexe H)
@@ -315,6 +320,7 @@ src/
     └── pdf-types.ts              Contrat de données thread principal ↔ worker
 
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
+tests/                            Tests du chargement des tuiles et du WFS (npm test)
 public/sw.js                      Cache local des tuiles PMTiles (service worker)
 scripts/                          Obstacles du SIA, populations INSEE, limites ADMIN EXPRESS, tuiles RPG / BD HAIE / HTA / Plan IGN
 ```
