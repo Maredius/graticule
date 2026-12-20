@@ -18,9 +18,13 @@ const CONDENSED_MEDIUM = 'GratCondensedMedium';
 const CONDENSED_LIGHT = 'GratCondensedLight';
 type FontFiles = Partial<Record<'normal' | 'medium' | 'bold' | 'italic' | 'bolditalic' | 'light' | 'lightitalic' | 'mediumitalic', string>>;
 
-/** Incorpore la police étroite de l'habillage ; renvoie vrai si elle est utilisable. */
-function registerCondensed(doc: jsPDF, fonts: FontFiles | null): boolean {
+/**
+ * Incorpore la police étroite de l'habillage ; renvoie vrai si elle est utilisable. Sans effet si
+ * elle l'est déjà (le fond vectoriel l'enregistre avant l'habillage).
+ */
+export function registerCondensed(doc: jsPDF, fonts: FontFiles | null): boolean {
   if (!fonts) return false;
+  if ((doc.getFontList() as Record<string, string[]>)[CONDENSED]?.includes('bolditalic')) return true;
   try {
     for (const style of ['normal', 'bold', 'italic', 'bolditalic'] as const) {
       const file = `GratCondensed-${style}.ttf`;
