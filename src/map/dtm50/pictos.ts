@@ -776,6 +776,34 @@ export const PICTOS = {
       c.fillRect(0.3, 1.6, 0.5, 0.5);
     },
   },
+  /** P00005 camping : tente, deux traits de 2 mm à 45° l'un de l'autre (0,15 mm), origine au centre. */
+  tent: {
+    w: 1.7,
+    h: 2.0,
+    anchor: [0.85, 1.0],
+    draw: (c) => {
+      const dx = 2 * Math.sin(Math.PI / 8);
+      const dy = 2 * Math.cos(Math.PI / 8);
+      poly(c, [[0.85 - dx, 0.07 + dy], [0.85, 0.07], [0.85 + dx, 0.07 + dy]], K, 0.15, false);
+    },
+  },
+  /**
+   * P00108 bâtiment fortifié : carré ouvert de 0,8 mm (trait 0,1 mm), un trait de 0,5 mm en
+   * diagonale vers l'extérieur à chaque coin (135° avec les côtés) ; 1,5 × 1,5 mm.
+   */
+  fortified: {
+    w: 1.6,
+    h: 1.6,
+    anchor: [0.8, 0.8],
+    draw: (c) => {
+      poly(c, [[0.4, 0.4], [1.2, 0.4], [1.2, 1.2], [0.4, 1.2]], K, 0.1, true);
+      const d = 0.5 / Math.SQRT2;
+      seg(c, 0.4, 0.4, 0.4 - d, 0.4 - d, K, 0.1);
+      seg(c, 1.2, 0.4, 1.2 + d, 0.4 - d, K, 0.1);
+      seg(c, 1.2, 1.2, 1.2 + d, 1.2 + d, K, 0.1);
+      seg(c, 0.4, 1.2, 0.4 - d, 1.2 + d, K, 0.1);
+    },
+  },
   /** P00253 croix de cimetière : 1,1 × 2 mm, traits de 0,25 mm. */
   cemeteryCross: {
     w: 1.1,

@@ -1594,6 +1594,23 @@ const DTM50_LEGEND: LegendSection[] = [
         ),
       },
       { label: 'Serre', en: 'Greenhouse', maxScale: 150_000, draw: legendPattern('greenhouse', DTM50.green42, { color: DTM50.black, lw: 0.1 }) },
+      {
+        // Swimming Pool (PO_1177 : L00007, A00007) ; Park (PO_7085 : L00368, A00101).
+        label: 'Piscine ; parc',
+        en: 'Swimming pool; Park',
+        maxScale: 60_000,
+        draw: legendSplit(
+          legendArea(DTM50.cyan31, { color: DTM50.black, lw: 0.1 }),
+          legendArea(DTM50.green12, { color: DTM50.green362, lw: 0.15, dash: [1.0, 0.5] }),
+        ),
+      },
+      {
+        // Camp Site (P00005), Fortification (P00108), Racetrack (PO_1167 : L00013).
+        label: 'Camping, fortification ; hippodrome',
+        en: 'Campsite, Fortification; Racetrack',
+        maxScale: 60_000,
+        draw: legendSplit(legendPictos('tent', 'fortified'), (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.4, DTM50.black)),
+      },
     ],
   },
   {
