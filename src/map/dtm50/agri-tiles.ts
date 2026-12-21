@@ -32,7 +32,7 @@ const ATTRIBUTION: Record<AgriTileset, string> = {
   rpg: '© IGN — Registre parcellaire graphique (RPG), ASP',
   haies: '© IGN — BD HAIE',
   hta: '© Agence ORE, Enedis — réseau aérien HTA',
-  bdtopo: '© IGN — BD TOPO',
+  bdtopo: "© IGN — BD TOPO ; stations-service : ministère de l'Économie (prix des carburants)",
 };
 
 function tilesetUrl(name: AgriTileset): string {
