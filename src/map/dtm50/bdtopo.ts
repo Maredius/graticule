@@ -77,7 +77,10 @@ export type Kind =
   | 'aerialFarm'
   | 'tomb'
   | 'slipway'
-  | 'slipwayLine';
+  | 'slipwayLine'
+  | 'ditch'
+  | 'ditchDry'
+  | 'depot';
 
 interface Query {
   typeName: string;
@@ -133,6 +136,15 @@ const TRANSPORT_DETAIL_KIND: Record<string, Kind> = {
   'Station service': 'fuelStation',
 };
 
+/**
+ * Fossé (Ditch BH030) : tronçon hydrographique `fosse` à l'air libre, hors conduites ; pérenne
+ * (PO_1488, aussi faute d'information) ou intermittent / à sec (PO_1487).
+ */
+export function ditchKind(persistance: unknown, position: unknown): Kind | null {
+  if (Number(position) < 0) return null;
+  return persistance === 'Intermittent' || persistance === 'Sec' ? 'ditchDry' : 'ditch';
+}
+
 const QUERIES: Query[] = [
   {
     typeName: 'BDTOPO_V3:aerodrome',
@@ -184,6 +196,22 @@ const QUERIES: Query[] = [
     cqlFilter: "nature_detaillee='Cale'",
     label: 'Cales de mise à l’eau (lignes)',
     kind: () => 'slipwayLine',
+  },
+  {
+    typeName: 'BDTOPO_V3:troncon_hydrographique',
+    propertyNames: ['persistance', 'position_par_rapport_au_sol', 'geometrie'],
+    cqlFilter: "fosse=true AND nature NOT IN ('Conduit forcé','Conduit buse')",
+    label: 'Fossés',
+    kind: (f) => ditchKind(f.get('persistance'), f.get('position_par_rapport_au_sol')),
+  },
+  {
+    // Storage Depot (AM010, PO_1242) : rien n'est dessiné ici, la zone d'activité du Plan IGN
+    // qui le recouvre est écrite « dépôt » (voir `bdtopo-overlay.ts`).
+    typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet',
+    propertyNames: ['nature', 'nature_detaillee', 'geometrie'],
+    cqlFilter: "nature='Divers industriel' AND nature_detaillee IN ('Entrepôt','Dépôt d''hydrocarbures')",
+    label: 'Dépôts',
+    kind: () => 'depot',
   },
 ];
 
@@ -266,6 +294,14 @@ function labelAtInterior(ctx: Parameters<typeof descriptiveLabel>[0], text: stri
   return st;
 }
 
+/**
+ * Fossé : trait L00108 (cyan 0,1 mm) s'il est pérenne (PO_1488), tireté L00246 (cyan 0,1 mm,
+ * 2,0 / 0,5 mm) s'il est intermittent ou à sec (PO_1487). Pas d'écriture (« n/a »).
+ */
+function ditchStyles(ctx: Parameters<typeof line>[0], kind: 'ditch' | 'ditchDry'): Style[] {
+  return [line(ctx, DTM50.cyan, 0.1, 1, kind === 'ditchDry' ? [2.0, 0.5] : undefined)];
+}
+
 /** Fonction de style des objets BD TOPO. */
 export function createBdtopoStyleFunction(
   options: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
@@ -284,6 +320,7 @@ export function createBdtopoStyleFunction(
     }
     if (s > 60_000) {
       if (kind === 'cave' && s <= 75_000) return [picto(ctx, 'cave', 2)];
+    if (kind === 'ditch' || kind === 'ditchDry') return ditchStyles(ctx, kind);
       if (kind === 'penstock' || kind === 'penstockBuried') {
         return s <= 110_000 ? [line(ctx, DTM50.cyan, 0.3, 1, kind === 'penstockBuried' ? [1.0, 0.5] : undefined)] : null;
       }
@@ -307,6 +344,7 @@ export function createBdtopoStyleFunction(
       return out;
     }
     if (kind === 'cave') return s <= 75_000 ? [picto(ctx, 'cave', 2)] : null;
+    if (kind === 'ditch' || kind === 'ditchDry') return ditchStyles(ctx, kind);
     return null;
   };
   return (feature, resolution) => {

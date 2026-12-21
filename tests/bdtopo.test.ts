@@ -97,3 +97,16 @@ test('tombeaux (AL036, PO_0235) : P00271 et « tombeau », sans crématoriums ni
     delete g.document;
   }
 });
+
+test('fossé : trait cyan 0,1 mm (PO_1488), tireté 2,0 / 0,5 mm s’il est intermittent (PO_1487), sans écriture', () => {
+  const fn = createBdtopoStyleFunction({ pixelRatio: () => 1, scaleDenominator: () => 50_000 });
+  const ditch = (kind: string) => new RenderFeature('LineString', [0, 0, 500, 0], [4], 2, { [KIND]: kind }, undefined);
+  const perennial = fn(ditch('ditch'), 1) as Style[];
+  const dry = fn(ditch('ditchDry'), 1) as Style[];
+  assert.equal(perennial.length, 1);
+  assert.equal(perennial[0].getStroke()?.getLineDash(), null);
+  assert.equal(dry[0].getStroke()?.getLineDash()?.length, 2);
+  assert.deepEqual(texts(dry), []);
+  // Dépôts : rien de dessiné par cette couche (la zone du Plan IGN est écrite).
+  assert.equal(fn(square({ [KIND]: 'depot' }), 1), undefined);
+});

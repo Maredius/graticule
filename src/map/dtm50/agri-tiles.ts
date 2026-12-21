@@ -152,3 +152,22 @@ export function createAgriTileSource(name: AgriTileset, options: AgriTileSourceO
   }
   return source;
 }
+
+/**
+ * Objets d'une tuile d'un fichier, décodés dans la projection des tuiles (Web Mercator), pour
+ * les traitements qui croisent deux sources au chargement (voir `bdtopo-overlay.ts`). Tableau
+ * vide si le fichier n'est pas servi, si la tuile est vide ou en échec.
+ */
+export async function readAgriTileFeatures(name: AgriTileset, z: number, x: number, y: number): Promise<FeatureLike[]> {
+  if (!(await probeAgriTiles(name))) return [];
+  try {
+    const result = await archive(name).getZxy(z, x, y);
+    if (!result?.data) return [];
+    const half = 20_037_508.342789244;
+    const size = (2 * half) / 2 ** z;
+    const extent = [-half + x * size, half - (y + 1) * size, -half + (x + 1) * size, half - y * size];
+    return new MVT({ layers: [LAYER_NAME[name]] }).readFeatures(result.data, { extent, featureProjection: 'EPSG:3857' }) as FeatureLike[];
+  } catch {
+    return [];
+  }
+}

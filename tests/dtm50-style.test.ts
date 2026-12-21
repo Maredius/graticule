@@ -163,3 +163,10 @@ test('cimetière israélite ou musulman d’après son nom (PO_0211 P00255, PO_0
   assert.equal(cem.get(CEMETERY_RELIGION), 'jewish');
   assert.equal(far.get(CEMETERY_RELIGION), undefined);
 });
+
+test('zone « Divers industriel » reconnue dépôt par la BD TOPO : « dépôt » (PO_1242)', () => {
+  const depot = zone('Divers industriel');
+  depot.getProperties().dtm50_depot = true;
+  assert.deepEqual(texts(styled(depot)), ['dépôt']);
+  assert.deepEqual(texts(styled(zone('Divers industriel'))), ['site industriel']);
+});
