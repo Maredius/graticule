@@ -187,3 +187,14 @@ test('noms de hameaux et de fermes : espacés, les villages et les gros hameaux 
   assert.equal(petit.get(LOCALITY_THINNED), true);
   assert.equal(ferme.get(LOCALITY_THINNED), true);
 });
+
+test('noms de hameaux : un hameau qui a sa zone bâtie passe avant un hameau sans zone', () => {
+  const loc = (texte: string, y: number) => point({ layer: 'toponyme_localite_ponc', txt_typo: 'TYPO_A_7', texte }, 7000, y);
+  const sansZone = loc('Puy Maury', Y0 + 600 * M); // plus au nord : retenu d'abord sans la zone
+  const avecZone = loc('la Verrière', Y0);
+  // Zone bâtie du niveau détaillé seulement (absente de la tuile principale).
+  const zone = square({ layer: 'bati_zone_surf' }, 7000, Y0, 100 * M);
+  thinLocalityNames([sansZone, avecZone], [zone]);
+  assert.equal(avecZone.get(LOCALITY_THINNED), undefined);
+  assert.equal(sansZone.get(LOCALITY_THINNED), true);
+});

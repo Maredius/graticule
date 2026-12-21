@@ -174,6 +174,7 @@ export function placeLocalityLabels(
   tileExtent: number[],
   sizeOf: LabelSize,
   buildings: number[][] = [],
+  detailedZones: FeatureLike[] = [],
 ): void {
   const labels: { index: number; rf: RenderFeature; x: number; y: number }[] = [];
   features.forEach((f, index) => {
@@ -183,7 +184,8 @@ export function placeLocalityLabels(
     labels.push({ index, rf, x: flat[0], y: flat[1] });
   });
   if (!labels.length) return;
-  const zones = polygonsOf(features, 'bati_zone_surf').map((p) => p.zone);
+  // Zones de la tuile et zones du niveau détaillé (seules à porter les petits hameaux).
+  const zones = [...polygonsOf(features, 'bati_zone_surf'), ...polygonsOf(detailedZones, 'bati_zone_surf')].map((p) => p.zone);
   // Bâtiments : chacun rattaché au lieu habité le plus proche dans le rayon.
   const radius = HAMLET_RADIUS_M / groundPerUnit((tileExtent[1] + tileExtent[3]) / 2);
   const groups = new Map<number, number[]>();
@@ -295,10 +297,12 @@ export function thinSpotHeights(features: FeatureLike[]): void {
 /**
  * Noms des hameaux et des fermes (`toponyme_localite_ponc`) : un nom est écarté s'il est à moins
  * de `LOCALITY_SPACING_MM` d'un nom de lieu plus important ou déjà retenu dans la tuile. Les
- * villes et villages servent de points fixes ; les hameaux de plus forte classe IGN, puis les
- * plus au nord-ouest (ordre stable), sont retenus d'abord.
+ * villes et villages servent de points fixes. Viennent ensuite les lieux qui ont une zone bâtie
+ * (`zones` : celles du niveau détaillé, seules à porter les petits hameaux), puis les autres ;
+ * dans chaque groupe, la plus forte classe IGN d'abord, puis les plus au nord-ouest.
  */
-export function thinLocalityNames(features: FeatureLike[]): void {
+export function thinLocalityNames(features: FeatureLike[], detailedZones: FeatureLike[] = []): void {
+  const zones = [...polygonsOf(features, 'bati_zone_surf'), ...polygonsOf(detailedZones, 'bati_zone_surf')].map((p) => p.zone);
   const names: { rf: RenderFeature; order: number; spacing: number; x: number; y: number }[] = [];
   for (const f of features) {
     const rf = f as RenderFeature;
@@ -306,7 +310,9 @@ export function thinLocalityNames(features: FeatureLike[]): void {
     const flat = rf.getFlatCoordinates();
     if (flat.length < 2) continue;
     const typo = String(rf.get('txt_typo') ?? '');
-    names.push({ rf, order: LOCALITY_ORDER[typo] ?? 0, spacing: LOCALITY_SPACING_MM[typo] ?? 0, x: flat[0], y: flat[1] });
+    const cls = LOCALITY_ORDER[typo] ?? 0;
+    const built = cls > 0 && zones.some((z) => zoneContains(z, flat[0], flat[1]));
+    names.push({ rf, order: cls === 0 ? 0 : built ? cls : cls + 10, spacing: LOCALITY_SPACING_MM[typo] ?? 0, x: flat[0], y: flat[1] });
   }
   names.sort((a, b) => a.order - b.order || b.y - a.y || a.x - b.x);
   const kept: { x: number; y: number }[] = [];
