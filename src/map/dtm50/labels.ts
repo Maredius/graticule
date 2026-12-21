@@ -123,15 +123,34 @@ export type LabelSize = (feature: RenderFeature) => { size: number; upper?: bool
 
 /** Rayon autour du point d'un lieu habité dans lequel ses bâtiments sont cherchés (m au sol). */
 const HAMLET_RADIUS_M = 250;
-/** Distance maximale entre le centre du bourg et un nom posé au bord de sa zone (mm). */
-const TOWN_LABEL_MAX_SHIFT_MM = 12;
+/** Centre de gravité d'un anneau (coordonnées à plat `flat[0..end]`), ou `null` s'il est plat. */
+function ringCentroid(flat: number[], end: number): [number, number] | null {
+  // Coordonnées ramenées au premier sommet, pour la précision.
+  const ox = flat[0];
+  const oy = flat[1];
+  let a = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i + 3 < end; i += 2) {
+    const x0 = flat[i] - ox;
+    const y0 = flat[i + 1] - oy;
+    const x1 = flat[i + 2] - ox;
+    const y1 = flat[i + 3] - oy;
+    const cross = x0 * y1 - x1 * y0;
+    a += cross;
+    cx += (x0 + x1) * cross;
+    cy += (y0 + y1) * cross;
+  }
+  return a === 0 ? null : [ox + cx / (3 * a), oy + cy / (3 * a)];
+}
 
 /**
  * Noms des lieux habités (`toponyme_localite_ponc`), catalogue § 3.6.2 et figure 21.
  *
  * - Le point de l'IGN est dans une zone bâtie : le nom y reste, centré, s'il y tient ; sinon il
  *   va à la place la plus proche (8 mm au plus) où il tient en entier dans la zone ; à défaut, il
- *   est posé au bord de la zone, en partant du centre vers le nord-est (en haut à droite).
+ *   est écrit en haut à droite du centre de la zone, en partie sur elle (choix du projet : la
+ *   figure 21 le met à côté du bourg).
  * - Sinon, le lieu est figuré par des bâtiments : le nom est posé en haut à droite du groupe des
  *   bâtiments les plus proches (dans un rayon de 250 m), et non sur eux. Sans bâtiment connu,
  *   en haut à droite du point.
@@ -221,16 +240,18 @@ export function placeLocalityLabels(
         features[l.index] = movedPoint(l.rf, l.x + spot[0], l.y + spot[1]);
         return;
       }
-      const step = (0.5 * mmToUnits) / Math.SQRT2;
-      for (let d = step; d * Math.SQRT2 <= TOWN_LABEL_MAX_SHIFT_MM * mmToUnits; d += step) {
-        const px = l.x + d;
-        const py = l.y + d;
-        if (!inside(tileExtent, px, py)) return;
-        if (!zoneContains(zone, px, py)) {
-          features[l.index] = movedPoint(l.rf, px, py, 'ne');
-          return;
-        }
-      }
+      // À défaut, en haut à droite du centre de la zone bâtie (choix du projet). Le centre
+      // d'une zone coupée par le bord de la tuile, ou hors d'une zone en croissant, est remplacé
+      // par le point de l'IGN.
+      const c = ringCentroid(zone.flat, zone.endss[0]?.[0] ?? zone.flat.length);
+      const whole =
+        zone.extent[0] >= tileExtent[0] &&
+        zone.extent[1] >= tileExtent[1] &&
+        zone.extent[2] <= tileExtent[2] &&
+        zone.extent[3] <= tileExtent[3];
+      const [cx, cy] = c && whole && zoneContains(zone, c[0], c[1]) ? c : [l.x, l.y];
+      const [px, py] = clampToTile(cx, cy);
+      features[l.index] = movedPoint(l.rf, px, py, 'ne');
       return;
     }
     const g = groups.get(i);
