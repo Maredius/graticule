@@ -97,6 +97,53 @@ export function annotateBuildings(features: FeatureLike[]): void {
   }
 }
 
+/** Attribut posé sur un cimetière dont le nom dit la religion : `jewish` ou `islamic`. */
+export const CEMETERY_RELIGION = 'dtm50_religion';
+
+/**
+ * Cimetières que leur nom dans la BD TOPO (`cimetiere.toponyme`) dit israélites, juifs ou
+ * musulmans : la BD TOPO et le Plan IGN n'ont pas d'attribut de religion (relevé du 21/12/2026).
+ * Les autres gardent la croix (PO_0209), choix du projet.
+ */
+export const NAMED_CEMETERIES: { lon: number; lat: number; religion: 'jewish' | 'islamic'; name: string }[] = [
+  { lon: 7.13039, lat: 49.13296, religion: 'jewish', name: 'Cimetière Juif de Frauenberg' },
+  { lon: 7.75405, lat: 48.54359, religion: 'islamic', name: 'Cimetière Musulman Public (Strasbourg)' },
+  { lon: -1.25421, lat: 43.42844, religion: 'jewish', name: 'Ancien Cimetière Juif (Peyrehorade)' },
+  { lon: 5.05959, lat: 44.06293, religion: 'jewish', name: 'Cimetière Juif de Carpentras' },
+  { lon: 2.37329, lat: 48.88663, religion: 'jewish', name: 'Cimetière Israélite de la Villette' },
+  { lon: 2.43344, lat: 48.90093, religion: 'islamic', name: 'Cimetière Musulman de Bobigny' },
+  { lon: 7.25991, lat: 48.76085, religion: 'jewish', name: 'Cimetière Israélite' },
+  { lon: 7.45439, lat: 48.2751, religion: 'jewish', name: 'Cimetière Israélite' },
+  { lon: 7.43246, lat: 48.50105, religion: 'jewish', name: 'Cimetière Israélite' },
+  { lon: 7.65556, lat: 48.41381, religion: 'jewish', name: 'Cimetière Israélite' },
+  { lon: 7.24043, lat: 47.62873, religion: 'jewish', name: 'Cimetière Juif' },
+  { lon: 7.28381, lat: 47.65144, religion: 'jewish', name: 'Cimetière Juif' },
+  { lon: 7.19629, lat: 47.88288, religion: 'jewish', name: 'Cimetière Israélite de Jungholtz' },
+];
+
+const NAMED_CEMETERIES_3857 = NAMED_CEMETERIES.map((c) => ({
+  x: (c.lon * Math.PI * EARTH_RADIUS) / 180,
+  y: EARTH_RADIUS * Math.log(Math.tan(Math.PI / 4 + (c.lat * Math.PI) / 360)),
+  religion: c.religion,
+}));
+
+/** Distance (m au sol) en deçà de laquelle le centre relevé désigne l'emprise du cimetière. */
+const NAMED_CEMETERY_SLACK_M = 100;
+
+/** Annote les cimetières d'une tuile (coordonnées Web Mercator) dont le nom dit la religion. */
+export function annotateCemeteries(features: FeatureLike[]): void {
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    if (rf.get('layer') !== 'bati_surf') continue;
+    const symbo = String(rf.get('symbo') ?? '');
+    if (!symbo.startsWith('CIMETIERE')) continue;
+    const e = rf.getExtent();
+    const pad = NAMED_CEMETERY_SLACK_M / mercatorScale((e[1] + e[3]) / 2);
+    const hit = NAMED_CEMETERIES_3857.find((c) => c.x >= e[0] - pad && c.x <= e[2] + pad && c.y >= e[1] - pad && c.y <= e[3] + pad);
+    if (hit) rf.getProperties()[CEMETERY_RELIGION] = hit.religion;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Rues des zones bâties (§ 2.1.1.1)
 // ---------------------------------------------------------------------------------------------

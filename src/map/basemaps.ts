@@ -23,7 +23,7 @@ import {
 import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
-import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
+import { annotateBridges, annotateBuildings, annotateCemeteries, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
@@ -346,6 +346,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     postProcess: async (features, projection, extent, tileCoord) => {
       annotateBridges(features);
       annotateStreets(features);
+      annotateCemeteries(features);
       thinSpotHeights(features);
       placeWaterNames(features, extent, waterNameSize);
       // Noms des hameaux posés à côté de leurs bâtiments : ceux du niveau détaillé (les tuiles
@@ -374,6 +375,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     shared: true,
     postProcess: async (features, projection) => {
       annotateBuildings(features);
+      annotateCemeteries(features);
       await loadSiaObstacles();
       markSiaDuplicates(features, projection);
     },

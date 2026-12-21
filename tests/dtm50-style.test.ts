@@ -140,3 +140,26 @@ test('amphithéâtre (AK164, PO_2671) : contour noir de 0,2 mm sans aplat, « am
   assert.ok(!styles.some((st) => st.getFill()));
   assert.deepEqual(texts(styles), ['amphithéâtre']);
 });
+
+test('lieux de culte (AL013) : croix, croissant ou « T » sur le bord nord, ou en point sur carré', async () => {
+  const { WORSHIP_SYMBOLS, northEdgePoint } = await import('../src/map/dtm50/style.ts');
+  assert.deepEqual(WORSHIP_SYMBOLS.EGLISE_SURF, { edge: 'churchCross', point: 'church' });
+  assert.deepEqual(WORSHIP_SYMBOLS.MOSQUEE_SURF, { edge: 'mosqueCrescent', point: 'mosque' });
+  assert.deepEqual(WORSHIP_SYMBOLS.SYNAGOGUE_SURF, { edge: 'synagogueT', point: 'synagogue' });
+  assert.equal(WORSHIP_SYMBOLS.AUTRE_CULTE_SURF, undefined);
+  // Trapèze : le côté nord (y = 40) a son milieu en (15, 40).
+  const f = new RenderFeature('Polygon', [0, 0, 40, 0, 30, 40, 0, 40, 0, 0], [10], 2, {}, undefined);
+  assert.deepEqual(northEdgePoint(f)?.getCoordinates(), [15, 40]);
+});
+
+test('cimetière israélite ou musulman d’après son nom (PO_0211 P00255, PO_0210 P00254)', async () => {
+  const { annotateCemeteries, CEMETERY_RELIGION } = await import('../src/map/dtm50/buildings.ts');
+  // Carpentras, en Web Mercator : carré de 100 m autour du centre relevé.
+  const x = (5.05959 * Math.PI * 6378137) / 180;
+  const y = 6378137 * Math.log(Math.tan(Math.PI / 4 + (44.06293 * Math.PI) / 360));
+  const cem = new RenderFeature('Polygon', [x - 70, y - 70, x + 70, y - 70, x + 70, y + 70, x - 70, y + 70, x - 70, y - 70], [10], 2, { layer: 'bati_surf', symbo: 'CIMETIERE' }, undefined);
+  const far = new RenderFeature('Polygon', [0, 0, 100, 0, 100, 100, 0, 100, 0, 0], [10], 2, { layer: 'bati_surf', symbo: 'CIMETIERE' }, undefined);
+  annotateCemeteries([cem, far]);
+  assert.equal(cem.get(CEMETERY_RELIGION), 'jewish');
+  assert.equal(far.get(CEMETERY_RELIGION), undefined);
+});
