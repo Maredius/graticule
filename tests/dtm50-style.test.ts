@@ -140,3 +140,14 @@ test('amphithéâtre (AK164, PO_2671) : contour noir de 0,2 mm sans aplat, « am
   assert.ok(!styles.some((st) => st.getFill()));
   assert.deepEqual(texts(styles), ['amphithéâtre']);
 });
+
+test('lieux de culte (AL013) : croix, croissant ou « T » sur le bord nord, ou en point sur carré', async () => {
+  const { WORSHIP_SYMBOLS, northEdgePoint } = await import('../src/map/dtm50/style.ts');
+  assert.deepEqual(WORSHIP_SYMBOLS.EGLISE_SURF, { edge: 'churchCross', point: 'church' });
+  assert.deepEqual(WORSHIP_SYMBOLS.MOSQUEE_SURF, { edge: 'mosqueCrescent', point: 'mosque' });
+  assert.deepEqual(WORSHIP_SYMBOLS.SYNAGOGUE_SURF, { edge: 'synagogueT', point: 'synagogue' });
+  assert.equal(WORSHIP_SYMBOLS.AUTRE_CULTE_SURF, undefined);
+  // Trapèze : le côté nord (y = 40) a son milieu en (15, 40).
+  const f = new RenderFeature('Polygon', [0, 0, 40, 0, 30, 40, 0, 40, 0, 0], [10], 2, {}, undefined);
+  assert.deepEqual(northEdgePoint(f)?.getCoordinates(), [15, 40]);
+});

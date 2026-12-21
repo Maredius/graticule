@@ -1499,7 +1499,13 @@ const DTM50_LEGEND: LegendSection[] = [
     en: 'CULTURAL FEATURES',
     fr: 'ÉLÉMENTS CULTURELS',
     items: [
-      { label: 'Église ; cimetière', en: 'Church; Cemetery', maxScale: 75_000, draw: legendPictos('church', 'cemeteryCross') },
+      {
+        // P00075, P00076, P00077 (lieux de culte en point) ; P00253 (cimetière, PO_0209).
+        label: 'Église, mosquée, synagogue ; cimetière',
+        en: 'Church, Mosque, Synagogue; Cemetery',
+        maxScale: 75_000,
+        draw: legendPictos('church', 'mosque', 'synagogue', 'cemeteryCross'),
+      },
       { label: 'Tour ; château d’eau ; antenne', en: 'Tower; Water tower; Communication', draw: legendPictos('tower', 'waterTower', 'commTower') },
       { label: 'Moulin ; éolienne', en: 'Windmill; Wind turbine', draw: legendPictos('windmill', 'windTurbine') },
       { label: 'Poste électrique ; réservoir', en: 'Power substation; Storage tank', draw: legendPictos('substation', 'tank') },

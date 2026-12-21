@@ -183,6 +183,17 @@ const C = DTM50.cyan;
 const B072 = DTM50.blue072;
 const WHITE = DTM50.paper;
 
+/** Croissant (demi-couronne de 0,9 / 0,5 mm ouverte vers le haut) et hampe de 0,2 mm jusqu'à `foot`. */
+function crescentStaff(ctx: Ctx, foot: number): void {
+  ctx.fillStyle = K;
+  ctx.beginPath();
+  ctx.arc(0.45, 0, 0.45, 0, Math.PI);
+  ctx.arc(0.45, 0, 0.25, Math.PI, 0, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(0.35, 0.4, 0.2, foot - 0.4);
+}
+
 function circle(ctx: Ctx, x: number, y: number, r: number, fill?: string, stroke?: string, lw = 0.1): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -324,6 +335,60 @@ export const PICTOS = {
       c.fillRect(0.15, 1.1, 0.5, 0.5);
       c.fillRect(0.3, 0, 0.2, 1.1);
       c.fillRect(0, 0.25, 0.8, 0.2);
+    },
+  },
+  /** P00013 croix sur bâtiment chrétien : 0,8 × 1,1 mm, traits de 0,2 mm (origine : pied de la hampe). */
+  churchCross: {
+    w: 0.8,
+    h: 1.1,
+    anchor: [0.4, 1.1],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.fillRect(0.3, 0, 0.2, 1.1);
+      c.fillRect(0, 0.25, 0.8, 0.2);
+    },
+  },
+  /**
+   * P00014 croissant sur bâtiment musulman : demi-cercle de 0,9 mm (intérieur 0,5 mm) ouvert vers
+   * le haut, centré sur la hampe, hampe de 0,65 mm ; 0,9 × 1,1 mm (origine : pied de la hampe).
+   */
+  mosqueCrescent: {
+    w: 0.9,
+    h: 1.1,
+    anchor: [0.45, 1.1],
+    draw: (c) => crescentStaff(c, 1.1),
+  },
+  /** P00076 bâtiment musulman : croissant P00014 sur carré plein de 0,5 mm (origine : centre du carré). */
+  mosque: {
+    w: 0.9,
+    h: 1.6,
+    anchor: [0.45, 1.35],
+    draw: (c) => {
+      crescentStaff(c, 1.1);
+      c.fillRect(0.2, 1.1, 0.5, 0.5);
+    },
+  },
+  /** P00017 « T » sur bâtiment juif : barre de 0,8 × 0,2 mm, hampe de 0,9 mm (origine : pied de la hampe). */
+  synagogueT: {
+    w: 0.8,
+    h: 1.1,
+    anchor: [0.4, 1.1],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.fillRect(0, 0, 0.8, 0.2);
+      c.fillRect(0.3, 0.2, 0.2, 0.9);
+    },
+  },
+  /** P00077 bâtiment juif : « T » P00017 sur carré plein de 0,5 mm (origine : centre du carré). */
+  synagogue: {
+    w: 0.8,
+    h: 1.6,
+    anchor: [0.4, 1.35],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.fillRect(0, 0, 0.8, 0.2);
+      c.fillRect(0.3, 0.2, 0.2, 0.9);
+      c.fillRect(0.15, 1.1, 0.5, 0.5);
     },
   },
   /** P00053 réservoir, silo : rond plein de 0,8 mm. */

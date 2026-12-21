@@ -34,7 +34,6 @@ import {
   STREET,
   BRIDGE_INFO,
   type BridgeInfo,
-  CHRISTIAN_BUILDINGS,
   IN_BUILT_UP,
   LANDMARK_BUILDINGS,
   LARGER_THAN_SYMBOL,
@@ -358,13 +357,16 @@ function buildingStyles(
       : [picto(ctx, 'building08', Z.building, true), ...text];
   }
   const label = symbo in BUILDING_LABELS && ctx.s <= 60_000 ? [descriptiveLabel(ctx, BUILDING_LABELS[symbo])] : [];
-  const christian = CHRISTIAN_BUILDINGS.has(symbo);
+  const worship = WORSHIP_SYMBOLS[symbo];
   if (!larger) {
-    // P00075 (croix sur carré de 0,5 mm) pour un édifice chrétien, sinon P00050.
-    return [christian ? picto(ctx, 'church', Z.point, true) : picto(ctx, 'building', Z.building, true, 'none'), ...label];
+    // En point : P00075, P00076, P00077 pour les lieux de culte, P00006 pour les autres cultes
+    // (PO_7183), sinon P00050.
+    if (worship) return [picto(ctx, worship.point, Z.point, true), ...label];
+    if (OTHER_WORSHIP.has(symbo)) return [picto(ctx, 'building08', Z.building, true), ...label];
+    return [picto(ctx, 'building', Z.building, true, 'none'), ...label];
   }
   const out = [area(DTM50.black, Z.building), ...label];
-  if (christian) out.push(picto(ctx, 'church', Z.point, true));
+  if (worship) out.push(northPicto(ctx, worship.edge));
   return out;
 }
 
@@ -385,6 +387,50 @@ function parkSize(feature: FeatureLike): 'small' | 'park' | 'large' {
   }
   const m2 = Math.abs(a);
   return m2 < PARK_MIN_AREA_M2 ? 'small' : m2 < PARK_LABEL_MIN_AREA_M2 ? 'park' : 'large';
+}
+
+/**
+ * Milieu du côté le plus au nord du contour extérieur d'une surface (le côté dont le milieu est
+ * le plus haut), où se pose le pied du symbole d'un lieu de culte (PO_7174, PO_7176, PO_7276).
+ */
+export function northEdgePoint(feature: FeatureLike): Point | undefined {
+  const geom = feature.getGeometry() as unknown as {
+    getFlatCoordinates?: () => number[];
+    getEnds?: () => number[];
+    getEndss?: () => number[][];
+    getStride?: () => number;
+  } | undefined;
+  const flat = geom?.getFlatCoordinates?.();
+  if (!flat || flat.length < 6) return interiorPoint(feature);
+  const stride = geom?.getStride?.() ?? 2;
+  const end = geom?.getEnds?.()?.[0] ?? geom?.getEndss?.()?.[0]?.[0] ?? flat.length;
+  let best: [number, number] | undefined;
+  for (let i = 0; i + stride < end; i += stride) {
+    const x = (flat[i] + flat[i + stride]) / 2;
+    const y = (flat[i + 1] + flat[i + stride + 1]) / 2;
+    if (!best || y > best[1]) best = [x, y];
+  }
+  return best ? new Point(best) : interiorPoint(feature);
+}
+
+/**
+ * Symboles des lieux de culte (AL013) : sur l'édifice dessiné à sa forme, posé sur son bord nord
+ * (croix P00013, croissant P00014, « T » P00017) ; en point, sur un carré plein (P00075, P00076,
+ * P00077). Les autres cultes n'ont pas de symbole (PO_7182/PO_7183 : bâtiment, carré P00006).
+ */
+export const WORSHIP_SYMBOLS: Record<string, { edge: PictoName; point: PictoName }> = {
+  EGLISE_SURF: { edge: 'churchCross', point: 'church' },
+  CHAPELLE_SURF: { edge: 'churchCross', point: 'church' },
+  CHRETIEN_SURF: { edge: 'churchCross', point: 'church' },
+  MOSQUEE_SURF: { edge: 'mosqueCrescent', point: 'mosque' },
+  SYNAGOGUE_SURF: { edge: 'synagogueT', point: 'synagogue' },
+};
+
+/** Symbole posé sur le bord nord d'un édifice. */
+function northPicto(ctx: Ctx, name: PictoName): Style {
+  const st = picto(ctx, name, Z.point);
+  st.setGeometry(northEdgePoint);
+  return st;
 }
 
 /** Point intérieur d'une surface des tuiles (pour y poser un pictogramme). */
@@ -894,6 +940,9 @@ const BLACK_BUILDINGS = new Set([
   'BARRAGE_SURF',
 ]);
 
+/** Autres cultes du Plan IGN : religion non distinguée (PO_7182, PO_7183). */
+const OTHER_WORSHIP = new Set(['AUTRE_CULTE_SURF', 'RELIGIEUX_QQUE']);
+
 const SPORTS = new Set([
   'TENNIS_SURF',
   'FOOT_SURF',
@@ -1279,10 +1328,9 @@ function geometryStyles(
       if (BLACK_BUILDINGS.has(symbo)) {
         if (s > 110_000) return null;
         const out = [area(DTM50.black, Z.building)];
-        // PO_7174 : bâtiment chrétien, croix P00075 ; PO_0985 : monument P00136.
-        if (['EGLISE_SURF', 'CHAPELLE_SURF', 'CHRETIEN_SURF'].includes(symbo) && s <= 75_000) {
-          out.push(picto(ctx, 'church', Z.point, true));
-        }
+        // PO_7174, PO_7176, PO_7276 : croix, croissant ou « T » sur le bord nord ; PO_0985 : monument P00136.
+        const worship = WORSHIP_SYMBOLS[symbo];
+        if (worship && s <= 75_000) out.push(northPicto(ctx, worship.edge));
         if (symbo === 'MONUMENT_SURF' && s <= 60_000) out.push(picto(ctx, 'monument', Z.point, true));
         if (symbo in BUILDING_LABELS && s <= 60_000) out.push(descriptiveLabel(ctx, BUILDING_LABELS[symbo]));
         return out;
