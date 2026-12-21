@@ -45,6 +45,7 @@ import {
   LABEL_ANCHOR,
   SPOT_SPACING_MM,
   SPOT_THINNED,
+  LOCALITY_THINNED,
   WATER_AREA_NAME_LAYER,
   WATER_LINE_NAME_LAYER,
   WATER_MAJOR,
@@ -1515,6 +1516,12 @@ for (const k of ['Basin', 'Depression', 'Desert', 'Geoarea', 'Gorge', 'Island', 
   ORO[k] = { size: 10, color: DTM50.black, upper: true, maxScale: 12_000_000, minScale: 1_000_000 };
 }
 
+/**
+ * Échelle au-delà de laquelle (en zoomant) reviennent les noms écartés à l'échelle de la feuille :
+ * hameaux et fermes trop serrés, lieux-dits non habités.
+ */
+const THINNED_NAMES_MAX_SCALE = 40_000;
+
 const OCS: Record<string, LabelDef> = {};
 const defOcs = (keys: string[], def: LabelDef) => keys.forEach((k) => (OCS[k] = def));
 defOcs(['OCS_FORET_1'], { size: 12, color: DTM50.black, maxScale: 1_000_000 });
@@ -1523,7 +1530,9 @@ defOcs(['TYPO_F_4', 'TYPO_F_5'], { size: 9, color: DTM50.black, maxScale: 250_00
 defOcs(['OCS_FORET_3', 'TYPO_F_6', 'TYPO_F_7', 'TYPO_F_8'], { size: 8, color: DTM50.black, maxScale: 110_000 });
 defOcs(['TYPO_F_9', 'TYPO_F_10'], { size: 7, color: DTM50.black, maxScale: 60_000 });
 defOcs(['TYPO_B_4', 'TYPO_B_5'], { size: 8, color: DTM50.black, upper: true, weight: 300, maxScale: 150_000 });
-defOcs(['TYPO_B_7', 'TYPO_B_8', 'TYPO_B_9'], { size: 7, color: DTM50.black, upper: true, weight: 300, maxScale: 75_000 });
+// Lieux-dits non habités : noms de localité (§ 3.15.2), écrits seulement si le projet le
+// demande. Ils n'apparaissent qu'en zoomant au-delà de l'échelle de la feuille.
+defOcs(['TYPO_B_7', 'TYPO_B_8', 'TYPO_B_9'], { size: 7, color: DTM50.black, upper: true, weight: 300, maxScale: THINNED_NAMES_MAX_SCALE });
 defOcs(['TYPO_B_10', 'TYPO_B_11'], { size: 6, color: DTM50.black, upper: true, weight: 300, maxScale: 40_000 });
 
 const ROUTE_NUMBER: Record<string, LabelDef> = {
@@ -1655,6 +1664,8 @@ function labelStyle(
   const locality = layer === 'toponyme_localite_ponc';
   const def = locality ? localityDef(feature) : labelDef(layer, typo, symbo);
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
+  // Hameau ou ferme écarté par l'espacement des noms (`labels.ts`), à l'échelle de la feuille.
+  if (locality && ctx.s > THINNED_NAMES_MAX_SCALE && feature.get(LOCALITY_THINNED) === true) return null;
   // Nom d'eau du Plan IGN repris sur le tracé du cours d'eau ou dans le plan d'eau.
   if (feature.get(WATER_NAME_REPLACED) === true) return null;
   // Noms des villes et villages : sur leur couche à part quand le fond en a une.

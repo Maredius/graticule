@@ -20,7 +20,7 @@ import {
   type Dtm50StyleOptions,
   type Dtm50StyleRole,
 } from './dtm50/style.ts';
-import { placeLocalityLabels, placeWaterNames, thinSpotHeights } from './dtm50/labels.ts';
+import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
 import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
@@ -158,31 +158,39 @@ function sharedTileBytes(archive: PlanIgnArchive, z: number, x: number, y: numbe
 
 /** Niveau de tuiles principal à partir duquel les hameaux sont écrits (1:75 000 et plus grand). */
 const HAMLET_PLACEMENT_MIN_ZOOM = 12;
-const BUILDING_FORMAT = new MVT({ layers: ['bati_surf'] });
+const BUILDING_FORMAT = new MVT({ layers: ['bati_surf', 'bati_zone_surf'] });
 
 /**
- * Emprises des bâtiments (Web Mercator) des quatre tuiles du niveau détaillé couvrant la tuile
+ * Emprises des bâtiments et zones bâties (Web Mercator) des quatre tuiles du niveau détaillé couvrant la tuile
  * principale `z/x/y` : ce sont celles que lit la couche des bâtiments (tuiles de 128 px).
  */
-async function detailedBuildingExtents(tileCoord: TileCoord, projection: Projection): Promise<number[][]> {
+async function detailedBuildings(
+  tileCoord: TileCoord,
+  projection: Projection,
+): Promise<{ buildings: number[][]; zones: RenderFeature[] }> {
   const [z, x, y] = tileCoord;
   const grid = createXYZ({ maxZoom: 18, tileSize: 256 });
   const children: [number, number, number][] = [];
   for (let dx = 0; dx < 2; dx++) for (let dy = 0; dy < 2; dy++) children.push([z + 1, 2 * x + dx, 2 * y + dy]);
   const extents: number[][] = [];
+  const zones: RenderFeature[] = [];
   await Promise.all(
     children.map(async (c) => {
       const buf = await sharedTileBytes('plan-ign-bati', c[0], c[1], c[2]);
       if (!buf || !buf.byteLength) return;
       try {
         const features = BUILDING_FORMAT.readFeatures(buf, { extent: grid.getTileCoordExtent(c), featureProjection: projection }) as FeatureLike[];
-        for (const f of features) extents.push((f as RenderFeature).getExtent());
+        for (const f of features) {
+          const rf = f as RenderFeature;
+          if (rf.get('layer') === 'bati_zone_surf') zones.push(rf);
+          else extents.push(rf.getExtent());
+        }
       } catch {
         // Tuile illisible : les hameaux de cette part sont placés sans leurs bâtiments.
       }
     }),
   );
-  return extents;
+  return { buildings: extents, zones };
 }
 
 /** Tuiles vectorielles du Plan IGN (Géoplateforme), données brutes sans style. */
@@ -236,7 +244,7 @@ interface Dtm50SourceSpec {
   postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent, tileCoord: TileCoord) => void | Promise<void>;
   viewProjection?: TargetProjection;
   archive?: PlanIgnArchive;
-  /** Octets des tuiles partagés avec `detailedBuildingExtents` (niveau des bâtiments). */
+  /** Octets des tuiles partagés avec `detailedBuildings` (niveau des bâtiments). */
   shared?: boolean;
 }
 
@@ -341,14 +349,16 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       placeWaterNames(features, extent, waterNameSize);
       // Noms des hameaux posés à côté de leurs bâtiments : ceux du niveau détaillé (les tuiles
       // de ce niveau-ci n'ont que les gros bâtiments), lus une seule fois pour les deux sources.
-      const [buildings] = await Promise.all([
-        tileCoord[0] >= HAMLET_PLACEMENT_MIN_ZOOM ? detailedBuildingExtents(tileCoord, projection) : Promise.resolve([]),
+      const [detailed] = await Promise.all([
+        tileCoord[0] >= HAMLET_PLACEMENT_MIN_ZOOM ? detailedBuildings(tileCoord, projection) : Promise.resolve({ buildings: [], zones: [] }),
         loadSiaObstacles(),
         loadCommunePopulations(),
       ]);
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);
-      placeLocalityLabels(features, extent, localityLabelSize, buildings);
+      // Les petites zones bâties (hameaux) ne sont que dans les tuiles du niveau détaillé.
+      thinLocalityNames(features, detailed.zones);
+      placeLocalityLabels(features, extent, localityLabelSize, detailed.buildings, detailed.zones);
     },
   });
   const buildingsSource = createDtm50Source({

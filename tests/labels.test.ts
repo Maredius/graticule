@@ -4,6 +4,7 @@ import RenderFeature from 'ol/render/Feature.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import {
   LABEL_ANCHOR,
+  LOCALITY_THINNED,
   SPOT_THINNED,
   WATER_AREA_NAME_LAYER,
   WATER_LINE_NAME_LAYER,
@@ -13,6 +14,7 @@ import {
   placeLocalityLabels,
   placeWaterNames,
   spotValue,
+  thinLocalityNames,
   thinSpotHeights,
 } from '../src/map/dtm50/labels.ts';
 
@@ -168,4 +170,31 @@ test('étang : nom dans l’eau s’il y tient, sinon à sa droite', () => {
   assert.equal(montet.get(LABEL_ANCHOR), 'e');
   assert.equal(montet.get(WATER_MAJOR), false);
   assert.ok(montet.getFlatCoordinates()[0] >= 9000 + 30 * M - 1e-6);
+});
+
+test('noms de hameaux et de fermes : espacés, les villages et les gros hameaux d’abord', () => {
+  const loc = (typo: string, texte: string, x: number) => point({ layer: 'toponyme_localite_ponc', txt_typo: typo, texte }, x, Y0);
+  // Au 1:50 000 : 20 mm = 1 000 m au sol, 25 mm = 1 250 m, 30 mm = 1 500 m.
+  const village = loc('TYPO_A_5', 'Lavaud', 1000);
+  const ferme = loc('TYPO_A_9', 'la Borde', 1000 + 1200 * M); // à 1 200 m du village : écartée
+  const gros = loc('TYPO_A_7', 'Chez Brunet', 1000 + 2100 * M); // à 2 100 m du village : gardé
+  const petit = loc('TYPO_A_8', 'le Puy', 1000 + 2900 * M); // à 800 m du gros hameau : écarté
+  const isole = loc('TYPO_A_10', 'les Rues', 1000 + 3700 * M); // à 1 600 m du gros hameau : gardé
+  thinLocalityNames([ferme, petit, gros, isole, village]);
+  assert.equal(village.get(LOCALITY_THINNED), undefined);
+  assert.equal(gros.get(LOCALITY_THINNED), undefined);
+  assert.equal(isole.get(LOCALITY_THINNED), undefined);
+  assert.equal(petit.get(LOCALITY_THINNED), true);
+  assert.equal(ferme.get(LOCALITY_THINNED), true);
+});
+
+test('noms de hameaux : un hameau qui a sa zone bâtie passe avant un hameau sans zone', () => {
+  const loc = (texte: string, y: number) => point({ layer: 'toponyme_localite_ponc', txt_typo: 'TYPO_A_7', texte }, 7000, y);
+  const sansZone = loc('Puy Maury', Y0 + 600 * M); // plus au nord : retenu d'abord sans la zone
+  const avecZone = loc('la Verrière', Y0);
+  // Zone bâtie du niveau détaillé seulement (absente de la tuile principale).
+  const zone = square({ layer: 'bati_zone_surf' }, 7000, Y0, 100 * M);
+  thinLocalityNames([sansZone, avecZone], [zone]);
+  assert.equal(avecZone.get(LOCALITY_THINNED), undefined);
+  assert.equal(sansZone.get(LOCALITY_THINNED), true);
 });

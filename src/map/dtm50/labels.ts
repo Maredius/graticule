@@ -34,6 +34,36 @@ export type LabelAnchor = 'ne' | 'e';
 /** Point coté écarté par l'espacement minimal (attribut des objets `oro_ponc`). */
 export const SPOT_THINNED = 'dtm50_cote_ecartee';
 
+/** Nom de hameau ou de ferme écarté par l'espacement minimal (attribut des noms de lieux). */
+export const LOCALITY_THINNED = 'dtm50_nom_ecarte';
+
+/**
+ * Espacement minimal (mm sur la carte au 1:50 000) entre un nom de hameau ou de ferme et les noms
+ * de lieux plus importants ou déjà retenus, par classe IGN. Les bourgs et les villages (classes
+ * plus fortes) sont toujours gardés. Le catalogue n'a pas de quota (§ 3.1.4) : ce choix du projet
+ * garde environ 420 lieux habités sur les 1 630 d'une feuille du bocage limousin (sans
+ * espacement, le dégroupage en écrivait déjà une bonne partie, serrés au point de se toucher).
+ */
+export const LOCALITY_SPACING_MM: Record<string, number> = {
+  TYPO_A_7: 20,
+  BAT_HAMEAU: 20,
+  BAT_HAMEAU_T: 20,
+  TYPO_A_8: 25,
+  TYPO_A_9: 30,
+  TYPO_A_10: 30,
+  TYPO_E_GE: 30,
+};
+/** Ordre de sélection : les hameaux de la plus forte classe passent avant les autres. */
+const LOCALITY_ORDER: Record<string, number> = {
+  TYPO_A_7: 1,
+  BAT_HAMEAU: 1,
+  BAT_HAMEAU_T: 1,
+  TYPO_A_8: 2,
+  TYPO_A_9: 3,
+  TYPO_A_10: 3,
+  TYPO_E_GE: 3,
+};
+
 /** Nom d'eau du Plan IGN déjà porté par le tracé du réseau ou le plan d'eau (attribut). */
 export const WATER_NAME_REPLACED = 'dtm50_nom_eau_remplace';
 
@@ -144,6 +174,7 @@ export function placeLocalityLabels(
   tileExtent: number[],
   sizeOf: LabelSize,
   buildings: number[][] = [],
+  detailedZones: FeatureLike[] = [],
 ): void {
   const labels: { index: number; rf: RenderFeature; x: number; y: number }[] = [];
   features.forEach((f, index) => {
@@ -153,7 +184,8 @@ export function placeLocalityLabels(
     labels.push({ index, rf, x: flat[0], y: flat[1] });
   });
   if (!labels.length) return;
-  const zones = polygonsOf(features, 'bati_zone_surf').map((p) => p.zone);
+  // Zones de la tuile et zones du niveau détaillé (seules à porter les petits hameaux).
+  const zones = [...polygonsOf(features, 'bati_zone_surf'), ...polygonsOf(detailedZones, 'bati_zone_surf')].map((p) => p.zone);
   // Bâtiments : chacun rattaché au lieu habité le plus proche dans le rayon.
   const radius = HAMLET_RADIUS_M / groundPerUnit((tileExtent[1] + tileExtent[3]) / 2);
   const groups = new Map<number, number[]>();
@@ -259,6 +291,35 @@ export function thinSpotHeights(features: FeatureLike[]): void {
     const min = (SPOT_SPACING_MM * GROUND_M_PER_MM) / groundPerUnit(s.y);
     if (kept.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < min)) s.rf.getProperties()[SPOT_THINNED] = true;
     else kept.push(s);
+  }
+}
+
+/**
+ * Noms des hameaux et des fermes (`toponyme_localite_ponc`) : un nom est écarté s'il est à moins
+ * de `LOCALITY_SPACING_MM` d'un nom de lieu plus important ou déjà retenu dans la tuile. Les
+ * villes et villages servent de points fixes. Viennent ensuite les lieux qui ont une zone bâtie
+ * (`zones` : celles du niveau détaillé, seules à porter les petits hameaux), puis les autres ;
+ * dans chaque groupe, la plus forte classe IGN d'abord, puis les plus au nord-ouest.
+ */
+export function thinLocalityNames(features: FeatureLike[], detailedZones: FeatureLike[] = []): void {
+  const zones = [...polygonsOf(features, 'bati_zone_surf'), ...polygonsOf(detailedZones, 'bati_zone_surf')].map((p) => p.zone);
+  const names: { rf: RenderFeature; order: number; spacing: number; x: number; y: number }[] = [];
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    if (rf.get('layer') !== 'toponyme_localite_ponc' || rf.getType() !== 'Point') continue;
+    const flat = rf.getFlatCoordinates();
+    if (flat.length < 2) continue;
+    const typo = String(rf.get('txt_typo') ?? '');
+    const cls = LOCALITY_ORDER[typo] ?? 0;
+    const built = cls > 0 && zones.some((z) => zoneContains(z, flat[0], flat[1]));
+    names.push({ rf, order: cls === 0 ? 0 : built ? cls : cls + 10, spacing: LOCALITY_SPACING_MM[typo] ?? 0, x: flat[0], y: flat[1] });
+  }
+  names.sort((a, b) => a.order - b.order || b.y - a.y || a.x - b.x);
+  const kept: { x: number; y: number }[] = [];
+  for (const n of names) {
+    const min = (n.spacing * GROUND_M_PER_MM) / groundPerUnit(n.y);
+    if (min > 0 && kept.some((p) => Math.hypot(p.x - n.x, p.y - n.y) < min)) n.rf.getProperties()[LOCALITY_THINNED] = true;
+    else kept.push(n);
   }
 }
 
