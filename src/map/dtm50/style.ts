@@ -344,14 +344,39 @@ function buildingStyles(
   if (symbo === 'CHATEAU_EAU_SURF') return [picto(ctx, 'waterTower', Z.point, true)];
   if (symbo === 'TOUR_MOULIN_SURF') return [picto(ctx, 'windmill', Z.point, true)];
   if (symbo === 'MONUMENT_SURF' || symbo === 'ARC_TRIOMPHE_SURF') return [picto(ctx, 'monument', Z.point, true)];
+  // Fortification (AH050) : contour L00009 et P00108 au centre (PO_0884), P00108 seul en point (PO_0889).
+  if (symbo === 'FORTIF_SURF') {
+    const sym = picto(ctx, 'fortified', Z.point, true);
+    return larger ? [new Style({ zIndex: Z.building, stroke: outline(ctx, DTM50.black, 0.2) }), sym] : [sym];
+  }
+  const label = symbo in BUILDING_LABELS && ctx.s <= 60_000 ? [descriptiveLabel(ctx, BUILDING_LABELS[symbo])] : [];
   const christian = CHRISTIAN_BUILDINGS.has(symbo);
   if (!larger) {
     // P00075 (croix sur carré de 0,5 mm) pour un édifice chrétien, sinon P00050.
-    return [christian ? picto(ctx, 'church', Z.point, true) : picto(ctx, 'building', Z.building, true, 'none')];
+    return [christian ? picto(ctx, 'church', Z.point, true) : picto(ctx, 'building', Z.building, true, 'none'), ...label];
   }
-  const out = [area(DTM50.black, Z.building)];
+  const out = [area(DTM50.black, Z.building), ...label];
   if (christian) out.push(picto(ctx, 'church', Z.point, true));
   return out;
+}
+
+/** Classe de surface d'un espace vert public (coordonnées en mètres de la projection de la vue). */
+function parkSize(feature: FeatureLike): 'small' | 'park' | 'large' {
+  const rf = feature as RenderFeature;
+  const flat = rf.getFlatCoordinates?.();
+  const ends = (rf as unknown as { getEnds?: () => number[] }).getEnds?.();
+  if (!flat || !ends) return 'park';
+  let a = 0;
+  let start = 0;
+  for (const end of ends) {
+    let ring = 0;
+    for (let i = start; i < end - 2; i += 2) ring += flat[i] * flat[i + 3] - flat[i + 2] * flat[i + 1];
+    ring += flat[end - 2] * flat[start + 1] - flat[start] * flat[end - 1];
+    a += ring / 2;
+    start = end;
+  }
+  const m2 = Math.abs(a);
+  return m2 < PARK_MIN_AREA_M2 ? 'small' : m2 < PARK_LABEL_MIN_AREA_M2 ? 'park' : 'large';
 }
 
 /** Point intérieur d'une surface des tuiles (pour y poser un pictogramme). */
@@ -849,7 +874,6 @@ const BLACK_BUILDINGS = new Set([
   'AUTRE_CULTE_SURF',
   'RELIGIEUX_QQUE',
   'CHATEAU_SURF',
-  'FORTIF_SURF',
   'MONUMENT_SURF',
   'ARC_TRIOMPHE_SURF',
   'ARENE_THEATRE',
@@ -868,7 +892,6 @@ const SPORTS = new Set([
   'FOOT_SURF',
   'MULTI_SPORT_SURF',
   'PISTE_SPORT_SURF',
-  'NATATION_SURF',
   'SPORT_INDIF_SURF',
 ]);
 
@@ -1012,7 +1035,23 @@ export const FACILITY_LABELS: Record<string, string> = {
   'Enseignement supérieur': 'enseignement supérieur',
   Université: 'université',
   "Autre établissement d'enseignement": 'établissement scolaire',
+  // Police Facility (PO_0732), Courthouse Facility (PO_7208), poste (PO_7222, postalActivities),
+  // piscine (PO_7222, sportsCentre : le bassin est dessiné à part, PO_1177).
+  Police: 'police',
+  'Palais de justice': 'palais de justice',
+  Poste: 'poste',
+  Piscine: 'piscine',
 };
+
+/** Hippodromes et circuits (Racetrack AK130, PO_1167) : trait L00013 et « Racetrack ». */
+export const RACETRACK_LABELS: Record<string, string> = {
+  Hippodrome: 'hippodrome',
+  'Sports mécaniques': 'circuit',
+};
+
+/** Surface au-delà de laquelle un espace vert public est un parc (AK120), et celle au-delà de laquelle il est écrit. */
+export const PARK_MIN_AREA_M2 = 10_000;
+export const PARK_LABEL_MIN_AREA_M2 = 40_000;
 
 /**
  * Bâtiments remarquables écrits (bâtiment A00006 et écriture) : château (Castle, AL013, PO_1601,
@@ -1257,6 +1296,14 @@ function geometryStyles(
         ];
       }
       if (symbo === 'RESERVOIR_EAU_SURF') return [area(DTM50.cyan31, Z.water, outline(ctx, DTM50.cyan, 0.2))];
+      if (symbo === 'FORTIF_SURF') {
+        // PO_0884 : contour L00009 (noir 0,2 mm) et bâtiment fortifié P00108 au centre.
+        return s <= 110_000 ? [new Style({ zIndex: Z.building, stroke: outline(ctx, DTM50.black, 0.2) }), picto(ctx, 'fortified', Z.point, true)] : null;
+      }
+      if (symbo === 'NATATION_SURF') {
+        // Swimming Pool (AK170, PO_1177) : contour L00007 (noir 0,1 mm), fond A00007 (Cyan 31 %).
+        return [area(DTM50.cyan31, Z.areaFeature, outline(ctx, DTM50.black, 0.1))];
+      }
       if (symbo === 'POSTE_ELEC_SURF') return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) })];
       if (SPORTS.has(symbo)) {
         // PO_1175 : trame Vert 362 à 12 %, contour vert, « S » centré (texte 115).
@@ -1309,8 +1356,26 @@ function geometryStyles(
         const label = FACILITY_LABELS[nature];
         return label ? [...dashed([1.0, 0.5]), areaLabel(ctx, label)] : dashed([1.0, 0.5]);
       }
-      if (['Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
-      if (['Stade', 'Golf', 'Hippodrome'].includes(nature)) {
+      if (nature === 'Camping') {
+        // PO_7031 : contour L00210, tente P00005 au centre et « Campsite ».
+        const tent = picto(ctx, 'tent', Z.point, true);
+        const label = descriptiveLabel(ctx, 'camping');
+        label.setGeometry(interiorPoint);
+        return [...dashed([1.0, 0.5]), tent, label];
+      }
+      if (nature in RACETRACK_LABELS) {
+        return [new Style({ zIndex: Z.outline, stroke: outline(ctx, DTM50.black, 0.4) }), areaLabel(ctx, RACETRACK_LABELS[nature])];
+      }
+      if (nature.startsWith('Espace public Vert#')) {
+        // Park (AK120, PO_7085) : contour L00368 (Vert 362, tireté 1,0/0,5 mm), fond A00101 (Vert 362 à 12 %).
+        const size = nature.slice('Espace public Vert#'.length);
+        if (size === 'small') return null;
+        const out = [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15, [1.0, 0.5]))];
+        if (size === 'large') out.push(areaLabel(ctx, 'parc'));
+        return out;
+      }
+      if (['Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
+      if (['Stade', 'Golf'].includes(nature)) {
         return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
       }
       return null;
@@ -2103,7 +2168,8 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
-    const nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
+    let nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
+    if (nature === 'Espace public Vert') nature += `#${parkSize(feature)}`;
     const geomType = feature.getGeometry()?.getType() ?? '';
     // Haies de la BD TOPO : le Plan IGN les verse dans ses zones boisées, en bandes étroites qui
     // recouvraient les haies de la BD HAIE. Une haie est un objet Hedgerow (EA020), pas une

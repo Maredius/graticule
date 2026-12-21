@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import RenderFeature from 'ol/render/Feature.js';
 import type Style from 'ol/style/Style.js';
-import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction } from '../src/map/dtm50/style.ts';
+import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, RACETRACK_LABELS, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction } from '../src/map/dtm50/style.ts';
 import { mm } from '../src/map/dtm50/palette.ts';
 
 const boundary = (symbo: string) =>
@@ -82,4 +82,54 @@ test('établissements d’enseignement en installations (PO_7222), centrales lai
 test('châteaux et silos : bâtiment et écriture (PO_1601, PO_0109)', () => {
   assert.equal(BUILDING_LABELS.CHATEAU_SURF, 'château');
   assert.equal(BUILDING_LABELS.SILO_SURF, 'silo');
+});
+
+const bigZone = (nature: string, side: number) =>
+  new RenderFeature('Polygon', [0, 0, side, 0, side, side, 0, side, 0, 0], [10], 2, { layer: 'bati_zai', symbo: 'ZAI', nature }, undefined);
+const surf = (symbo: string) =>
+  new RenderFeature('Polygon', [0, 0, 50, 0, 50, 25, 0, 25, 0, 0], [10], 2, { layer: 'bati_surf', symbo }, undefined);
+
+test('hippodromes et circuits : trait noir de 0,4 mm et écriture (PO_1167)', () => {
+  for (const [nature, label] of Object.entries(RACETRACK_LABELS)) {
+    const styles = styled(zone(nature));
+    assert.ok(styles.some((st) => st.getStroke() && !st.getStroke()?.getLineDash() && !st.getFill()), `${nature} : trait absent`);
+    assert.deepEqual(texts(styles), [label]);
+  }
+});
+
+/** Canvas factice : les pictos sont dessinés sur un canvas, absent sous Node. */
+function withFakeCanvas<T>(run: () => T): T {
+  const g = globalThis as { document?: unknown };
+  const saved = g.document;
+  const ctx2d = new Proxy({}, { get: (_t, key) => (key === 'canvas' ? undefined : () => undefined), set: () => true });
+  g.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx2d }) };
+  try {
+    return run();
+  } finally {
+    g.document = saved;
+  }
+}
+
+test('camping : contour L00210, tente P00005, « camping » (PO_7031)', () => {
+  const styles = withFakeCanvas(() => styled(zone('Camping')));
+  assert.ok(styles.some((st) => st.getStroke()?.getLineDash()?.length === 2));
+  assert.ok(styles.some((st) => st.getImage()));
+  assert.deepEqual(texts(styles), ['camping']);
+});
+
+test('parcs : seulement à partir de 1 ha, écrits à partir de 4 ha (PO_7085)', () => {
+  assert.equal(styled(bigZone('Espace public Vert', 50)).length, 0);
+  const park = styled(bigZone('Espace public Vert', 150));
+  assert.ok(park.some((st) => st.getFill() && st.getStroke()?.getLineDash()?.length === 2));
+  assert.deepEqual(texts(park), []);
+  assert.deepEqual(texts(styled(bigZone('Espace public Vert', 300))), ['parc']);
+});
+
+test('piscine : bassin cyan cerné de noir sans « S » (PO_1177) ; police, poste, palais de justice', () => {
+  const pool = styled(surf('NATATION_SURF'));
+  assert.ok(pool.some((st) => st.getFill()));
+  assert.deepEqual(texts(pool), []);
+  assert.equal(FACILITY_LABELS['Police'], 'police');
+  assert.equal(FACILITY_LABELS['Palais de justice'], 'palais de justice');
+  assert.equal(FACILITY_LABELS['Poste'], 'poste');
 });
