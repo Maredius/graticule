@@ -602,6 +602,11 @@ export function marks(ctx: Ctx, spec: MarkSpec, zIndex: number): Style {
 
 /** Points posés dans les intervalles d'un tireté (pas = tiret + intervalle). */
 function gapDots(ctx: Ctx, color: string, dashMm: number, gapMm: number, diameter: number, zIndex: number): Style {
+  return gapDotAt(ctx, color, dashMm, gapMm, gapMm / 2, diameter, zIndex);
+}
+
+/** Un point par intervalle d'un tireté, à `atMm` de la fin de chaque tiret. */
+function gapDotAt(ctx: Ctx, color: string, dashMm: number, gapMm: number, atMm: number, diameter: number, zIndex: number): Style {
   return new Style({
     zIndex,
     stroke: new Stroke({
@@ -609,9 +614,24 @@ function gapDots(ctx: Ctx, color: string, dashMm: number, gapMm: number, diamete
       width: Math.max(0.5, mm(diameter) * ctx.k),
       lineCap: 'round',
       lineDash: [0.01, mm(dashMm + gapMm) * ctx.k],
-      lineDashOffset: -mm(dashMm + gapMm / 2) * ctx.k,
+      lineDashOffset: -mm(dashMm + atMm) * ctx.k,
     }),
   });
+}
+
+/**
+ * Limite administrative de 2e ordre (département ; PO_0182, SO_0184) : tiret noir de 0,3 mm de
+ * 7 mm (L00448, intervalle de 5,3 mm), deux points de 0,4 mm (P00082) dans chaque intervalle,
+ * à 1,5 mm des tirets et l'un de l'autre. Pas de bande, contrairement au 1er ordre.
+ */
+export const SECOND_ORDER_BOUNDARY = { lw: 0.3, dash: 7.0, gap: 5.3, dot: 0.4, dotsAt: [1.7, 3.6] } as const;
+
+function secondOrderBoundary(ctx: Ctx, zIndex: number): Style[] {
+  const b = SECOND_ORDER_BOUNDARY;
+  return [
+    line(ctx, DTM50.black, b.lw, zIndex, [b.dash, b.gap]),
+    ...b.dotsAt.map((at) => gapDotAt(ctx, DTM50.black, b.dash, b.gap, at, b.dot, zIndex)),
+  ];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -942,14 +962,45 @@ export function areaLabel(ctx: Ctx, text: string): Style {
 /**
  * Installations dessinées par leur emprise (symbole SO_0022 : contour tireté L00210) et une
  * écriture de nature (LO_0198, LO_0210, LO_0683, LO_0712, LO_0019, LO_0900).
+ * - Usines et zones industrielles : Facility (AL010), installations « Plant » (PO_7202) ;
+ * - zones commerciales, marchés : Shopping Complex (AG030, PO_0240) ;
+ * - préfectures, hôtels de département et de région : Government Facility (PO_0720) ;
+ * - gendarmeries : Police Facility (PO_0732), contour seul : l'écriture « gendarmerie » vient déjà du
+ *   nom de l'IGN (voir `GENDARMERIE`) ; établissements pénitentiaires : Prison Facility (PO_0733) ;
+ * - vestiges archéologiques : Archaeological Site (AL012, PO_0922).
  */
-const FACILITY_LABELS: Record<string, string> = {
+export const FACILITY_LABELS: Record<string, string> = {
   Déchèterie: 'déchèterie',
   "Station d'épuration": "station d'épuration",
   'Aire de repos ou de service': 'aire de repos',
   'Parc de loisirs': 'parc de loisirs',
   'Parc zoologique': 'zoo',
   'Centrale électrique': 'centrale électrique',
+  Usine: 'usine',
+  'Zone industrielle': 'zone industrielle',
+  'Divers industriel': 'site industriel',
+  'Divers commercial': 'zone commerciale',
+  Marché: 'marché',
+  'Parc des expositions': 'parc des expositions',
+  Préfecture: 'préfecture',
+  'Préfecture de région': 'préfecture de région',
+  'Sous-préfecture': 'sous-préfecture',
+  'Hôtel de département': 'hôtel du département',
+  'Hôtel de région': 'hôtel de région',
+  'Hôtel de collectivité': 'hôtel de collectivité',
+  Gendarmerie: '',
+  'Etablissement pénitentiaire': 'prison',
+  'Vestige archéologique': 'site archéologique',
+};
+
+/**
+ * Stations de pompage du Plan IGN (Pumping Station AQ116, PO_1989) : carré plein de 0,8 mm
+ * (P00006) et nature écrite. Les stations d'épuration et usines d'eau ponctuelles ne sont pas
+ * reprises : leur emprise l'est déjà (zones d'activité), avec la même écriture.
+ */
+export const POINT_FACILITIES: Record<string, string> = {
+  STATION_DE_POMPAGE: 'station de pompage',
+  USINE_ELEVATRICE: 'station de pompage',
 };
 
 /** Styles géométriques (hors textes) d'un objet, ou `null` s'il n'est pas représenté. */
@@ -1222,7 +1273,10 @@ function geometryStyles(
         ];
       }
       if (nature === 'Carrière') return [...dashed([1.0, 0.5]), picto(ctx, 'mine', Z.point, true)];
-      if (nature in FACILITY_LABELS) return [...dashed([1.0, 0.5]), areaLabel(ctx, FACILITY_LABELS[nature])];
+      if (nature in FACILITY_LABELS) {
+        const label = FACILITY_LABELS[nature];
+        return label ? [...dashed([1.0, 0.5]), areaLabel(ctx, label)] : dashed([1.0, 0.5]);
+      }
       if (['Camping', 'Aérodrome', 'Aéroport'].includes(nature)) return dashed([1.0, 0.5]);
       if (['Stade', 'Golf', 'Hippodrome'].includes(nature)) {
         return [area(DTM50.green12, Z.areaFeature, outline(ctx, DTM50.green362, 0.15))];
@@ -1303,6 +1357,10 @@ function geometryStyles(
             line(ctx, DTM50.black, 0.3, Z.boundary + 0.5, [7.0, 3.4]),
             gapDots(ctx, DTM50.black, 7.0, 3.4, 0.4, Z.boundary + 0.5),
           ];
+        case 'LIM_DEPARTEMENT':
+          // Le Plan IGN type chaque tronçon d'après la plus haute limite qu'il porte : une limite
+          // de département qui suit une limite de région est déjà en LIM_REGION (SPO_017).
+          return s <= 1_000_000 ? secondOrderBoundary(ctx, Z.boundary + 0.4) : null;
         case 'LIM_PARC_NATUREL':
         case 'LIM_PARC_NATUREL_ILE':
         case 'LIM_PARC_NATUREL_MARIN':
@@ -1348,6 +1406,9 @@ function geometryStyles(
     case 'bati_ponc':
     case 'hydro_ponc':
     case 'routier_ponc': {
+      if (symbo in POINT_FACILITIES) {
+        return s <= 60_000 ? [picto(ctx, 'building08'), descriptiveLabel(ctx, POINT_FACILITIES[symbo])] : null;
+      }
       const def = POINT_PICTOS[symbo];
       if (!def || s > def.maxScale) return null;
       return [picto(ctx, def.picto)];
