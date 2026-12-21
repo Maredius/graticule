@@ -25,6 +25,7 @@ import { toLonLat, fromLonLat } from 'ol/proj.js';
 import { PLAN_IGN_TILES_URL } from '../map/basemaps.ts';
 import { readPlanIgnTile } from '../map/dtm50/plan-ign-tiles.ts';
 import type { NetworkLine } from './objectives.ts';
+import { isWaterArea, waterAreas, type WaterArea } from './water-areas.ts';
 import { GEOPF_WFS_URL } from '../map/dtm50/wfs.ts';
 
 export interface ElevationGrid {
@@ -40,8 +41,8 @@ export interface ElevationGrid {
 export interface HydroData {
   /** Cours d'eau principaux, avec une longueur indicative servant au tri par importance. */
   rivers: Array<{ km: number; line: Array<[number, number]> }>;
-  /** Plans d'eau et surfaces en eau des grands fleuves (contours fermés). */
-  water: Array<Array<[number, number]>>;
+  /** Mer, estran, plans d'eau et surfaces en eau des grands fleuves. */
+  water: WaterArea[];
   /** Trait de côte. */
   coast: Array<Array<[number, number]>>;
   /** Limites d'État sur la zone de l'assemblage. */
@@ -274,6 +275,7 @@ const PLAN_IGN_LAYERS = [
   'hydro_reseau',
   'hydro_reseau_sup',
   'hydro_surf',
+  'ocs_nature_sol_surf',
   // Réseau des objectifs en bord de cadre (AC § 3.9)
   'routier_route',
   'routier_route_sou',
@@ -363,21 +365,11 @@ interface PlanIgnContext {
   frontiers: Array<Array<[number, number]>>;
   coast: Array<Array<[number, number]>>;
   rivers: Array<{ km: number; line: Array<[number, number]> }>;
-  water: Array<Array<[number, number]>>;
+  water: WaterArea[];
 }
 
 /** Longueur indicative par classe de cours d'eau (tri des schémas, pas une mesure). */
 const RIVER_CLASS_KM: Record<string, number> = { COURS_D_EAU_LAR: 100, CANAL: 60, COURS_D_EAU_MOY: 40 };
-
-/** Surface approximative (km²) d'un contour lon/lat. */
-function ringAreaKm2(ring: Array<[number, number]>): number {
-  let a = 0;
-  const kx = 111.32 * Math.cos((ring[0][1] * Math.PI) / 180);
-  for (let k = 0, n = ring.length, j = n - 1; k < n; j = k++) {
-    a += (ring[j][0] * kx) * (ring[k][1] * 110.57) - (ring[k][0] * kx) * (ring[j][1] * 110.57);
-  }
-  return Math.abs(a) / 2;
-}
 
 /**
  * Rang d'un tronçon pour les objectifs (AC § 3.9.4.1) : voies ferrées exploitées, autoroutes,
@@ -396,13 +388,18 @@ async function loadPlanIgnContext(box: LonLatBox, signal?: AbortSignal): Promise
   const range = planIgnTileRange(box);
   if (!range) return null;
   const jobs: Array<Promise<RenderFeature[] | null>> = [];
+  const extents: number[][] = [];
+  const size = (2 * WEB_MERCATOR_HALF) / 2 ** range.z;
   for (let y = range.y0; y <= range.y1; y++) {
-    for (let x = range.x0; x <= range.x1; x++) jobs.push(planIgnTile(range.z, x, y, signal));
+    for (let x = range.x0; x <= range.x1; x++) {
+      jobs.push(planIgnTile(range.z, x, y, signal));
+      extents.push([-WEB_MERCATOR_HALF + x * size, WEB_MERCATOR_HALF - (y + 1) * size, -WEB_MERCATOR_HALF + (x + 1) * size, WEB_MERCATOR_HALF - y * size]);
+    }
   }
   const tiles = await Promise.all(jobs);
   if (tiles.every((t) => t === null)) return null;
   const ctx: PlanIgnContext = { network: [], frontiers: [], coast: [], rivers: [], water: [] };
-  for (const features of tiles) {
+  for (const [n, features] of tiles.entries()) {
     for (const f of features ?? []) {
       const layer = String(f.get('layer') ?? '');
       const symbo = String(f.get('symbo') ?? '').replace(/_SUP$/, '');
@@ -419,8 +416,8 @@ async function loadPlanIgnContext(box: LonLatBox, signal?: AbortSignal): Promise
           const kind = layer.startsWith('ferre') ? 'rail' : 'road';
           for (const line of renderFeatureLines(f)) ctx.network.push({ kind, rank, line });
         }
-      } else if (layer === 'hydro_surf' && symbo === 'SURFACE_D_EAU') {
-        for (const ring of renderFeatureLines(f)) if (ring.length > 3 && ringAreaKm2(ring) >= 0.5) ctx.water.push(ring);
+      } else if (isWaterArea(layer, symbo)) {
+        ctx.water.push(...waterAreas(f, extents[n], layer === 'ocs_nature_sol_surf' || symbo === 'ZONE_D_ESTRAN'));
       }
     }
   }

@@ -20,6 +20,8 @@ export const DTM50 = {
   cyan: '#009ee0',
   cyan07: '#eef7fe',
   cyan31: '#bde0fd',
+  /** Estran : trame noire à 12 % imprimée sur le cyan à 31 % (produit des deux teintes). */
+  foreshore: '#a8c7e0',
   dkBlue662: '#1f3f8f',
   brown: '#9d342b',
   brown07: '#f4ece8',

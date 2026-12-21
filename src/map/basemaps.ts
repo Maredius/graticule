@@ -20,6 +20,7 @@ import {
   type Dtm50StyleOptions,
   type Dtm50StyleRole,
 } from './dtm50/style.ts';
+import { prepareTidalWater } from './dtm50/tidal.ts';
 import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
@@ -361,6 +362,8 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       // Fossés et dépôts de la BD TOPO (voir `dtm50/bdtopo-overlay.ts`).
       if (tileCoord[0] >= DITCH_CUT_MIN_ZOOM) cutDitches(features, bdtopo.ditches);
       markDepots(features, bdtopo.depots);
+      // Estran, chenaux et axes des cours d'eau dans l'eau de marée (voir `dtm50/tidal.ts`).
+      prepareTidalWater(features);
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);
       // Les petites zones bâties (hameaux) ne sont que dans les tuiles du niveau détaillé.
