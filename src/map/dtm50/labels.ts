@@ -123,15 +123,14 @@ export type LabelSize = (feature: RenderFeature) => { size: number; upper?: bool
 
 /** Rayon autour du point d'un lieu habité dans lequel ses bâtiments sont cherchés (m au sol). */
 const HAMLET_RADIUS_M = 250;
-/** Distance maximale entre le centre du bourg et un nom posé au bord de sa zone (mm). */
-const TOWN_LABEL_MAX_SHIFT_MM = 12;
 
 /**
  * Noms des lieux habités (`toponyme_localite_ponc`), catalogue § 3.6.2 et figure 21.
  *
  * - Le point de l'IGN est dans une zone bâtie : le nom y reste, centré, s'il y tient ; sinon il
  *   va à la place la plus proche (8 mm au plus) où il tient en entier dans la zone ; à défaut, il
- *   est posé au bord de la zone, en partant du centre vers le nord-est (en haut à droite).
+ *   est écrit en haut à droite du point de l'IGN, en partie sur la zone (choix du projet : la
+ *   figure 21 le met à côté du bourg).
  * - Sinon, le lieu est figuré par des bâtiments : le nom est posé en haut à droite du groupe des
  *   bâtiments les plus proches (dans un rayon de 250 m), et non sur eux. Sans bâtiment connu,
  *   en haut à droite du point.
@@ -221,16 +220,9 @@ export function placeLocalityLabels(
         features[l.index] = movedPoint(l.rf, l.x + spot[0], l.y + spot[1]);
         return;
       }
-      const step = (0.5 * mmToUnits) / Math.SQRT2;
-      for (let d = step; d * Math.SQRT2 <= TOWN_LABEL_MAX_SHIFT_MM * mmToUnits; d += step) {
-        const px = l.x + d;
-        const py = l.y + d;
-        if (!inside(tileExtent, px, py)) return;
-        if (!zoneContains(zone, px, py)) {
-          features[l.index] = movedPoint(l.rf, px, py, 'ne');
-          return;
-        }
-      }
+      // À défaut, en haut à droite du point de l'IGN, en partie sur la zone (choix du projet).
+      const [px, py] = clampToTile(l.x, l.y);
+      features[l.index] = movedPoint(l.rf, px, py, 'ne');
       return;
     }
     const g = groups.get(i);
