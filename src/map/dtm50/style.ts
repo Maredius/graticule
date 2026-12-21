@@ -916,7 +916,6 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   PYLONE_METEO: { picto: 'tower', maxScale: 110_000 },
   TOUR_GUET: { picto: 'tower', maxScale: 110_000 },
   RESERVOIR_PONC: { picto: 'tank', maxScale: 110_000 },
-  SILO_PONC: { picto: 'tank', maxScale: 110_000 },
   TRANSFORMATEUR: { picto: 'substation', maxScale: 60_000 },
   // hydro_ponc
   SOURCE: { picto: 'spring', maxScale: 60_000 },
@@ -990,7 +989,6 @@ export const FACILITY_LABELS: Record<string, string> = {
   'Aire de repos ou de service': 'aire de repos',
   'Parc de loisirs': 'parc de loisirs',
   'Parc zoologique': 'zoo',
-  'Centrale électrique': 'centrale électrique',
   Usine: 'usine',
   'Zone industrielle': 'zone industrielle',
   'Divers industriel': 'site industriel',
@@ -1006,6 +1004,24 @@ export const FACILITY_LABELS: Record<string, string> = {
   Gendarmerie: '',
   'Etablissement pénitentiaire': 'prison',
   'Vestige archéologique': 'site archéologique',
+  // Établissements d'enseignement : Other Important Facility (AL010, PO_7222), « [featureFunction] ».
+  // Le fanion P00016 (PO_0478) irait sur le bâtiment scolaire, que les tuiles ne désignent pas.
+  'Enseignement primaire': 'école',
+  Collège: 'collège',
+  Lycée: 'lycée',
+  'Enseignement supérieur': 'enseignement supérieur',
+  Université: 'université',
+  "Autre établissement d'enseignement": 'établissement scolaire',
+};
+
+/**
+ * Bâtiments remarquables écrits (bâtiment A00006 et écriture) : château (Castle, AL013, PO_1601,
+ * « Castle ») et silo (Silo, AM020, PO_0109, « Silo »). Les centrales électriques sont dessinées
+ * avec les objets de la BD TOPO (`bdtopo.ts`), qui distinguent leur source d'énergie.
+ */
+export const BUILDING_LABELS: Record<string, string> = {
+  CHATEAU_SURF: 'château',
+  SILO_SURF: 'silo',
 };
 
 /**
@@ -1222,6 +1238,7 @@ function geometryStyles(
           out.push(picto(ctx, 'church', Z.point, true));
         }
         if (symbo === 'MONUMENT_SURF' && s <= 60_000) out.push(picto(ctx, 'monument', Z.point, true));
+        if (symbo in BUILDING_LABELS && s <= 60_000) out.push(descriptiveLabel(ctx, BUILDING_LABELS[symbo]));
         return out;
       }
       if (s > 150_000) return null;
@@ -1423,6 +1440,11 @@ function geometryStyles(
     case 'routier_ponc': {
       if (symbo in POINT_FACILITIES) {
         return s <= 60_000 ? [picto(ctx, 'building08'), descriptiveLabel(ctx, POINT_FACILITIES[symbo])] : null;
+      }
+      // Silo en point (PO_0112) : objet localisé P00010 et « Silo ».
+      if (symbo === 'SILO_PONC') {
+        if (s > 110_000) return null;
+        return s <= 60_000 ? [picto(ctx, 'located'), descriptiveLabel(ctx, 'silo')] : [picto(ctx, 'located')];
       }
       const def = POINT_PICTOS[symbo];
       if (!def || s > def.maxScale) return null;

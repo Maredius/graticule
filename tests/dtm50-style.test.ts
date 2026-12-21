@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import RenderFeature from 'ol/render/Feature.js';
 import type Style from 'ol/style/Style.js';
-import { FACILITY_LABELS, POINT_FACILITIES, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction } from '../src/map/dtm50/style.ts';
+import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction } from '../src/map/dtm50/style.ts';
 import { mm } from '../src/map/dtm50/palette.ts';
 
 const boundary = (symbo: string) =>
@@ -69,4 +69,17 @@ test('stations de pompage du Plan IGN reprises en installations ponctuelles (PO_
   // Le pictogramme P00006 est dessiné sur un canevas : vérifié dans le navigateur, pas ici.
   assert.equal(POINT_FACILITIES.STATION_DE_POMPAGE, 'station de pompage');
   assert.equal(POINT_FACILITIES.USINE_ELEVATRICE, 'station de pompage');
+});
+
+test('établissements d’enseignement en installations (PO_7222), centrales laissées à la BD TOPO', () => {
+  assert.equal(FACILITY_LABELS['Enseignement primaire'], 'école');
+  assert.equal(FACILITY_LABELS['Lycée'], 'lycée');
+  assert.equal(FACILITY_LABELS['Université'], 'université');
+  // Les centrales sont écrites selon leur source d'énergie par bdtopo.ts : pas de doublon.
+  assert.equal(FACILITY_LABELS['Centrale électrique'], undefined);
+});
+
+test('châteaux et silos : bâtiment et écriture (PO_1601, PO_0109)', () => {
+  assert.equal(BUILDING_LABELS.CHATEAU_SURF, 'château');
+  assert.equal(BUILDING_LABELS.SILO_SURF, 'silo');
 });
