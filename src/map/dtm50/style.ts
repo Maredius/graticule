@@ -34,6 +34,7 @@ import {
   STREET,
   BRIDGE_INFO,
   type BridgeInfo,
+  CEMETERY_RELIGION,
   IN_BUILT_UP,
   LANDMARK_BUILDINGS,
   LARGER_THAN_SYMBOL,
@@ -1344,10 +1345,12 @@ function geometryStyles(
         ];
       }
       if (symbo.startsWith('CIMETIERE') || symbo === 'NECROPOLE_NATIONALE') {
-        // PO_0209 : contour tireté L00210, croix P00253 au centre.
+        // PO_0209 : contour tireté L00210, croix P00253 au centre ; cimetière juif (PO_0211, « T »
+        // P00255) ou musulman (PO_0210, croissant P00254) quand son nom le dit.
+        const sym = nature === 'jewish' ? 'cemeteryT' : nature === 'islamic' ? 'cemeteryCrescent' : 'cemeteryCross';
         return [
           new Style({ zIndex: Z.areaFeature, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) }),
-          picto(ctx, 'cemeteryCross', Z.point, true),
+          picto(ctx, sym, Z.point, true),
         ];
       }
       if (symbo === 'RESERVOIR_EAU_SURF') return [area(DTM50.cyan31, Z.water, outline(ctx, DTM50.cyan, 0.2))];
@@ -2232,6 +2235,8 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
     let nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     if (nature === 'Espace public Vert') nature += `#${parkSize(feature)}`;
+    // Cimetière que son nom dit israélite ou musulman (voir `annotateCemeteries`).
+    if (layer === 'bati_surf' && feature.get(CEMETERY_RELIGION)) nature = String(feature.get(CEMETERY_RELIGION));
     const geomType = feature.getGeometry()?.getType() ?? '';
     // Haies de la BD TOPO : le Plan IGN les verse dans ses zones boisées, en bandes étroites qui
     // recouvraient les haies de la BD HAIE. Une haie est un objet Hedgerow (EA020), pas une

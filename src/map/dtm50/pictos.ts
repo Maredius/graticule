@@ -895,6 +895,32 @@ export const PICTOS = {
       c.stroke();
     },
   },
+  /** P00254 cimetière musulman : croissant de 1,3 mm ouvert vers le haut sur une hampe, 1,3 × 2 mm, traits de 0,25 mm. */
+  cemeteryCrescent: {
+    w: 1.3,
+    h: 2,
+    anchor: [0.65, 1],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.beginPath();
+      c.arc(0.65, 0, 0.65, 0, Math.PI);
+      c.arc(0.65, 0, 0.4, Math.PI, 0, true);
+      c.closePath();
+      c.fill();
+      c.fillRect(0.525, 0.6, 0.25, 1.4);
+    },
+  },
+  /** P00255 cimetière juif : « T » de 1,4 × 2 mm, traits de 0,25 mm. */
+  cemeteryT: {
+    w: 1.4,
+    h: 2,
+    anchor: [0.7, 1],
+    draw: (c) => {
+      c.fillStyle = K;
+      c.fillRect(0, 0, 1.4, 0.25);
+      c.fillRect(0.575, 0.25, 0.25, 1.75);
+    },
+  },
   /** P00253 croix de cimetière : 1,1 × 2 mm, traits de 0,25 mm. */
   cemeteryCross: {
     w: 1.1,
