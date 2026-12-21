@@ -1223,17 +1223,25 @@ function geometryStyles(
         case 'ZONE_MARINE':
           return [area(DTM50.cyan31, Z.sea)];
         case 'ZONE_D_ESTRAN':
-          // PO_1764 : trame noire à 12 %, points de 0,25 mm tous les 0,8 mm sur le pourtour.
-          return [
-            area(DTM50.black12, Z.sea + 0.5),
-            marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 0.8, length: 0.25, lw: 0.1 }, Z.sea + 0.6),
-          ];
+          // PO_1764 : trame noire à 12 % (A00048) sur l'eau de marée (A00007), qu'elle ne doit pas
+          // masquer. Les points du pourtour suivent la laisse de basse mer (`hydro_laisse`).
+          return [area(DTM50.foreshore, Z.sea + 0.5)];
         case 'ZONE_MARAIS':
           return s <= 150_000 ? [patternArea(ctx, 'marsh', Z.water)] : null;
         default:
           return null;
       }
     }
+
+    case 'hydro_laisse':
+      if (!isLine) return null;
+      // Trait de côte (Land Water Boundary BA010, PO_1763) : L00015.
+      if (symbo === 'LAISSE_HAUTES_MERS') return [line(ctx, DTM50.cyan, 0.2, Z.coast)];
+      // Pourtour de l'estran (PO_1764) : P00047, points de 0,25 mm tous les 0,8 mm.
+      if (symbo === 'LAISSE_BASSES_MERS') {
+        return s <= 150_000 ? [marks(ctx, { kind: 'dot', color: DTM50.black, spacing: 0.8, length: 0.25, lw: 0.1 }, Z.sea + 0.6)] : null;
+      }
+      return null;
 
     case 'oro_courbe': {
       if (!isLine) return null;

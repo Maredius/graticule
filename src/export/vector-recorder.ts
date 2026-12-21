@@ -727,7 +727,12 @@ export class RecordingContext2D {
     if (!this.pending.size) return;
     for (const [key, paths] of this.pending) {
       const [gs, name, rule] = key.split('|');
-      this.items.push('q\n', ...(gs ? [`/${gs} gs\n`] : []), `/Pattern cs /${name} scn\n`, ...paths, `${rule}\nQ\n`);
+      // Pas de `push(...paths)` : une grande suite dépasserait la pile d'appels.
+      this.items.push('q\n');
+      if (gs) this.items.push(`/${gs} gs\n`);
+      this.items.push(`/Pattern cs /${name} scn\n`);
+      for (const p of paths) this.items.push(p);
+      this.items.push(`${rule}\nQ\n`);
     }
     this.pending.clear();
     this.last = null;
@@ -846,7 +851,7 @@ export class RecordingContext2D {
       const gsAlpha = this.st.globalAlpha >= 0.999 ? '' : this.res.alpha(this.st.globalAlpha, this.st.globalAlpha);
       const key = `${gsAlpha}|${name}|${rule}`;
       const paths = this.pending.get(key);
-      if (paths) paths.push(...this.path);
+      if (paths) for (const p of this.path) paths.push(p);
       else this.pending.set(key, [...this.path]);
       this.res.stats.patternFills += 1;
       return;

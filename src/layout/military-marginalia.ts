@@ -1710,6 +1710,26 @@ const DTM50_LEGEND: LegendSection[] = [
     ],
   },
   {
+    en: 'COASTAL HYDROGRAPHIC FEATURES',
+    fr: 'HYDROGRAPHIE CÔTIÈRE',
+    items: [
+      {
+        // BA023 : trame noire à 12 % sur l'eau de marée, points P00047 (PO_1764).
+        label: 'Estran',
+        en: 'Foreshore',
+        maxScale: 60_000,
+        draw: (p, x, y, w, h, ctx) => {
+          legendArea(DTM50.foreshore)(p, x, y, w, h, ctx);
+          const nx = Math.max(1, Math.round(w / 0.8));
+          const ny = Math.max(1, Math.round(h / 0.8));
+          const dot = (cx: number, cy: number) => p.circle(cx, cy, 0.125, { fill: DTM50.black, lw: 0 });
+          for (let i = 0; i <= nx; i++) for (const e of [y, y + h]) dot(x + (i * w) / nx, e);
+          for (let j = 1; j < ny; j++) for (const e of [x, x + w]) dot(e, y + (j * h) / ny);
+        },
+      },
+    ],
+  },
+  {
     en: 'VEGETATION',
     fr: 'VÉGÉTATION',
     items: [
@@ -3200,7 +3220,10 @@ function makeElevationBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
       // Relief insignifiant (< 100 m) : ni teintes ni index, seulement points cotés et réseau
       // hydrographique (DTM50 § 3.3.6.3.4)
       const flat = g.max - Math.max(0, g.min) < 100;
-      const cls = (v: number) => (Number.isNaN(v) ? -1 : v <= 0 ? 3 : flat ? 2 : v >= t2 ? 0 : v >= t1 ? 1 : 2);
+      // Altitude nulle ou négative : l'eau vient des surfaces du Plan IGN ; à défaut seulement, du
+      // MNT (un polder sous le niveau de la mer n'est pas en eau).
+      const waterFromDem = !ctx.data?.hydro;
+      const cls = (v: number) => (Number.isNaN(v) ? -1 : v <= 0 && waterFromDem ? 3 : flat ? 2 : v >= t2 ? 0 : v >= t1 ? 1 : 2);
       const fills = ['#9a9a9a', '#d4d4d4', '#ffffff', '#9fc4e6'];
       const cw = bw / g.cols;
       const ch = bh / g.rows;
@@ -3370,7 +3393,6 @@ function drawHydro(
 ): void {
   const hydro = ctx.data?.hydro;
   if (!hydro) return;
-  const fs = p.fs;
   const { bx, by, bw, bh } = box;
   const project = (line: Array<[number, number]>, step: number) => {
     const out: MmPt[] = [];
@@ -3383,15 +3405,6 @@ function drawHydro(
     if (q) out.push(q);
     return out;
   };
-  for (const ring of hydro.water) {
-    const pts = project(ring, Math.max(1, Math.floor(ring.length / 80)));
-    if (pts.length < 3) continue;
-    const xs = pts.map((q) => q[0]);
-    const ys = pts.map((q) => q[1]);
-    if (Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < minWaterMm) continue;
-    const clipped = clipPolygon(pts, bx, by, bx + bw, by + bh);
-    if (clipped.length >= 3) p.poly(clipped, { fill: WATER_FILL, stroke: WATER_LINE, lw: 0.1 });
-  }
   const color = opts.color ?? WATER_LINE;
   const lw = opts.lw ?? 0.2;
   const drawLine = (line: Array<[number, number]>) => {
@@ -3403,7 +3416,52 @@ function drawHydro(
   };
   for (const r of hydro.rivers) if (r.km >= (opts.minRiverKm ?? 0)) drawLine(r.line);
   for (const line of hydro.coast) drawLine(line);
-  void fs;
+
+  // Surfaces en eau par-dessus les axes des cours d'eau : une rivière large se lit à ses rives.
+  // Mer et estran sont découpés en tuiles : tous les contours d'abord, puis tous les aplats, qui
+  // recouvrent les contours intérieurs. Seule la moitié extérieure du trait de côte reste visible.
+  const areas: MmPt[][] = [];
+  for (const { rings, cut } of hydro.water) {
+    const outer = project(rings[0], 1);
+    if (outer.length < 3) continue;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [qx, qy] of outer) {
+      x0 = Math.min(x0, qx);
+      y0 = Math.min(y0, qy);
+      x1 = Math.max(x1, qx);
+      y1 = Math.max(y1, qy);
+    }
+    if (x1 < bx || x0 > bx + bw || y1 < by || y0 > by + bh) continue;
+    if (!cut && Math.min(x1 - x0, y1 - y0) < minWaterMm) continue;
+    // Îles reliées au contour par un aller-retour : un seul tracé, découpable au cadre.
+    const pts = [...outer];
+    for (const hole of rings.slice(1)) pts.push(...project(hole, 1), outer[outer.length - 1]);
+    const clipped = clipPolygon(pts, bx, by, bx + bw, by + bh);
+    if (clipped.length >= 3) areas.push(clipped);
+  }
+  // Rives sans les bords ajoutés par la découpe au cadre (leurs angles dépasseraient du schéma).
+  const shores = areas.flatMap((pts) => {
+    const onFrame = (a: MmPt, b: MmPt) =>
+      [bx, bx + bw].some((v) => Math.abs(a[0] - v) < 1e-6 && Math.abs(b[0] - v) < 1e-6) ||
+      [by, by + bh].some((v) => Math.abs(a[1] - v) < 1e-6 && Math.abs(b[1] - v) < 1e-6);
+    const runs: MmPt[][] = [];
+    let run: MmPt[] = [];
+    pts.forEach((a, k) => {
+      const b = pts[(k + 1) % pts.length];
+      if (!run.length) run.push(a);
+      if (onFrame(a, b)) {
+        if (run.length > 1) runs.push(run);
+        run = [];
+      } else {
+        run.push(b);
+      }
+    });
+    if (run.length > 1) runs.push(run);
+    return runs;
+  });
+  for (const pts of shores) p.line(pts, 0.28, WATER_LINE);
+  for (const pts of areas) p.poly(pts, { fill: WATER_FILL, lw: 0 });
+  for (const pts of shores) p.line(pts, 0.1, WATER_FILL);
 }
 
 // ----- Schéma des limites -----------------------------------------------------
@@ -3486,6 +3544,7 @@ function makeBoundariesBlock(p: Painter, ctx: MarginaliaContext): MarginBlock {
         return [bx + ((q[0] - sheet.mapLeftMm) / sheet.mapWidthMm) * bw, by + ((q[1] - sheet.mapTopMm) / sheet.mapHeightMm) * bh];
       };
       drawHydro(p, ctx, toBox, { bx, by, bw, bh }, 1.2 * fs);
+      p.rect(bx, by, bw, bh, { stroke: INK, lw: 0.25 });
       const areas: Array<{ name: string; sx: number; sy: number; n: number; level: number }> = [];
       const levels = new Set<number>();
       for (const f of [...list].sort((a, b) => b.level - a.level)) {
