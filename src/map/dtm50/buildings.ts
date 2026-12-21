@@ -113,66 +113,6 @@ const STREET_CANDIDATES = /^(NON_CLASSEE|NON_CLASSEE_RESTREINT|NON_REVETUE_CARRO
  * voies non classées du Plan IGN dont le début, le milieu et la fin sont dans une zone bâtie de
  * la tuile sont marquées comme rues.
  */
-/** Zone bâtie qui contient le point d'écriture d'un nom de ville (voir `annotateTownZones`). */
-export const TOWN_ZONE = 'dtm50_zone_ville';
-
-/** Zone bâtie d'une tuile : anneaux (coordonnées à plat) et emprise. */
-export interface BuiltUpZone {
-  flat: number[];
-  endss: number[][];
-  extent: number[];
-}
-
-/**
- * Zone bâtie d'un nom de ville, avec l'emprise de la tuile. La zone est coupée au bord de la
- * tuile (plus une marge) : au-delà, on ne sait pas où elle s'arrête. Et OpenLayers n'écrit
- * pas un texte dont le point d'ancrage sort de la tuile qui le porte.
- */
-export interface TownZone extends BuiltUpZone {
-  tileExtent: number[];
-}
-
-/** Le point est-il dans la zone bâtie ? */
-export function zoneContains(z: BuiltUpZone, x: number, y: number): boolean {
-  return (
-    x >= z.extent[0] && x <= z.extent[2] && y >= z.extent[1] && y <= z.extent[3] && linearRingssContainsXY(z.flat, 0, z.endss, 2, x, y)
-  );
-}
-
-function builtUpZones(features: FeatureLike[]): BuiltUpZone[] {
-  const zones: BuiltUpZone[] = [];
-  for (const f of features) {
-    const rf = f as RenderFeature;
-    if (rf.get('layer') === 'bati_zone_surf' && rf.getType() === 'Polygon') {
-      const flat = rf.getFlatCoordinates();
-      zones.push({ flat, endss: inflateEnds(flat, rf.getEnds() as number[]), extent: rf.getExtent() });
-    }
-  }
-  return zones;
-}
-
-/**
- * Noms des villes et villages (catalogue § 3.6.2, figure 21) : on retient la zone bâtie qui
- * contient le point d'écriture de l'IGN (le centre du bourg). Le style y écrit le nom s'il y
- * tient, et sinon le pose à côté, en haut à droite.
- */
-export function annotateTownZones(
-  features: FeatureLike[],
-  isTownLabel: (rf: RenderFeature) => boolean,
-  tileExtent: number[],
-): void {
-  let zones: BuiltUpZone[] | null = null;
-  for (const f of features) {
-    const rf = f as RenderFeature;
-    if (rf.get('layer') !== 'toponyme_localite_ponc' || !isTownLabel(rf)) continue;
-    const flat = rf.getFlatCoordinates();
-    if (flat.length < 2) continue;
-    zones ??= builtUpZones(features);
-    const zone = zones.find((z) => zoneContains(z, flat[0], flat[1]));
-    if (zone) rf.getProperties()[TOWN_ZONE] = { ...zone, tileExtent } satisfies TownZone;
-  }
-}
-
 export function annotateStreets(features: FeatureLike[]): void {
   const zones: { flat: number[]; endss: number[][]; extent: number[] }[] = [];
   const roads: RenderFeature[] = [];

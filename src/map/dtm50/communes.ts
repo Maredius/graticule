@@ -1,5 +1,6 @@
 /**
- * Rang d'importance des villes et villages d'après leur population (simili DTM50).
+ * Rang d'importance des villes et villages d'après leur population et leur rôle administratif
+ * (simili DTM50).
  *
  * Catalogue de représentation DTM50 (DGIWG 252-2), § 3.6.1.1 : quand la population est connue,
  * elle fixe le rang de la zone bâtie, et donc le style de son nom (« 1st » à « 5th class »,
@@ -17,6 +18,13 @@
  * proche, si son centre est à moins de `MATCH_DISTANCE_M`. Sans correspondance (nom d'une
  * quartier, fichier absent…), le classement de l'IGN est gardé.
  *
+ * Importance administrative (§ 3.6.1.2) : le rang peut aussi venir du rôle administratif de la
+ * commune. On garde le plus important des deux rangs (choix du projet) :
+ * - chef-lieu de région ou de département (subdivision de 1er ordre) : 2e rang ;
+ * - chef-lieu d'arrondissement (sous-préfecture, 2e ordre) : 3e rang ;
+ * - bureau centralisateur de canton (3e ordre, bourg principal) : 4e rang.
+ * Le fichier porte ce rang en 6e champ (0 : aucun), tiré du code officiel géographique de l'INSEE.
+ *
  * Communes nouvelles : le Plan IGN écrit le nom du bourg de chaque commune déléguée
  * (Caumont-l'Éventé, Saint-Martin-des-Besaces…). L'INSEE ne leur donne plus de population : la
  * déléguée chef-lieu prend celle de la commune nouvelle, les autres sont au 5e rang.
@@ -26,7 +34,7 @@ import { toLonLat, type ProjectionLike } from 'ol/proj.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 
-/** Propriété posée sur les noms de lieux du Plan IGN : rang de 1 à 5 d'après la population. */
+/** Propriété posée sur les noms de lieux du Plan IGN : rang de 1 à 5 (population ou rôle administratif). */
 export const POPULATION_RANK = 'dtm50_population_rank';
 
 /**
@@ -66,14 +74,19 @@ export const TOWN_TYPOS = new Set([
 
 interface CommunesFile {
   date?: string;
-  /** Nom, longitude, latitude, population, nature (0 actuelle, 1 déléguée chef-lieu, 2 autre). */
-  data: [string, number, number, number, number?][];
+  /**
+   * Nom, longitude, latitude, population, nature (0 actuelle, 1 déléguée chef-lieu, 2 autre),
+   * rang administratif (2 à 4, 0 ou absent : aucun).
+   */
+  data: [string, number, number, number, number?, number?][];
 }
 
 interface Commune {
   lon: number;
   lat: number;
   population: number;
+  /** Rang dû au rôle administratif (2 à 4), 0 si aucun. */
+  admin: number;
 }
 
 const byName = new Map<string, Commune[]>();
@@ -105,14 +118,14 @@ export function populationRank(population: number): number {
 
 /** Ajoute des communes à l'index (chargement du fichier, ou tests). */
 export function indexCommunes(rows: CommunesFile['data']): void {
-  for (const [name, lon, lat, population, nature] of rows) {
+  for (const [name, lon, lat, population, nature, admin] of rows) {
     const key = normalizeName(name);
     const list = byName.get(key);
     // Commune déléguée ou associée (hors chef-lieu) : petit bourg, 5e rang.
-    const commune = { lon, lat, population: nature === 2 ? 0 : population };
+    const commune = nature === 2 ? { lon, lat, population: 0, admin: 0 } : { lon, lat, population, admin: admin ?? 0 };
     if (list) list.push(commune);
     else byName.set(key, [commune]);
-    if (!nature) currentCommunes.push({ name, lon, lat, population });
+    if (!nature) currentCommunes.push({ name, lon, lat, population, admin: admin ?? 0 });
   }
 }
 
@@ -165,8 +178,8 @@ function distanceM(lon1: number, lat1: number, lon2: number, lat2: number): numb
   return Math.hypot((lon2 - lon1) * k, lat2 - lat1) * 111_195;
 }
 
-/** Population de la commune nommée `name` la plus proche du point, ou `null`. */
-export function communePopulation(name: string, lon: number, lat: number): number | null {
+/** Commune nommée `name` la plus proche du point (à moins de `MATCH_DISTANCE_M`), ou `null`. */
+function nearestCommune(name: string, lon: number, lat: number): Commune | null {
   const list = byName.get(normalizeName(name));
   if (!list) return null;
   let best: Commune | null = null;
@@ -178,7 +191,24 @@ export function communePopulation(name: string, lon: number, lat: number): numbe
       bestD = d;
     }
   }
-  return best ? best.population : null;
+  return best;
+}
+
+/** Population de la commune nommée `name` la plus proche du point, ou `null`. */
+export function communePopulation(name: string, lon: number, lat: number): number | null {
+  return nearestCommune(name, lon, lat)?.population ?? null;
+}
+
+/**
+ * Rang (1 à 5) de la commune nommée `name` la plus proche du point, ou `null` : le plus
+ * important du rang de population (§ 3.6.1.1) et du rang administratif (§ 3.6.1.2).
+ */
+export function communeRank(name: string, lon: number, lat: number): number | null {
+  if (name === 'Paris') return 1;
+  const c = nearestCommune(name, lon, lat);
+  if (!c) return null;
+  const rank = populationRank(c.population);
+  return c.admin > 0 ? Math.min(rank, c.admin) : rank;
 }
 
 /** Pose le rang d'après la population sur les noms de communes d'une tuile du Plan IGN. */
@@ -192,7 +222,7 @@ export function annotatePopulationRanks(features: FeatureLike[], projection: Pro
     const flat = rf.getFlatCoordinates();
     if (!name || flat.length < 2) continue;
     const [lon, lat] = toLonLat([flat[0], flat[1]], projection);
-    const population = communePopulation(name, lon, lat);
-    if (population !== null) rf.getProperties()[POPULATION_RANK] = name === 'Paris' ? 1 : populationRank(population);
+    const rank = communeRank(name, lon, lat);
+    if (rank !== null) rf.getProperties()[POPULATION_RANK] = rank;
   }
 }

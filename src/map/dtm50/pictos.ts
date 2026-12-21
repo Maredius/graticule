@@ -293,6 +293,23 @@ export const PICTOS = {
       circle(c, 0.8, 0.94, 0.15, K);
     },
   },
+  /**
+   * P00071 rocher (« rock formation ») : six traits de 0,6 mm à 60° autour d'un cercle ouvert de
+   * 0,25 mm, trait de 0,25 mm, brun 1815.
+   */
+  rock: {
+    w: 1.8,
+    h: 1.8,
+    anchor: [0.9, 0.9],
+    draw: (c) => {
+      const r = 0.125;
+      circle(c, 0.9, 0.9, r, undefined, DTM50.brown, 0.1);
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 + Math.PI / 2;
+        seg(c, 0.9 + Math.cos(a) * (r + 0.05), 0.9 + Math.sin(a) * (r + 0.05), 0.9 + Math.cos(a) * (r + 0.65), 0.9 + Math.sin(a) * (r + 0.65), DTM50.brown, 0.25);
+      }
+    },
+  },
   /** P00050 bâtiment : carré plein de 0,5 mm. */
   building: { w: 0.5, h: 0.5, anchor: [0.25, 0.25], draw: (c) => ((c.fillStyle = K), c.fillRect(0, 0, 0.5, 0.5)) },
   /** P00006 bâtiment : carré plein de 0,8 mm. */

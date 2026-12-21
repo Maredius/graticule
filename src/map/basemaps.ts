@@ -8,15 +8,24 @@ import type OlVectorTile from 'ol/VectorTile.js';
 import type FeatureFormat from 'ol/format/Feature.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { LoadFunction } from 'ol/Tile.js';
+import type { TileCoord } from 'ol/tilecoord.js';
+import type RenderFeature from 'ol/render/Feature.js';
 import { reprojectTileFeatures, type TargetProjection } from './dtm50/tile-projection.ts';
 import { readPlanIgnTile, type PlanIgnArchive } from './dtm50/plan-ign-tiles.ts';
 import { loadVectorTile } from './tile-loader.ts';
-import { createDtm50StyleFunction, type Dtm50StyleOptions, type Dtm50StyleRole } from './dtm50/style.ts';
+import {
+  createDtm50StyleFunction,
+  localityLabelSize,
+  waterNameSize,
+  type Dtm50StyleOptions,
+  type Dtm50StyleRole,
+} from './dtm50/style.ts';
+import { placeLocalityLabels, placeWaterNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
-import { annotateBridges, annotateBuildings, annotateStreets, annotateTownZones } from './dtm50/buildings.ts';
+import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
-import { annotatePopulationRanks, loadCommunePopulations, TOWN_TYPOS } from './dtm50/communes.ts';
+import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
@@ -61,26 +70,46 @@ export function retryingVectorTileLoad(
    */
   onFinalFailure?: () => void,
   /** Traitement des objets d'une tuile décodée, avant affichage (éventuellement différé). */
-  postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>,
+  postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent, tileCoord: TileCoord) => void | Promise<void>,
   /** Projection de la vue : objets reprojetés une fois au chargement (voir `tile-projection.ts`). */
   targetProjection?: TargetProjection,
   /** Copie du Plan IGN servie avec le site, lue d'abord (voir `dtm50/plan-ign-tiles.ts`). */
   archive?: PlanIgnArchive,
+  /** Octets partagés avec les autres lecteurs de la même tuile (voir `sharedTileBytes`). */
+  shared = false,
 ): LoadFunction {
   return (tile, url) => {
     const vt = tile as OlVectorTile<FeatureLike>;
     vt.setLoader((extent, _resolution, projection) => {
       const [z, x, y] = vt.tileCoord;
+      const deliver = async (buf: ArrayBuffer) => {
+        const features = buf.byteLength
+          ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
+          : [];
+        await postProcess?.(features, projection, extent, vt.tileCoord);
+        vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
+      };
+      if (shared && archive) {
+        // Octets lus une fois (voir `sharedTileBytes`), puis décodés pour cette tuile.
+        void sharedTileBytes(archive, z, x, y, onRetry).then(async (buf) => {
+          try {
+            if (buf === null) throw new Error('tuile en échec');
+            await deliver(buf);
+          } catch {
+            if (onFinalFailure) {
+              onFinalFailure();
+              vt.setFeatures([]);
+            } else {
+              vt.onError();
+            }
+          }
+        });
+        return;
+      }
       void loadVectorTile({
         url,
         readArchive: archive ? () => readPlanIgnTile(archive, z, x, y) : undefined,
-        deliver: async (buf) => {
-          const features = buf.byteLength
-            ? (format.readFeatures(buf, { extent, featureProjection: projection }) as FeatureLike[])
-            : [];
-          await postProcess?.(features, projection, extent);
-          vt.setFeatures(reprojectTileFeatures(vt, features, projection, targetProjection));
-        },
+        deliver,
         fail: () => {
           if (onFinalFailure) {
             onFinalFailure();
@@ -93,6 +122,67 @@ export function retryingVectorTileLoad(
       });
     });
   };
+}
+
+/**
+ * Octets d'une tuile du Plan IGN, lus une seule fois pour tous ceux qui en ont besoin : la
+ * couche des bâtiments détaillés et le placement des noms de hameaux (tuiles principales du
+ * niveau au-dessus), qui lisent les mêmes tuiles. Les dernières tuiles lues sont gardées un
+ * moment ; `null` si la tuile est en échec.
+ */
+const sharedTiles = new Map<string, Promise<ArrayBuffer | null>>();
+const SHARED_TILES_KEPT = 256;
+
+function sharedTileBytes(archive: PlanIgnArchive, z: number, x: number, y: number, onRetry?: () => void): Promise<ArrayBuffer | null> {
+  const key = `${archive}/${z}/${x}/${y}`;
+  let p = sharedTiles.get(key);
+  if (!p) {
+    p = new Promise<ArrayBuffer | null>((resolve) => {
+      void loadVectorTile({
+        url: PLAN_IGN_TILES_URL.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)),
+        readArchive: () => readPlanIgnTile(archive, z, x, y),
+        deliver: (buf) => resolve(buf),
+        fail: () => resolve(null),
+        onRetry,
+      });
+    });
+    sharedTiles.set(key, p);
+    // Une tuile en échec n'est pas gardée : elle sera relue à la prochaine demande.
+    void p.then((buf) => {
+      if (buf === null) sharedTiles.delete(key);
+    });
+    while (sharedTiles.size > SHARED_TILES_KEPT) sharedTiles.delete(sharedTiles.keys().next().value as string);
+  }
+  return p;
+}
+
+/** Niveau de tuiles principal à partir duquel les hameaux sont écrits (1:75 000 et plus grand). */
+const HAMLET_PLACEMENT_MIN_ZOOM = 12;
+const BUILDING_FORMAT = new MVT({ layers: ['bati_surf'] });
+
+/**
+ * Emprises des bâtiments (Web Mercator) des quatre tuiles du niveau détaillé couvrant la tuile
+ * principale `z/x/y` : ce sont celles que lit la couche des bâtiments (tuiles de 128 px).
+ */
+async function detailedBuildingExtents(tileCoord: TileCoord, projection: Projection): Promise<number[][]> {
+  const [z, x, y] = tileCoord;
+  const grid = createXYZ({ maxZoom: 18, tileSize: 256 });
+  const children: [number, number, number][] = [];
+  for (let dx = 0; dx < 2; dx++) for (let dy = 0; dy < 2; dy++) children.push([z + 1, 2 * x + dx, 2 * y + dy]);
+  const extents: number[][] = [];
+  await Promise.all(
+    children.map(async (c) => {
+      const buf = await sharedTileBytes('plan-ign-bati', c[0], c[1], c[2]);
+      if (!buf || !buf.byteLength) return;
+      try {
+        const features = BUILDING_FORMAT.readFeatures(buf, { extent: grid.getTileCoordExtent(c), featureProjection: projection }) as FeatureLike[];
+        for (const f of features) extents.push((f as RenderFeature).getExtent());
+      } catch {
+        // Tuile illisible : les hameaux de cette part sont placés sans leurs bâtiments.
+      }
+    }),
+  );
+  return extents;
 }
 
 /** Tuiles vectorielles du Plan IGN (Géoplateforme), données brutes sans style. */
@@ -143,9 +233,11 @@ interface Dtm50SourceSpec {
   stats: ExportTileStats;
   report: () => void;
   exportMode: boolean;
-  postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent) => void | Promise<void>;
+  postProcess?: (features: FeatureLike[], projection: Projection, extent: Extent, tileCoord: TileCoord) => void | Promise<void>;
   viewProjection?: TargetProjection;
   archive?: PlanIgnArchive;
+  /** Octets des tuiles partagés avec `detailedBuildingExtents` (niveau des bâtiments). */
+  shared?: boolean;
 }
 
 function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
@@ -172,6 +264,7 @@ function createDtm50Source(spec: Dtm50SourceSpec): VectorTileSource {
       spec.postProcess,
       spec.viewProjection,
       spec.archive,
+      spec.shared,
     ),
   });
   if (spec.exportMode) {
@@ -241,13 +334,21 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     archive: 'plan-ign',
     // Les doublons Plan IGN / obstacles du SIA se repèrent au chargement : la liste du SIA doit
     // donc être là avant la première tuile.
-    postProcess: async (features, projection, extent) => {
+    postProcess: async (features, projection, extent, tileCoord) => {
       annotateBridges(features);
       annotateStreets(features);
-      annotateTownZones(features, (rf) => TOWN_TYPOS.has(String(rf.get('txt_typo') ?? '')), extent);
-      await Promise.all([loadSiaObstacles(), loadCommunePopulations()]);
+      thinSpotHeights(features);
+      placeWaterNames(features, extent, waterNameSize);
+      // Noms des hameaux posés à côté de leurs bâtiments : ceux du niveau détaillé (les tuiles
+      // de ce niveau-ci n'ont que les gros bâtiments), lus une seule fois pour les deux sources.
+      const [buildings] = await Promise.all([
+        tileCoord[0] >= HAMLET_PLACEMENT_MIN_ZOOM ? detailedBuildingExtents(tileCoord, projection) : Promise.resolve([]),
+        loadSiaObstacles(),
+        loadCommunePopulations(),
+      ]);
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);
+      placeLocalityLabels(features, extent, localityLabelSize, buildings);
     },
   });
   const buildingsSource = createDtm50Source({
@@ -259,6 +360,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     stats: buildingStats,
     report,
     exportMode,
+    shared: true,
     postProcess: async (features, projection) => {
       annotateBuildings(features);
       await loadSiaObstacles();
