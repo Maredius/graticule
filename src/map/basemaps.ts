@@ -42,9 +42,10 @@ import type Point from 'ol/geom/Point.js';
 import type Geometry from 'ol/geom/Geometry.js';
 import type Projection from 'ol/proj/Projection.js';
 
-/** Sources du fond DTM50 (toutes souveraines : IGN, ASP, SIA, INSEE). */
+/** Sources du fond DTM50 (toutes souveraines : IGN, ASP, Agence ORE, ministère de l'Économie, SIA, INSEE). */
 export const DTM50_CREDITS =
-  '© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; RPG, ASP ; BD HAIE) ; symbologie DTM50';
+  "© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; BD TOPO ; RPG, ASP ; BD HAIE) ; " +
+  "Agence ORE (réseau HTA) ; ministère de l'Économie (prix des carburants : stations-service) ; symbologie DTM50";
 
 /** Mention des sources. La licence du SIA impose de citer le service et la date des obstacles. */
 export function basemapCredits(): string {

@@ -3,6 +3,8 @@
 Fabrique `bdtopo.pmtiles` : les objets rares de la BD TOPO que les tuiles du Plan IGN ne
 portent pas (héliports, piscicultures, conduites forcées, grottes, gares de triage,
 échangeurs, tours de contrôle, stations-service, ports, terrils…), pour toute la France.
+La BD TOPO ne recense qu'environ 230 stations-service : les autres (près de 10 000) viennent
+des données publiques des prix des carburants (ministère de l'Économie, Licence Ouverte).
 
 Le fichier est lu par `src/map/dtm50/bdtopo.ts` à la place du WFS de la Géoplateforme : la
 carte n'envoie plus de requête WFS pour ces objets. Sans le fichier (développement local),
@@ -13,7 +15,9 @@ elle les lit encore sur le WFS, avec les mêmes filtres.
 2. Chaque objet reçoit sa représentation (attribut `dtm50_bdtopo`, mêmes règles que
    `bdtopo.ts`), et seuls les attributs utiles sont gardés : `fictif` (emprise calculée, non
    dessinée) et `numero` (échangeurs).
-3. tippecanoe découpe le tout en tuiles des niveaux 11 à 14, sans rien supprimer.
+3. Les stations-service des prix des carburants sont ajoutées en points, sauf celles à moins
+   de 150 m d'une station de la BD TOPO (même station, déjà dessinée).
+4. tippecanoe découpe le tout en tuiles des niveaux 11 à 14, sans rien supprimer.
 
 Usage :
     python3 scripts/bdtopo-tiles.py OUT_DIR [--bbox ouest,sud,est,nord] [--work-dir DIR]
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -34,6 +39,12 @@ import urllib.request
 from pathlib import Path
 
 WFS = "https://data.geopf.fr/wfs/ows"
+FUEL = (
+    "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/"
+    "prix-des-carburants-en-france-flux-instantane-v2/exports/json?select=id,geom"
+)
+# Distance en deçà de laquelle une station des prix des carburants est celle de la BD TOPO.
+FUEL_SAME_M = 150
 PAGE = 5000
 MIN_ZOOM = 11
 MAX_ZOOM = 14
@@ -140,7 +151,13 @@ def flat(coords):
     return [flat(c) for c in coords]
 
 
-def fetch(out, bbox: list[float] | None) -> dict[str, int]:
+def first_point(coords) -> tuple[float, float]:
+    while not isinstance(coords[0], (int, float)):
+        coords = coords[0]
+    return coords[0], coords[1]
+
+
+def fetch(out, bbox: list[float] | None, fuel_points: list[tuple[float, float]]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for type_name, props, cql, classify in QUERIES:
         if bbox:
@@ -165,11 +182,61 @@ def fetch(out, bbox: list[float] | None) -> dict[str, int]:
                 out.write(json.dumps({"type": "Feature", "properties": keep, "geometry": geom}, ensure_ascii=False))
                 out.write("\n")
                 counts[kind] = counts.get(kind, 0) + 1
+                if kind == "fuelStation":
+                    fuel_points.append(first_point(geom["coordinates"]))
             log(f"  {type_name} : {start + len(features)} objets lus")
             if len(features) < PAGE:
                 break
             start += PAGE
     return counts
+
+
+def get_json(url: str):
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(url, timeout=180) as r:
+                return json.load(r)
+        except Exception as err:
+            log(f"  essai {attempt + 1} en échec ({err}), nouvelle tentative")
+            time.sleep(5 * (attempt + 1))
+    sys.exit(f"Injoignable : {url}")
+
+
+def add_fuel_stations(out, bbox: list[float] | None, bdtopo: list[tuple[float, float]]) -> int:
+    """Stations des prix des carburants absentes de la BD TOPO, en points."""
+    cell = 0.01  # grille d'environ 1 km pour chercher les stations BD TOPO voisines
+    grid: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for lon, lat in bdtopo:
+        grid.setdefault((int(lon // cell), int(lat // cell)), []).append((lon, lat))
+
+    def known(lon: float, lat: float) -> bool:
+        cx, cy = int(lon // cell), int(lat // cell)
+        k = math.cos(math.radians(lat))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for x, y in grid.get((cx + dx, cy + dy), ()):
+                    if math.hypot((x - lon) * k, y - lat) * 111_320 < FUEL_SAME_M:
+                        return True
+        return False
+
+    added = 0
+    for station in get_json(FUEL):
+        g = station.get("geom") or {}
+        lon, lat = g.get("lon"), g.get("lat")
+        if lon is None or lat is None or (lon == 0 and lat == 0):
+            continue
+        if bbox and not (bbox[0] <= lon <= bbox[2] and bbox[1] <= lat <= bbox[3]):
+            continue
+        if known(lon, lat):
+            continue
+        feature = {
+            "type": "Feature",
+            "properties": {KIND: "fuelStation"},
+            "geometry": {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]},
+        }
+        out.write(json.dumps(feature) + "\n")
+        added += 1
+    return added
 
 
 def main() -> None:
@@ -184,10 +251,12 @@ def main() -> None:
     work = args.work_dir or Path(tempfile.mkdtemp(prefix="bdtopo-tiles-"))
     work.mkdir(parents=True, exist_ok=True)
     geojson = work / "bdtopo.geojsonl"
+    fuel_points: list[tuple[float, float]] = []
     with geojson.open("w", encoding="utf-8") as out:
-        counts = fetch(out, bbox)
+        counts = fetch(out, bbox, fuel_points)
+        counts["fuelStation (prix des carburants)"] = add_fuel_stations(out, bbox, fuel_points)
     log("  " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-    if not counts:
+    if not any(counts.values()):
         sys.exit("Aucun objet lu")
     output = args.out_dir / "bdtopo.pmtiles"
     subprocess.run(
