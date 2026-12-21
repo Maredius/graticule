@@ -20,7 +20,7 @@ import {
   type Dtm50StyleOptions,
   type Dtm50StyleRole,
 } from './dtm50/style.ts';
-import { placeLocalityLabels, placeWaterNames, thinSpotHeights } from './dtm50/labels.ts';
+import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
 import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
@@ -338,6 +338,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       annotateBridges(features);
       annotateStreets(features);
       thinSpotHeights(features);
+      thinLocalityNames(features);
       placeWaterNames(features, extent, waterNameSize);
       // Noms des hameaux posés à côté de leurs bâtiments : ceux du niveau détaillé (les tuiles
       // de ce niveau-ci n'ont que les gros bâtiments), lus une seule fois pour les deux sources.
