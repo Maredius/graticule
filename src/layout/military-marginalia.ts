@@ -1465,6 +1465,15 @@ const DTM50_LEGEND: LegendSection[] = [
         },
       },
       {
+        // PO_0182 : tirets de 7 mm, deux points de 0,4 mm dans chaque intervalle de 5,3 mm.
+        label: 'Limite de département',
+        en: 'Second-order administrative',
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.3, DTM50.black, [7.0, 5.3]);
+          for (const at of [1.7, 3.6]) p.circle(x + 7.0 + at, y + h / 2, 0.2, { fill: DTM50.black, lw: 0 });
+        },
+      },
+      {
         // PO_1611 : tirets de 3 mm, point de 0,25 mm dans chaque intervalle, bande noire à 42 %.
         label: 'Terrain militaire, champ de tir',
         en: 'Military area; Firing range',
@@ -1496,6 +1505,13 @@ const DTM50_LEGEND: LegendSection[] = [
       { label: 'Poste électrique ; réservoir', en: 'Power substation; Storage tank', draw: legendPictos('substation', 'tank') },
       { label: 'Monument ; abri', en: 'Monument; Hut', draw: legendPictos('monument', 'hut') },
       { label: 'Carrière, mine', en: 'Extraction mine', draw: legendPictos('mine') },
+      {
+        // SO_0022 (L00210) : emprise des installations (usines, administrations, gendarmeries…).
+        label: 'Installation ; station de pompage',
+        en: 'Facility; Pumping station',
+        maxScale: 60_000,
+        draw: legendSplit(legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }), legendPictos('building08')),
+      },
       {
         label: 'Ruines',
         en: 'Ruins',
