@@ -355,10 +355,25 @@ function buildingStyles(
 }
 
 /** Point intérieur d'une surface des tuiles (pour y poser un pictogramme). */
-function interiorPoint(feature: FeatureLike): Point | undefined {
+export function interiorPoint(feature: FeatureLike): Point | undefined {
   const rf = feature as RenderFeature;
-  const p = typeof rf.getFlatInteriorPoint === 'function' ? rf.getFlatInteriorPoint() : null;
-  return p ? new Point([p[0], p[1]]) : undefined;
+  const geom = feature.getGeometry();
+  const type = geom?.getType();
+  // Point : la géométrie de l'objet elle-même (OpenLayers dessine aussi un point de tuile).
+  if (type === 'Point' || type === 'MultiPoint') return geom as unknown as Point;
+  // Objet lu sur le WFS (`ol/Feature`) : point intérieur de sa géométrie.
+  if (geom && typeof (geom as { getInteriorPoint?: unknown }).getInteriorPoint === 'function') {
+    const c = (geom as unknown as { getInteriorPoint: () => Point }).getInteriorPoint().getCoordinates();
+    return new Point([c[0], c[1]]);
+  }
+  if (geom && typeof (geom as { getInteriorPoints?: unknown }).getInteriorPoints === 'function') {
+    const c = (geom as unknown as { getInteriorPoints: () => MultiPoint }).getInteriorPoints().getFirstCoordinate();
+    return new Point([c[0], c[1]]);
+  }
+  const p = typeof rf.getFlatInteriorPoint === 'function' && type !== 'MultiPolygon' ? rf.getFlatInteriorPoint() : null;
+  if (p) return new Point([p[0], p[1]]);
+  const ps = typeof rf.getFlatInteriorPoints === 'function' ? rf.getFlatInteriorPoints() : null;
+  return ps && ps.length >= 2 ? new Point([ps[0], ps[1]]) : undefined;
 }
 
 // ---------------------------------------------------------------------------------------------

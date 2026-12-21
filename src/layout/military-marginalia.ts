@@ -1513,6 +1513,13 @@ const DTM50_LEGEND: LegendSection[] = [
         draw: legendSplit(legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }), legendPictos('building08')),
       },
       {
+        // P00010 (objet localisé : tour de contrôle) ; P00165 (station-service, AQ170).
+        label: 'Tour de contrôle ; station-service',
+        en: 'Control tower; Motor vehicle station',
+        maxScale: 60_000,
+        draw: legendPictos('located', 'fuelStation'),
+      },
+      {
         label: 'Ruines',
         en: 'Ruins',
         maxScale: 60_000,

@@ -22,7 +22,7 @@ import {
 } from './dtm50/style.ts';
 import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
-import { BDTOPO_EXTRA_MAX_SCALE, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
+import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
 import { annotateBridges, annotateBuildings, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
@@ -517,27 +517,53 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const htaKnown = agriTilesKnown('hta');
   if (htaKnown !== undefined) htaTiles.setVisible(htaKnown);
   else void probeAgriTiles('hta').then((ok) => htaTiles.setVisible(ok));
-  // Objets rares de la BD TOPO absents des tuiles (héliports, piscicultures, conduites forcées,
-  // grottes…), lus sur le WFS à l'emprise de la vue (voir `dtm50/bdtopo.ts`).
+  // Objets rares de la BD TOPO absents des tuiles (héliports, gares de triage, échangeurs,
+  // grottes…) : fichier PMTiles national, ou à défaut WFS à l'emprise de la vue (voir `dtm50/bdtopo.ts`).
   const bdtopoStyle = createBdtopoStyleFunction(styleOptions);
-  const bdtopoLayers = createBdtopoSources(
-    exportMode
-      ? (stats) => {
-          bdtopoStats = { ...stats };
-          report();
-        }
-      : undefined,
-  ).map(
-    (source) =>
+  const onBdtopoProgress = exportMode
+    ? (stats: ExportTileStats) => {
+        bdtopoStats = { ...stats };
+        report();
+      }
+    : undefined;
+  const bdtopoMaxResolution = (BDTOPO_EXTRA_MAX_SCALE / scaleDenominator(1)) * 1.0001;
+  const bdtopoTiles = new VectorTileLayer({
+    renderMode: options.renderMode,
+    source: createAgriTileSource('bdtopo', {
+      sourceResolutionFactor: options.sourceResolutionFactor,
+      onProgress: onBdtopoProgress,
+      viewProjection: options.viewProjection,
+    }),
+    declutter: true,
+    maxResolution: bdtopoMaxResolution,
+    preload: 0,
+    renderBuffer: 60,
+    visible: false,
+    style: bdtopoStyle,
+  });
+  // Repli WFS : sources créées seulement si le fichier manque (aucune requête sinon).
+  const bdtopoWfs = Array.from(
+    { length: BDTOPO_QUERY_COUNT },
+    () =>
       new VectorLayer<VectorSource<Feature<Geometry>>>({
-        source,
         declutter: true,
-        maxResolution: (BDTOPO_EXTRA_MAX_SCALE / scaleDenominator(1)) * 1.0001,
+        maxResolution: bdtopoMaxResolution,
         renderBuffer: 60,
         updateWhileInteracting: false,
+        visible: false,
         style: bdtopoStyle,
       }),
   );
+  const chooseBdtopo = (useTiles: boolean) => {
+    if (!useTiles && !bdtopoWfs[0].getSource()) {
+      createBdtopoSources(onBdtopoProgress).forEach((source, i) => bdtopoWfs[i].setSource(source));
+    }
+    bdtopoTiles.setVisible(useTiles);
+    bdtopoWfs.forEach((l) => l.setVisible(!useTiles));
+  };
+  const bdtopoKnown = agriTilesKnown('bdtopo');
+  if (bdtopoKnown !== undefined) chooseBdtopo(bdtopoKnown);
+  else void probeAgriTiles('bdtopo').then(chooseBdtopo);
   // Zones bâties (dessinées par l'une ou l'autre couche selon l'échelle) : haies et lignes HTA
   // y sont supprimées (SPO_052, voir `dtm50/bua-mask.ts`).
   const zonesLayer = buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff'));
@@ -558,7 +584,8 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     mainLayer('mainBelow'),
     buildingsLayer('buildings'),
     htaTiles,
-    ...bdtopoLayers,
+    bdtopoTiles,
+    ...bdtopoWfs,
     mainLayer('mainAbove'),
     buildingsLayer('buildingSymbols'),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),

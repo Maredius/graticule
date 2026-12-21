@@ -1,9 +1,11 @@
 /**
- * Objets du simili DTM50 absents des tuiles Plan IGN, lus directement dans la BD TOPO sur le
- * service WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue.
+ * Objets du simili DTM50 absents des tuiles Plan IGN, pris dans la BD TOPO.
  *
- * Ce sont des objets rares (au plus quelques centaines par feuille) : une requête filtrée par
- * dalle de 16 km suffit, sans tuiles à fabriquer. Si le service ne répond pas, la carte sort sans eux.
+ * Ce sont des objets rares (environ 27 000 pour la France). Ils sont servis avec le site dans
+ * `tiles/bdtopo.pmtiles`, fabriqué par `scripts/bdtopo-tiles.py` (workflow « Build agri
+ * tiles ») avec les mêmes requêtes que `QUERIES` : la carte n'envoie alors aucune requête WFS
+ * pour eux. Sans ce fichier (développement local), ils sont lus sur le WFS de la Géoplateforme
+ * (`BDTOPO_V3:…`), par dalles de 16 km ; si le service ne répond pas, la carte sort sans eux.
  *
  * - Héliports (aérodromes de nature « Héliport ») : PO_0064, contour L00210, « héliport ».
  * - Piscicultures (zones d'activité « Aquaculture », hors pêcheries déjà dessinées depuis les
@@ -15,6 +17,14 @@
  *   0,3 mm (L00016), tireté quand la conduite est enterrée (PO_1954), « conduite forcée ».
  * - Grottes et gouffres (détails orographiques) : PO_1745, symbole P00183. La BD TOPO ne
  *   donne pas la pente : le symbole n'est pas orienté vers l'amont comme le veut le catalogue.
+ * - Stands de tir (zones d'activité) : Firing Range (FA015, PO_0949), contour L00210, « stand de tir ».
+ * - Terrils (détails orographiques, en point) : Waste Heap (AB507), écriture « terril ».
+ * - Équipements de transport : gares de triage (Railway Yard AN060, PO_2087), ports (BB009,
+ *   PO_1871), gares de marchandises, routières et maritimes (Transportation Station AQ125,
+ *   PO_2109), en contour L00210 et nature écrite ; tours de contrôle (AQ060, PO_0019) en objet
+ *   localisé P00010 et « tour de contrôle » ; stations-service (AQ170, PO_2145) en symbole
+ *   P00165 ; échangeurs (Road Interchange AP020, PO_2365 : pas de symbole) en écriture
+ *   « échangeur » et numéro de sortie. Une emprise calculée par l'IGN (`fictif`) n'a pas de contour.
  */
 
 import type Feature from 'ol/Feature.js';
@@ -22,7 +32,7 @@ import type Geometry from 'ol/geom/Geometry.js';
 import Style, { type StyleFunction } from 'ol/style/Style.js';
 import type VectorSource from 'ol/source/Vector.js';
 import { DTM50 } from './palette.ts';
-import { areaLabel, descriptiveLabel, dtm50RenderContext, line, outline, picto, type Dtm50StyleOptions } from './style.ts';
+import { areaLabel, descriptiveLabel, dtm50RenderContext, interiorPoint, line, outline, picto, type Dtm50StyleOptions } from './style.ts';
 import { createWfsCellSource, type WfsLoadStats } from './wfs.ts';
 
 /** Crédit de la source. */
@@ -32,9 +42,26 @@ export const BDTOPO_ATTRIBUTION = '© IGN — BD TOPO';
 export const BDTOPO_EXTRA_MAX_SCALE = 110_000;
 
 /** Attribut posé sur chaque objet lu : sa représentation. */
-const KIND = 'dtm50_bdtopo';
+export const KIND = 'dtm50_bdtopo';
 
-type Kind = 'heliport' | 'fishFarm' | 'livestock' | 'waterwork' | 'penstock' | 'penstockBuried' | 'cave';
+export type Kind =
+  | 'heliport'
+  | 'fishFarm'
+  | 'livestock'
+  | 'waterwork'
+  | 'firingRange'
+  | 'penstock'
+  | 'penstockBuried'
+  | 'cave'
+  | 'wasteHeap'
+  | 'railYard'
+  | 'port'
+  | 'freightStation'
+  | 'busStation'
+  | 'ferryStation'
+  | 'controlTower'
+  | 'fuelStation'
+  | 'interchange';
 
 interface Query {
   typeName: string;
@@ -48,6 +75,23 @@ const FACILITY_KIND: Record<string, Kind> = {
   Aquaculture: 'fishFarm',
   Elevage: 'livestock',
   "Usine de production d'eau potable": 'waterwork',
+  'Stand de tir': 'firingRange',
+};
+
+const TRANSPORT_KIND: Record<string, Kind> = {
+  'Aire de triage': 'railYard',
+  'Tour de contrôle aérien': 'controlTower',
+  Port: 'port',
+  'Gare fret uniquement': 'freightStation',
+  'Gare routière': 'busStation',
+  'Gare maritime': 'ferryStation',
+};
+
+const TRANSPORT_DETAIL_KIND: Record<string, Kind> = {
+  Echangeur: 'interchange',
+  'Echangeur complet': 'interchange',
+  'Echangeur partiel': 'interchange',
+  'Station service': 'fuelStation',
 };
 
 const QUERIES: Query[] = [
@@ -61,7 +105,7 @@ const QUERIES: Query[] = [
   {
     typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet',
     propertyNames: ['nature', 'nature_detaillee', 'geometrie'],
-    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable')",
+    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir')",
     label: "Zones d'activité BD TOPO",
     kind: (f) => (f.get('nature_detaillee') === 'Pêcherie' ? null : (FACILITY_KIND[String(f.get('nature'))] ?? null)),
   },
@@ -75,11 +119,26 @@ const QUERIES: Query[] = [
   {
     typeName: 'BDTOPO_V3:detail_orographique',
     propertyNames: ['nature', 'geometrie'],
-    cqlFilter: "nature IN ('Grotte','Gouffre')",
+    cqlFilter: "nature IN ('Grotte','Gouffre','Terril')",
     label: 'Grottes',
-    kind: () => 'cave',
+    kind: (f) => (f.get('nature') === 'Terril' ? 'wasteHeap' : 'cave'),
+  },
+  {
+    typeName: 'BDTOPO_V3:equipement_de_transport',
+    propertyNames: ['nature', 'nature_detaillee', 'numero', 'fictif', 'geometrie'],
+    cqlFilter:
+      "nature IN ('Aire de triage','Tour de contrôle aérien','Port','Gare fret uniquement','Gare routière','Gare maritime')" +
+      " OR nature_detaillee IN ('Echangeur','Echangeur complet','Echangeur partiel','Station service')",
+    label: 'Équipements de transport',
+    kind: (f) => TRANSPORT_DETAIL_KIND[String(f.get('nature_detaillee'))] ?? TRANSPORT_KIND[String(f.get('nature'))] ?? null,
   },
 ];
+
+/** Nombre de requêtes WFS (et de sources du repli). */
+export const BDTOPO_QUERY_COUNT = QUERIES.length;
+
+/** Classes et filtres des requêtes (les mêmes que dans `scripts/bdtopo-tiles.py`). */
+export const BDTOPO_QUERIES = QUERIES.map((q) => ({ typeName: q.typeName, cqlFilter: q.cqlFilter }));
 
 /** Sources WFS des objets BD TOPO, une par requête (chargées par dalles, voir `wfs.ts`). */
 export function createBdtopoSources(onProgress?: (stats: WfsLoadStats) => void): VectorSource<Feature<Geometry>>[] {
@@ -116,30 +175,60 @@ export function createBdtopoSources(onProgress?: (stats: WfsLoadStats) => void):
   );
 }
 
-const FACILITY_TEXT: Partial<Record<Kind, string>> = {
+/** Installations en emprise (SO_0022) : nature écrite au centre. */
+export const FACILITY_TEXT: Partial<Record<Kind, string>> = {
   heliport: 'héliport',
   fishFarm: 'pisciculture',
   livestock: 'élevage',
   waterwork: "usine d'eau",
+  firingRange: 'stand de tir',
+  railYard: 'gare de triage',
+  port: 'port',
+  freightStation: 'gare de marchandises',
+  busStation: 'gare routière',
+  ferryStation: 'gare maritime',
 };
+
+/** Écriture d'un échangeur : « échangeur » et son numéro de sortie s'il en a un. */
+export function interchangeText(numero: unknown): string {
+  const n = typeof numero === 'string' || typeof numero === 'number' ? String(numero).trim() : '';
+  return n ? `échangeur ${n}` : 'échangeur';
+}
+
+/** Écriture descriptive à droite du point intérieur d'une emprise (ou du point lui-même). */
+function labelAtInterior(ctx: Parameters<typeof descriptiveLabel>[0], text: string): Style {
+  const st = descriptiveLabel(ctx, text);
+  st.setGeometry(interiorPoint);
+  return st;
+}
 
 /** Fonction de style des objets BD TOPO. */
 export function createBdtopoStyleFunction(
   options: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
 ): StyleFunction {
   let cacheKey = '';
-  const cache = new Map<Kind, Style[] | null>();
-  const build = (ctx: ReturnType<typeof dtm50RenderContext>, kind: Kind): Style[] | null => {
+  const cache = new Map<string, Style[] | null>();
+  const build = (ctx: ReturnType<typeof dtm50RenderContext>, kind: Kind, fictif: boolean, numero: unknown): Style[] | null => {
     const s = ctx.s;
     const text = FACILITY_TEXT[kind];
     if (text) {
-      // SO_0022 : contour tireté L00210 (noir 0,1 mm), écriture de nature centrée.
+      // SO_0022 : contour tireté L00210 (noir 0,1 mm), écriture de nature centrée. Pas de
+      // contour pour une emprise calculée par l'IGN (`fictif`), qui n'est pas celle du terrain.
       if (s > 60_000) return null;
-      return [
-        new Style({ zIndex: 1, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) }),
-        areaLabel(ctx, text),
-      ];
+      const label = areaLabel(ctx, text);
+      return fictif ? [label] : [new Style({ zIndex: 1, stroke: outline(ctx, DTM50.black, 0.1, [1.0, 0.5]) }), label];
     }
+    if (s > 60_000) {
+      if (kind === 'cave' && s <= 75_000) return [picto(ctx, 'cave', 2)];
+      if (kind === 'penstock' || kind === 'penstockBuried') {
+        return s <= 110_000 ? [line(ctx, DTM50.cyan, 0.3, 1, kind === 'penstockBuried' ? [1.0, 0.5] : undefined)] : null;
+      }
+      return null;
+    }
+    if (kind === 'controlTower') return [picto(ctx, 'located', 2, true), labelAtInterior(ctx, 'tour de contrôle')];
+    if (kind === 'fuelStation') return [picto(ctx, 'fuelStation', 2, true)];
+    if (kind === 'interchange') return [labelAtInterior(ctx, interchangeText(numero))];
+    if (kind === 'wasteHeap') return [labelAtInterior(ctx, 'terril')];
     if (kind === 'penstock' || kind === 'penstockBuried') {
       if (s > 110_000) return null;
       const out = [line(ctx, DTM50.cyan, 0.3, 1, kind === 'penstockBuried' ? [1.0, 0.5] : undefined)];
@@ -159,10 +248,14 @@ export function createBdtopoStyleFunction(
     }
     const kind = feature.get(KIND) as Kind | undefined;
     if (!kind) return undefined;
-    let styles = cache.get(kind);
+    // Tuiles : `fictif` n'est présent que s'il est vrai ; WFS : booléen.
+    const fictif = feature.get('fictif') === true || feature.get('fictif') === 'true';
+    const numero = kind === 'interchange' ? feature.get('numero') : undefined;
+    const styleKey = `${kind}|${fictif}|${numero ?? ''}`;
+    let styles = cache.get(styleKey);
     if (styles === undefined) {
-      styles = build(ctx, kind);
-      cache.set(kind, styles);
+      styles = build(ctx, kind, fictif, numero);
+      cache.set(styleKey, styles);
     }
     return styles ?? undefined;
   };

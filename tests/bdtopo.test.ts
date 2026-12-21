@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import RenderFeature from 'ol/render/Feature.js';
+import type Style from 'ol/style/Style.js';
+import { BDTOPO_QUERIES, FACILITY_TEXT, KIND, createBdtopoStyleFunction, interchangeText } from '../src/map/dtm50/bdtopo.ts';
+
+const square = (props: Record<string, unknown>) =>
+  new RenderFeature('Polygon', [0, 0, 500, 0, 500, 500, 0, 500, 0, 0], [10], 2, props, undefined);
+
+function styled(props: Record<string, unknown>, scale = 50_000): Style[] {
+  const fn = createBdtopoStyleFunction({ pixelRatio: () => 1, scaleDenominator: () => scale });
+  const out = fn(square(props), 1);
+  return (Array.isArray(out) ? out : out ? [out] : []) as Style[];
+}
+const texts = (styles: Style[]) => styles.map((st) => st.getText()?.getText()).filter(Boolean);
+const dashed = (styles: Style[]) => styles.some((st) => st.getStroke()?.getLineDash()?.length === 2);
+
+test('le script du fichier national lit les mêmes classes et filtres que le repli WFS', () => {
+  const script = readFileSync(new URL('../scripts/bdtopo-tiles.py', import.meta.url), 'utf8');
+  for (const q of BDTOPO_QUERIES) {
+    assert.ok(script.includes(`"${q.typeName.replace('BDTOPO_V3:', '')}"`), `classe absente du script : ${q.typeName}`);
+    // Le script peut couper un filtre long en deux chaînes Python accolées.
+    const flat = script.replace(/"\s*\n\s*"/g, '');
+    assert.ok(flat.includes(q.cqlFilter), `filtre absent du script : ${q.cqlFilter}`);
+  }
+});
+
+test('gare de triage, port, gares : contour L00210 et nature écrite (SO_0022)', () => {
+  for (const kind of ['railYard', 'port', 'freightStation', 'busStation', 'ferryStation', 'firingRange'] as const) {
+    const styles = styled({ [KIND]: kind });
+    assert.ok(dashed(styles), `${kind} : contour absent`);
+    assert.deepEqual(texts(styles), [FACILITY_TEXT[kind]]);
+  }
+  assert.equal(FACILITY_TEXT.railYard, 'gare de triage');
+});
+
+test('emprise calculée par l’IGN (fictif) : écriture sans contour', () => {
+  const styles = styled({ [KIND]: 'port', fictif: true });
+  assert.ok(!dashed(styles));
+  assert.deepEqual(texts(styles), ['port']);
+});
+
+test('échangeur : pas de symbole (PO_2365), « échangeur » et numéro de sortie', () => {
+  assert.equal(interchangeText('13.1'), 'échangeur 13.1');
+  assert.equal(interchangeText(undefined), 'échangeur');
+  assert.deepEqual(texts(styled({ [KIND]: 'interchange', fictif: true, numero: '12' })), ['échangeur 12']);
+  // Masqués au-delà du 1:60 000.
+  assert.equal(styled({ [KIND]: 'interchange', numero: '12' }, 100_000).length, 0);
+});
