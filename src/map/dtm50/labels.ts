@@ -95,9 +95,27 @@ function polygonsOf(features: FeatureLike[], layer: string): { feature: RenderFe
 }
 
 /** Copie d'un objet ponctuel à un autre point (les autres traitements gardent l'objet d'origine). */
-function movedPoint(rf: RenderFeature, x: number, y: number, anchor: LabelAnchor): RenderFeature {
-  const props = { ...rf.getProperties(), [LABEL_ANCHOR]: anchor };
+function movedPoint(rf: RenderFeature, x: number, y: number, anchor?: LabelAnchor): RenderFeature {
+  const props: Record<string, unknown> = { ...rf.getProperties() };
+  if (anchor) props[LABEL_ANCHOR] = anchor;
+  else delete props[LABEL_ANCHOR];
   return new RenderFeature('Point', [x, y], [], 2, props, rf.getId());
+}
+
+/** Écart maximal entre le point de l'IGN et un nom déplacé dans sa zone bâtie (mm). */
+const TOWN_LABEL_MAX_INNER_SHIFT_MM = 8;
+
+/** Décalages (unités de tuile) à essayer dans la zone, du plus proche au plus lointain, pas de 1 mm. */
+function fitCandidates(mmToUnits: number): [number, number][] {
+  const out: [number, number, number][] = [];
+  const n = TOWN_LABEL_MAX_INNER_SHIFT_MM;
+  for (let i = -n; i <= n; i++) {
+    for (let j = -n; j <= n; j++) {
+      const d = Math.hypot(i, j);
+      if (d > 0 && d <= n) out.push([i * mmToUnits, j * mmToUnits, d]);
+    }
+  }
+  return out.sort((a, b) => a[2] - b[2]).map(([dx, dy]) => [dx, dy]);
 }
 
 /** Taille d'une écriture (corps en points, capitales) ; `null` si elle n'est pas écrite. */
@@ -112,6 +130,7 @@ const TOWN_LABEL_MAX_SHIFT_MM = 12;
  * Noms des lieux habités (`toponyme_localite_ponc`), catalogue § 3.6.2 et figure 21.
  *
  * - Le point de l'IGN est dans une zone bâtie : le nom y reste, centré, s'il y tient ; sinon il
+ *   va à la place la plus proche (8 mm au plus) où il tient en entier dans la zone ; à défaut, il
  *   est posé au bord de la zone, en partant du centre vers le nord-est (en haut à droite).
  * - Sinon, le lieu est figuré par des bâtiments : le nom est posé en haut à droite du groupe des
  *   bâtiments les plus proches (dans un rayon de 250 m), et non sur eux. Sans bâtiment connu,
@@ -181,16 +200,27 @@ export function placeLocalityLabels(
     if (zone) {
       const halfW = ((text.length * size.size * PT_MM * CONDENSED_CHAR_WIDTH) / 2 + 0.5) * mmToUnits;
       const halfH = ((size.size * PT_MM) / 2 + 0.5) * mmToUnits;
-      // Le nom tient-il dans la zone ? Hors de la tuile, la zone est inconnue : on la suppose là.
-      const fits = [
-        [l.x - halfW, l.y - halfH],
-        [l.x, l.y - halfH],
-        [l.x + halfW, l.y - halfH],
-        [l.x - halfW, l.y + halfH],
-        [l.x, l.y + halfH],
-        [l.x + halfW, l.y + halfH],
-      ].every(([px, py]) => !inside(tileExtent, px, py) || zoneContains(zone, px, py));
-      if (fits) return;
+      // Le nom tient-il dans la zone, centré en (x, y) ? Hors de la tuile, la zone est inconnue :
+      // on la suppose là. Une zone voisine accolée compte avec la zone du bourg.
+      const fitsAt = (x: number, y: number) =>
+        inside(tileExtent, x, y) &&
+        [
+          [x - halfW, y - halfH],
+          [x, y - halfH],
+          [x + halfW, y - halfH],
+          [x - halfW, y + halfH],
+          [x, y + halfH],
+          [x + halfW, y + halfH],
+          [x - halfW, y],
+          [x + halfW, y],
+        ].every(([px, py]) => !inside(tileExtent, px, py) || zones.some((z) => zoneContains(z, px, py)));
+      if (fitsAt(l.x, l.y)) return;
+      // Sinon, la place la plus proche du point dans la zone bâtie où le nom tient en entier.
+      const spot = fitCandidates(mmToUnits).find(([dx, dy]) => fitsAt(l.x + dx, l.y + dy));
+      if (spot) {
+        features[l.index] = movedPoint(l.rf, l.x + spot[0], l.y + spot[1]);
+        return;
+      }
       const step = (0.5 * mmToUnits) / Math.SQRT2;
       for (let d = step; d * Math.SQRT2 <= TOWN_LABEL_MAX_SHIFT_MM * mmToUnits; d += step) {
         const px = l.x + d;

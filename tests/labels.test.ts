@@ -92,6 +92,21 @@ test('village dans une grande zone bâtie : nom gardé au centre', () => {
   assert.equal(features[1], name);
 });
 
+test('ville au bord de sa zone bâtie : nom déplacé là où il tient dans la zone', () => {
+  // Point de l'IGN à 50 m du bord sud d'une zone de 800 m de côté : le nom (10 pt) n'y tient pas.
+  const x = 7000;
+  const name = point({ layer: 'toponyme_localite_ponc', txt_typo: 'TYPO_A_3', texte: 'Boussac' }, x, Y0);
+  const zone = square({ layer: 'bati_zone_surf' }, x, Y0 + 350 * M, 400 * M);
+  const features: FeatureLike[] = [zone, name];
+  placeLocalityLabels(features, TILE, () => ({ size: 10 }));
+  const placed = features[1] as RenderFeature;
+  assert.notEqual(placed, name);
+  assert.equal(placed.get(LABEL_ANCHOR), undefined, 'centré');
+  const [px, py] = placed.getFlatCoordinates();
+  assert.ok(py > Y0 && py < Y0 + 400 * M, 'dans la zone, au plus près du point');
+  assert.ok(Math.abs(px - x) < 1, 'déplacé vers le nord seulement');
+});
+
 test('village dans une petite zone bâtie : nom au bord de la zone, vers le nord-est', () => {
   const x = 7000;
   const name = point({ layer: 'toponyme_localite_ponc', txt_typo: 'TYPO_A_5', texte: 'Saint-Silvain-Bas-le-Roc' }, x, Y0);
