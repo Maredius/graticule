@@ -116,6 +116,13 @@ def transport_kind(p: dict) -> str | None:
     return TRANSPORT_DETAIL_KIND.get(p.get("nature_detaillee")) or TRANSPORT_KIND.get(p.get("nature"))
 
 
+def ditch_kind(p: dict) -> str | None:
+    """Même règle que `ditchKind` dans bdtopo.ts."""
+    if float(p.get("position_par_rapport_au_sol") or 0) < 0:
+        return None
+    return "ditchDry" if p.get("persistance") in ("Intermittent", "Sec") else "ditch"
+
+
 # Mêmes requêtes que `QUERIES` dans `src/map/dtm50/bdtopo.ts`.
 QUERIES = [
     ("aerodrome", ["nature"], "nature='Héliport'", lambda p: "heliport"),
@@ -146,6 +153,18 @@ QUERIES = [
     ),
     ("construction_surfacique", ["nature"], "nature='Cale'", lambda p: "slipway"),
     ("construction_lineaire", ["nature", "nature_detaillee"], "nature_detaillee='Cale'", lambda p: "slipwayLine"),
+    (
+        "troncon_hydrographique",
+        ["persistance", "position_par_rapport_au_sol"],
+        "fosse=true AND nature NOT IN ('Conduit forcé','Conduit buse')",
+        ditch_kind,
+    ),
+    (
+        "zone_d_activite_ou_d_interet",
+        ["nature", "nature_detaillee"],
+        "nature='Divers industriel' AND nature_detaillee IN ('Entrepôt','Dépôt d''hydrocarbures')",
+        lambda p: "depot",
+    ),
 ]
 
 

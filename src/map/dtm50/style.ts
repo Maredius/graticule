@@ -29,6 +29,7 @@ import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palet
 import { isNarrowStrip } from './measure.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 import { COVERED_BY_SIA } from './obstacles.ts';
+import { DEPOT } from './bdtopo-overlay.ts';
 import { POPULATION_RANK } from './communes.ts';
 import {
   STREET,
@@ -1072,6 +1073,8 @@ export const FACILITY_LABELS: Record<string, string> = {
   Usine: 'usine',
   'Zone industrielle': 'zone industrielle',
   'Divers industriel': 'site industriel',
+  // Storage Depot (AM010, PO_1242) : « Storage depot », sans le produit stocké.
+  Dépôt: 'dépôt',
   'Divers commercial': 'zone commerciale',
   Marché: 'marché',
   'Parc des expositions': 'parc des expositions',
@@ -2235,6 +2238,8 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
     let nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     if (nature === 'Espace public Vert') nature += `#${parkSize(feature)}`;
+    // Entrepôt ou dépôt d'hydrocarbures selon la BD TOPO (voir `bdtopo-overlay.ts`).
+    if (layer === 'bati_zai' && feature.get(DEPOT)) nature = 'Dépôt';
     // Cimetière que son nom dit israélite ou musulman (voir `annotateCemeteries`).
     if (layer === 'bati_surf' && feature.get(CEMETERY_RELIGION)) nature = String(feature.get(CEMETERY_RELIGION));
     const geomType = feature.getGeometry()?.getType() ?? '';

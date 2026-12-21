@@ -23,6 +23,7 @@ import {
 import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
+import { DITCH_CUT_MIN_ZOOM, cutDitches, loadBdtopoOverlay, markDepots } from './dtm50/bdtopo-overlay.ts';
 import { annotateBridges, annotateBuildings, annotateCemeteries, annotateStreets } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
@@ -351,11 +352,15 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       placeWaterNames(features, extent, waterNameSize);
       // Noms des hameaux posés à côté de leurs bâtiments : ceux du niveau détaillé (les tuiles
       // de ce niveau-ci n'ont que les gros bâtiments), lus une seule fois pour les deux sources.
-      const [detailed] = await Promise.all([
+      const [detailed, bdtopo] = await Promise.all([
         tileCoord[0] >= HAMLET_PLACEMENT_MIN_ZOOM ? detailedBuildings(tileCoord, projection) : Promise.resolve({ buildings: [], zones: [] }),
+        loadBdtopoOverlay(tileCoord),
         loadSiaObstacles(),
         loadCommunePopulations(),
       ]);
+      // Fossés et dépôts de la BD TOPO (voir `dtm50/bdtopo-overlay.ts`).
+      if (tileCoord[0] >= DITCH_CUT_MIN_ZOOM) cutDitches(features, bdtopo.ditches);
+      markDepots(features, bdtopo.depots);
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);
       // Les petites zones bâties (hameaux) ne sont que dans les tuiles du niveau détaillé.

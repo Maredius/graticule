@@ -1519,8 +1519,8 @@ const DTM50_LEGEND: LegendSection[] = [
       { label: 'Carrière, mine', en: 'Extraction mine', draw: legendPictos('mine') },
       {
         // SO_0022 (L00210) : emprise des installations (usines, administrations, gendarmeries…).
-        label: 'Installation (école, centrale, antennes…) ; station de pompage',
-        en: 'Facility (school, power plant, aerial farm…); Pumping station',
+        label: 'Installation (école, centrale, dépôt…) ; station de pompage',
+        en: 'Facility (school, power plant, storage depot…); Pumping station',
         maxScale: 60_000,
         draw: legendSplit(legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }), legendPictos('building08')),
       },
@@ -1685,6 +1685,16 @@ const DTM50_LEGEND: LegendSection[] = [
         draw: legendSplit(
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.cyan),
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.cyan, [2.0, 0.5]),
+        ),
+      },
+      {
+        // BH030 : fossé pérenne L00108 (PO_1488) ; intermittent ou à sec L00246 (PO_1487).
+        label: 'Fossé : permanent ; intermittent',
+        en: 'Ditch: Perennial; Intermittent or Dry',
+        maxScale: 110_000,
+        draw: legendSplit(
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.cyan),
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.cyan, [2.0, 0.5]),
         ),
       },
       { label: 'Plan d’eau', en: 'Inland waterbody', draw: legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }) },
