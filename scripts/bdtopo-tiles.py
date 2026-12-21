@@ -2,7 +2,8 @@
 """
 Fabrique `bdtopo.pmtiles` : les objets rares de la BD TOPO que les tuiles du Plan IGN ne
 portent pas (héliports, piscicultures, conduites forcées, grottes, gares de triage,
-échangeurs, tours de contrôle, stations-service, ports, terrils…), pour toute la France.
+échangeurs, tours de contrôle, stations-service, ports, terrils, tombeaux, cales de mise à
+l'eau…), pour toute la France.
 La BD TOPO ne recense qu'environ 230 stations-service : les autres (près de 10 000) viennent
 des données publiques des prix des carburants (ministère de l'Économie, Licence Ouverte).
 
@@ -16,7 +17,8 @@ elle les lit encore sur le WFS, avec les mêmes filtres.
    `bdtopo.ts`), et seuls les attributs utiles sont gardés : `fictif` (emprise calculée, non
    dessinée) et `numero` (échangeurs).
 3. Les stations-service des prix des carburants sont ajoutées en points, sauf celles à moins
-   de 150 m d'une station de la BD TOPO (même station, déjà dessinée).
+   de 150 m d'une station de la BD TOPO (même station, déjà dessinée). Les parcs de réservoirs
+   et les champs d'antennes sont formés en regroupant réservoirs et antennes voisins.
 4. tippecanoe découpe le tout en tuiles des niveaux 11 à 14, sans rien supprimer.
 
 Usage :
@@ -47,6 +49,10 @@ FUEL = (
 TANK_GAP_M = 80
 TANK_FARM_MIN = 3
 TANK_MARGIN_M = 10
+# Champs d'antennes : écart maximal entre antennes, nombre minimal d'antennes, marge.
+AERIAL_GAP_M = 150
+AERIAL_FARM_MIN = 3
+AERIAL_MARGIN_M = 20
 # Distance en deçà de laquelle une station des prix des carburants est celle de la BD TOPO.
 FUEL_SAME_M = 150
 PAGE = 5000
@@ -92,9 +98,15 @@ def power_kind(nature_detaillee) -> str:
     return "powerStation"
 
 
+# Tombeaux de la BD TOPO qui n'en sont pas : crématoriums et cimetières d'animaux.
+NOT_TOMBS = ("Crématorium", "Cimetière animalier")
+
+
 def facility_kind(p: dict) -> str | None:
     if p.get("nature_detaillee") == "Pêcherie":
         return None
+    if p.get("nature") == "Tombeau":
+        return None if p.get("nature_detaillee") in NOT_TOMBS else "tomb"
     if p.get("nature") == "Centrale électrique":
         return power_kind(p.get("nature_detaillee"))
     return FACILITY_KIND.get(p.get("nature"))
@@ -110,7 +122,7 @@ QUERIES = [
     (
         "zone_d_activite_ou_d_interet",
         ["nature", "nature_detaillee", "fictif"],
-        "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique')",
+        "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique','Tombeau')",
         facility_kind,
     ),
     (
@@ -132,6 +144,8 @@ QUERIES = [
         " OR nature_detaillee IN ('Echangeur','Echangeur complet','Echangeur partiel','Station service')",
         transport_kind,
     ),
+    ("construction_surfacique", ["nature"], "nature='Cale'", lambda p: "slipway"),
+    ("construction_lineaire", ["nature", "nature_detaillee"], "nature_detaillee='Cale'", lambda p: "slipwayLine"),
 ]
 
 
@@ -248,44 +262,29 @@ def convex_hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return lower[:-1] + upper[:-1]
 
 
-def add_tank_farms(out, bbox: list[float] | None) -> int:
-    """
-    Parcs de réservoirs (Tank Farm, AM071, PO_1266 : contour L00210 et « Tank farm ») : la BD
-    TOPO n'a que les réservoirs, un par un (dessinés en bâtiments par les tuiles du Plan IGN).
-    Les réservoirs industriels à moins de TANK_GAP_M l'un de l'autre (bord à bord, chacun pris
-    comme un disque de même aire) forment un groupe ; un groupe d'au moins TANK_FARM_MIN
-    réservoirs devient un parc, dont l'emprise est l'enveloppe convexe des réservoirs élargie de
-    TANK_MARGIN_M.
-    """
-    cql = "nature='Réservoir industriel'"
+def read_all(type_name: str, props: list[str], cql: str, bbox: list[float] | None) -> list[dict]:
+    """Tous les objets d'une requête, page par page."""
     if bbox:
         w, s, e, n = bbox
         cql = f"BBOX(geometrie,{s},{w},{n},{e}) AND ({cql})"
-    tanks = []  # (x, y, rayon m, points du contour)
+    features: list[dict] = []
     start = 0
     while True:
-        page = get_page("reservoir", ["nature"], cql, start)
-        features = page.get("features", [])
-        for f in features:
-            g = f.get("geometry") or {}
-            polys = g.get("coordinates") or []
-            if g.get("type") == "Polygon":
-                polys = [polys]
-            elif g.get("type") != "MultiPolygon":
-                continue
-            for poly in polys:
-                ring = [tuple(c[:2]) for c in poly[0]]
-                if len(ring) < 4:
-                    continue
-                area, x, y = ring_area_centroid(ring[:-1])
-                tanks.append((x, y, math.sqrt(area / math.pi), ring))
-        log(f"  reservoir : {start + len(features)} objets lus")
-        if len(features) < PAGE:
-            break
+        page = get_page(type_name, props, cql, start).get("features", [])
+        features += page
+        log(f"  {type_name} : {start + len(page)} objets lus")
+        if len(page) < PAGE:
+            return features
         start += PAGE
 
-    # Groupes : union-find sur une grille d'environ 1 km.
-    parent = list(range(len(tanks)))
+
+def cluster_hulls(items: list[tuple[float, float, float, list]], gap_m: float, min_count: int, margin_m: float) -> list[list]:
+    """
+    Regroupe des objets (x, y en degrés, rayon en m, points du contour) dont l'écart bord à bord
+    est d'au plus `gap_m` (union-find sur une grille d'environ 1 km) ; chaque groupe d'au moins
+    `min_count` objets donne son enveloppe convexe élargie de `margin_m`, en contour fermé.
+    """
+    parent = list(range(len(items)))
 
     def root(i: int) -> int:
         while parent[i] != i:
@@ -295,9 +294,9 @@ def add_tank_farms(out, bbox: list[float] | None) -> int:
 
     cell = 0.01
     grid: dict[tuple[int, int], list[int]] = {}
-    for i, (x, y, _, _) in enumerate(tanks):
+    for i, (x, y, _, _) in enumerate(items):
         grid.setdefault((int(x // cell), int(y // cell)), []).append(i)
-    for i, (x, y, r, _) in enumerate(tanks):
+    for i, (x, y, r, _) in enumerate(items):
         k = math.cos(math.radians(y))
         cx, cy = int(x // cell), int(y // cell)
         for dx in (-1, 0, 1):
@@ -305,37 +304,93 @@ def add_tank_farms(out, bbox: list[float] | None) -> int:
                 for j in grid.get((cx + dx, cy + dy), ()):
                     if j <= i:
                         continue
-                    x2, y2, r2, _ = tanks[j]
+                    x2, y2, r2, _ = items[j]
                     d = math.hypot((x2 - x) * k, y2 - y) * 111_320
-                    if d - r - r2 <= TANK_GAP_M:
+                    if d - r - r2 <= gap_m:
                         parent[root(j)] = root(i)
     groups: dict[int, list[int]] = {}
-    for i in range(len(tanks)):
+    for i in range(len(items)):
         groups.setdefault(root(i), []).append(i)
 
-    farms = 0
+    rings = []
     for members in groups.values():
-        if len(members) < TANK_FARM_MIN:
+        if len(members) < min_count:
             continue
-        pts = [p for i in members for p in tanks[i][3]]
+        pts = [p for i in members for p in items[i][3]]
         hull = convex_hull(pts)
-        if len(hull) < 3:
+        if not hull:
             continue
         mx = sum(p[0] for p in hull) / len(hull)
         my = sum(p[1] for p in hull) / len(hull)
         k = math.cos(math.radians(my))
+        if len(hull) < 3:
+            # Objets alignés (ou confondus) : carré autour du centre.
+            hull = [(mx - 1e-6, my - 1e-6), (mx + 1e-6, my - 1e-6), (mx + 1e-6, my + 1e-6), (mx - 1e-6, my + 1e-6)]
         ring = []
         for x, y in hull:
-            # Élargi de TANK_MARGIN_M depuis le centre de l'enveloppe.
+            # Élargi de margin_m depuis le centre de l'enveloppe.
             dx, dy = (x - mx) * k * 111_320, (y - my) * 111_320
             d = math.hypot(dx, dy) or 1.0
-            f = (d + TANK_MARGIN_M) / d
+            f = (d + margin_m) / d
             ring.append([round(mx + (x - mx) * f, 6), round(my + (y - my) * f, 6)])
         ring.append(ring[0])
-        feature = {"type": "Feature", "properties": {KIND: "tankFarm"}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+        rings.append(ring)
+    return rings
+
+
+def write_areas(out, kind: str, rings: list[list]) -> int:
+    for ring in rings:
+        feature = {"type": "Feature", "properties": {KIND: kind}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
         out.write(json.dumps(feature) + "\n")
-        farms += 1
-    return farms
+    return len(rings)
+
+
+def add_tank_farms(out, bbox: list[float] | None) -> int:
+    """
+    Parcs de réservoirs (Tank Farm, AM071, PO_1266 : contour L00210 et « Tank farm ») : la BD
+    TOPO n'a que les réservoirs, un par un (dessinés en bâtiments par les tuiles du Plan IGN).
+    Les réservoirs industriels à moins de TANK_GAP_M l'un de l'autre (bord à bord, chacun pris
+    comme un disque de même aire) forment un groupe ; un groupe d'au moins TANK_FARM_MIN
+    réservoirs devient un parc, dont l'emprise est l'enveloppe convexe des réservoirs élargie de
+    TANK_MARGIN_M.
+    """
+    tanks = []  # (x, y, rayon m, points du contour)
+    for f in read_all("reservoir", ["nature"], "nature='Réservoir industriel'", bbox):
+        g = f.get("geometry") or {}
+        polys = g.get("coordinates") or []
+        if g.get("type") == "Polygon":
+            polys = [polys]
+        elif g.get("type") != "MultiPolygon":
+            continue
+        for poly in polys:
+            ring = [tuple(c[:2]) for c in poly[0]]
+            if len(ring) < 4:
+                continue
+            area, x, y = ring_area_centroid(ring[:-1])
+            tanks.append((x, y, math.sqrt(area / math.pi), ring))
+    return write_areas(out, "tankFarm", cluster_hulls(tanks, TANK_GAP_M, TANK_FARM_MIN, TANK_MARGIN_M))
+
+
+def add_aerial_farms(out, bbox: list[float] | None) -> int:
+    """
+    Champs d'antennes (Aerial Farm, AT012, PO_0253 : contour L00210 et « Aerial farm ») : la BD
+    TOPO n'a que les antennes, une par une. Les antennes-relais de téléphonie sont écartées :
+    plusieurs opérateurs sur des toits voisins ne font pas un champ d'antennes. Les autres
+    antennes (émetteurs, stations radio, tours hertziennes) à moins de AERIAL_GAP_M l'une de
+    l'autre forment un groupe ; un groupe d'au moins AERIAL_FARM_MIN antennes devient un champ,
+    d'emprise l'enveloppe convexe élargie de AERIAL_MARGIN_M.
+    """
+    antennas = []
+    for f in read_all("construction_ponctuelle", ["nature", "nature_detaillee"], "nature='Antenne'", bbox):
+        p = f.get("properties") or {}
+        if p.get("nature_detaillee") not in (None, "Tour hertzienne"):
+            continue
+        g = f.get("geometry") or {}
+        if g.get("type") != "Point":
+            continue
+        x, y = g["coordinates"][:2]
+        antennas.append((x, y, 0.0, [(x, y)]))
+    return write_areas(out, "aerialFarm", cluster_hulls(antennas, AERIAL_GAP_M, AERIAL_FARM_MIN, AERIAL_MARGIN_M))
 
 
 def get_json(url: str):
@@ -403,6 +458,7 @@ def main() -> None:
         counts = fetch(out, bbox, fuel_points)
         counts["fuelStation (prix des carburants)"] = add_fuel_stations(out, bbox, fuel_points)
         counts["tankFarm (groupes de réservoirs)"] = add_tank_farms(out, bbox)
+        counts["aerialFarm (groupes d'antennes)"] = add_aerial_farms(out, bbox)
     log("  " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     if not any(counts.values()):
         sys.exit("Aucun objet lu")

@@ -66,3 +66,34 @@ test('centrales selon leur source d’énergie (AD025, AD060, AD010) et parcs de
   const script = readFileSync(new URL('../scripts/bdtopo-tiles.py', import.meta.url), 'utf8');
   for (const k of ['solarFarm', 'windFarm', 'hydroPower', 'thermalPower', 'powerStation', 'tankFarm']) assert.ok(script.includes(`"${k}"`), k);
 });
+
+test('champ d’antennes (AT012, PO_0253) : contour L00210 et « champ d’antennes »', () => {
+  const styles = styled({ [KIND]: 'aerialFarm' });
+  assert.ok(dashed(styles));
+  assert.deepEqual(texts(styles), ["champ d'antennes"]);
+});
+
+test('cales de mise à l’eau (BB082) : contour L00007 ou trait L00009, « cale »', () => {
+  const area = styled({ [KIND]: 'slipway' });
+  assert.ok(area.some((st) => st.getStroke() && !st.getStroke()!.getLineDash()));
+  assert.deepEqual(texts(area), ['cale']);
+  assert.deepEqual(texts(styled({ [KIND]: 'slipwayLine' })), ['cale']);
+});
+
+test('tombeaux (AL036, PO_0235) : P00271 et « tombeau », sans crématoriums ni cimetières d’animaux', async () => {
+  const { NOT_TOMBS } = await import('../src/map/dtm50/bdtopo.ts');
+  assert.deepEqual(NOT_TOMBS, ['Crématorium', 'Cimetière animalier']);
+  const script = readFileSync(new URL('../scripts/bdtopo-tiles.py', import.meta.url), 'utf8');
+  assert.ok(script.includes('NOT_TOMBS = ("Crématorium", "Cimetière animalier")'));
+  // Le picto est dessiné sur un canvas, absent sous Node : canvas factice.
+  const g = globalThis as { document?: unknown };
+  const ctx2d = new Proxy({}, { get: () => () => undefined, set: () => true });
+  g.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx2d }) };
+  try {
+    const styles = styled({ [KIND]: 'tomb' });
+    assert.ok(styles.some((st) => st.getImage()));
+    assert.deepEqual(texts(styles), ['tombeau']);
+  } finally {
+    delete g.document;
+  }
+});

@@ -804,6 +804,32 @@ export const PICTOS = {
       seg(c, 0.4, 1.2, 0.4 - d, 1.2 + d, K, 0.1);
     },
   },
+  /**
+   * P00271 tombeau (religion non précisée) : socle de 2 mm et arche, moitié haute d'une ellipse
+   * de 1,0 × 1,1 mm, traits de 0,25 mm ; 2 × 1,5 mm, origine au centre.
+   */
+  tomb: {
+    w: 2.0,
+    h: 1.5,
+    anchor: [1.0, 0.75],
+    draw: (c) => {
+      const lw = 0.25;
+      c.fillStyle = K;
+      c.fillRect(0, 1.5 - lw, 2.0, lw);
+      // Arche : demi-ellipse (axe au centre du trait) prolongée par deux pieds jusqu'au socle.
+      const rx = (1.0 - lw) / 2;
+      const ry = (1.1 - lw) / 2;
+      const cy = lw / 2 + ry;
+      c.beginPath();
+      c.moveTo(1.0 - rx, 1.5 - lw);
+      c.lineTo(1.0 - rx, cy);
+      c.ellipse(1.0, cy, rx, ry, 0, Math.PI, 0);
+      c.lineTo(1.0 + rx, 1.5 - lw);
+      c.strokeStyle = K;
+      c.lineWidth = lw;
+      c.stroke();
+    },
+  },
   /** P00253 croix de cimetière : 1,1 × 2 mm, traits de 0,25 mm. */
   cemeteryCross: {
     w: 1.1,

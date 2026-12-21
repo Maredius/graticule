@@ -1504,11 +1504,17 @@ const DTM50_LEGEND: LegendSection[] = [
       { label: 'Moulin ; éolienne', en: 'Windmill; Wind turbine', draw: legendPictos('windmill', 'windTurbine') },
       { label: 'Poste électrique ; réservoir', en: 'Power substation; Storage tank', draw: legendPictos('substation', 'tank') },
       { label: 'Monument ; abri', en: 'Monument; Hut', draw: legendPictos('monument', 'hut') },
+      {
+        // P00271 (tombeau, AL036) ; contour L00009 (amphithéâtre, AK164).
+        label: 'Tombeau ; amphithéâtre',
+        en: 'Tomb; Amphitheatre',
+        draw: legendSplit(legendPictos('tomb'), legendArea(DTM50.paper, { color: DTM50.black, lw: 0.2 })),
+      },
       { label: 'Carrière, mine', en: 'Extraction mine', draw: legendPictos('mine') },
       {
         // SO_0022 (L00210) : emprise des installations (usines, administrations, gendarmeries…).
-        label: 'Installation (école, centrale…) ; station de pompage',
-        en: 'Facility (school, power plant…); Pumping station',
+        label: 'Installation (école, centrale, antennes…) ; station de pompage',
+        en: 'Facility (school, power plant, aerial farm…); Pumping station',
         maxScale: 60_000,
         draw: legendSplit(legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }), legendPictos('building08')),
       },
@@ -1677,6 +1683,13 @@ const DTM50_LEGEND: LegendSection[] = [
       },
       { label: 'Plan d’eau', en: 'Inland waterbody', draw: legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }) },
       { label: 'Source ; puits', en: 'Spring; Water well', maxScale: 75_000, draw: legendPictos('spring', 'well') },
+      {
+        // BB082 : cale de mise à l'eau, trait L00009 (PO_1884).
+        label: 'Cale de mise à l’eau',
+        en: 'Slipway',
+        maxScale: 60_000,
+        draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black),
+      },
       { label: 'Marais', en: 'Bog/Marsh', maxScale: 150_000, draw: legendPattern('marsh', null) },
     ],
   },
