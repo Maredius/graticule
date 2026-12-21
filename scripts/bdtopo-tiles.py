@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -102,7 +103,16 @@ def power_kind(nature_detaillee) -> str:
 NOT_TOMBS = ("Crématorium", "Cimetière animalier")
 
 
+# Sémaphore qui n'est plus une station de signaux.
+FORMER = re.compile(r"^ancien", re.I)
+# Formes de radoub parmi les cales de la BD TOPO, d'après leur nom.
+DRY_DOCK = re.compile(r"radoub|cale sèche", re.I)
+
+
 def facility_kind(p: dict) -> str | None:
+    if p.get("nature") == "Surveillance maritime":
+        former = FORMER.search(p.get("toponyme") or "")
+        return "semaphore" if p.get("nature_detaillee") == "Sémaphore" and not former else None
     if p.get("nature_detaillee") == "Pêcherie":
         return None
     if p.get("nature") == "Tombeau":
@@ -128,8 +138,8 @@ QUERIES = [
     ("aerodrome", ["nature"], "nature='Héliport'", lambda p: "heliport"),
     (
         "zone_d_activite_ou_d_interet",
-        ["nature", "nature_detaillee", "fictif"],
-        "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique','Tombeau')",
+        ["nature", "nature_detaillee", "fictif", "toponyme"],
+        "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique','Tombeau','Surveillance maritime')",
         facility_kind,
     ),
     (
@@ -141,9 +151,10 @@ QUERIES = [
     (
         "detail_orographique",
         ["nature"],
-        "nature IN ('Grotte','Gouffre','Terril')",
-        lambda p: "wasteHeap" if p.get("nature") == "Terril" else "cave",
+        "nature IN ('Grotte','Gouffre','Terril','Récif')",
+        lambda p: {"Terril": "wasteHeap", "Récif": "reef"}.get(p.get("nature"), "cave"),
     ),
+    ("detail_hydrographique", ["nature_detaillee"], "nature_detaillee='Epave'", lambda p: "wreck"),
     (
         "equipement_de_transport",
         ["nature", "nature_detaillee", "numero", "fictif"],
@@ -151,7 +162,12 @@ QUERIES = [
         " OR nature_detaillee IN ('Echangeur','Echangeur complet','Echangeur partiel','Station service')",
         transport_kind,
     ),
-    ("construction_surfacique", ["nature"], "nature='Cale'", lambda p: "slipway"),
+    (
+        "construction_surfacique",
+        ["nature", "toponyme"],
+        "nature='Cale'",
+        lambda p: "dryDock" if DRY_DOCK.search(p.get("toponyme") or "") else "slipway",
+    ),
     ("construction_lineaire", ["nature", "nature_detaillee"], "nature_detaillee='Cale'", lambda p: "slipwayLine"),
     (
         "troncon_hydrographique",
@@ -230,6 +246,8 @@ def fetch(out, bbox: list[float] | None, fuel_points: list[tuple[float, float]])
                     keep["fictif"] = True
                 if kind == "interchange" and p.get("numero"):
                     keep["numero"] = str(p["numero"])
+                if kind == "semaphore" and p.get("toponyme"):
+                    keep["nom"] = p["toponyme"]
                 geom = f["geometry"]  # GeoJSON : lon, lat
                 geom = {"type": geom["type"], "coordinates": flat(geom["coordinates"])}
                 out.write(json.dumps({"type": "Feature", "properties": keep, "geometry": geom}, ensure_ascii=False))

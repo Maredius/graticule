@@ -13,7 +13,7 @@ import type Geometry from 'ol/geom/Geometry.js';
 import type { Extent } from 'ol/extent.js';
 import { transformExtent } from 'ol/proj.js';
 import type Projection from 'ol/proj/Projection.js';
-import VectorSource from 'ol/source/Vector.js';
+import VectorSource, { type LoadingStrategy } from 'ol/source/Vector.js';
 import { abortableDelay, attemptController } from '../fetch-timeout.ts';
 
 /** Service WFS de la Géoplateforme. */
@@ -56,6 +56,27 @@ export interface WfsCellSourceOptions {
    * grandes pour les objets rares : moins de requêtes, donc moins de refus du service (429).
    */
   cellSizeM?: number;
+}
+
+/**
+ * Stratégie qui appelle `onChange` quand la projection de la vue n'est plus celle du dernier
+ * chargement (chaque feuille a la sienne). OpenLayers retient les emprises chargées, pas leur
+ * projection : sans `refresh()`, les objets garderaient les coordonnées de l'ancienne feuille.
+ */
+export function perProjection(
+  strategy: LoadingStrategy,
+  onChange: (code: string, previous: string | undefined) => void,
+): LoadingStrategy {
+  let current: string | undefined;
+  return (extent, resolution, projection) => {
+    const code = projection.getCode();
+    if (code !== current) {
+      const previous = current;
+      current = code;
+      onChange(code, previous);
+    }
+    return strategy(extent, resolution, projection);
+  };
 }
 
 /** Stratégie de chargement : dalles carrées de `size` mètres couvrant l'emprise. */
@@ -158,7 +179,9 @@ export function createWfsCellSource(options: WfsCellSourceOptions): VectorSource
   let loads = new AbortController();
   const source: VectorSource<Feature<Geometry>> = new VectorSource({
     attributions: options.attributions,
-    strategy: cellStrategy(options.cellSizeM ?? CELL_SIZE_M),
+    strategy: perProjection(cellStrategy(options.cellSizeM ?? CELL_SIZE_M), (_code, previous) => {
+      if (previous !== undefined) source.refresh();
+    }),
     loader: (extent, _resolution, projection: Projection, success, failure) => {
       stats.requested += 1;
       options.onProgress?.(stats);

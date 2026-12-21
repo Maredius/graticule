@@ -921,6 +921,89 @@ export const PICTOS = {
       c.fillRect(0.575, 0.25, 0.25, 1.75);
     },
   },
+  /** P00103 duc-d'albe, pieu : cercle ouvert de 0,8 mm, trait de 0,15 mm. */
+  dolphin: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => circle(c, 0.4, 0.4, 0.325, undefined, K, 0.15) },
+  /** P00163 plate-forme en mer : carré ouvert de 1,2 mm (trait 0,1 mm), point central de 0,2 mm. */
+  offshore: {
+    w: 1.2,
+    h: 1.2,
+    anchor: [0.6, 0.6],
+    draw: (c) => {
+      c.strokeStyle = K;
+      c.lineWidth = 0.1;
+      c.strokeRect(0.05, 0.05, 1.1, 1.1);
+      circle(c, 0.6, 0.6, 0.1, K);
+    },
+  },
+  /** P00095 roche dangereuse : trois traits de 1,5 mm à 60°, trait de 0,1 mm (noir). */
+  hazardousRock: {
+    w: 1.6,
+    h: 1.5,
+    anchor: [0.8, 0.75],
+    draw: (c) => {
+      for (const deg of [0, 60, 120]) {
+        const dx = 0.75 * Math.cos((deg * Math.PI) / 180);
+        const dy = 0.75 * Math.sin((deg * Math.PI) / 180);
+        seg(c, 0.8 - dx, 0.75 - dy, 0.8 + dx, 0.75 + dy, K, 0.1);
+      }
+    },
+  },
+  /**
+   * P00206 épave : coque triangulaire, mât de 1 mm perpendiculaire au pont, cercle ouvert de 0,2 mm
+   * (origine) ; 3,408 × 1,912 mm, traits de 0,2 mm.
+   */
+  wreck: {
+    w: 3.408,
+    h: 1.912,
+    anchor: [1.308, 1.612],
+    draw: (c) => {
+      const base = 1.712;
+      c.fillStyle = K;
+      c.beginPath();
+      c.moveTo(0, base - 1.25);
+      c.lineTo(3.408, base);
+      c.lineTo(3.408 - 2.6, base);
+      c.closePath();
+      c.fill();
+      c.fillRect(3.408 - 3.15, base - 0.2, 1.1, 0.2);
+      // Mât : à 20° de la verticale, d'une longueur de 1 mm au-dessus du pont.
+      const a = (20 * Math.PI) / 180;
+      const foot: [number, number] = [1.45, base - 1.25 + 1.45 * Math.tan(a)];
+      seg(c, foot[0], foot[1], foot[0] + Math.sin(a), foot[1] - Math.cos(a), K, 0.2);
+      circle(c, 1.308, 1.612, 0.3, K);
+      circle(c, 1.308, 1.612, 0.1, WHITE);
+    },
+  },
+  /**
+   * P00266 mouillage : ancre cyan de 2,05 × 2,8 mm. L'annexe H ne la cote pas : proportions
+   * relevées sur l'échantillon de l'annexe A et la légende type du catalogue d'annotation.
+   */
+  anchorage: {
+    w: 2.06,
+    h: 2.8,
+    anchor: [1.03, 1.4],
+    draw: (c) => {
+      const m = 1.03;
+      circle(c, m, 0.34, 0.34, C);
+      circle(c, m, 0.34, 0.14, WHITE);
+      seg(c, m, 0.66, m, 2.7, C, 0.2);
+      seg(c, m - 0.5, 1.1, m + 0.5, 1.1, C, 0.2);
+      c.beginPath();
+      c.arc(m, 1.72, 0.97, (28 * Math.PI) / 180, (152 * Math.PI) / 180);
+      c.strokeStyle = C;
+      c.lineWidth = 0.2;
+      c.stroke();
+      for (const d of [-1, 1]) {
+        c.beginPath();
+        c.moveTo(m + d * 1.03, 2.08);
+        c.lineTo(m + d * 0.92, 2.6);
+        c.lineTo(m + d * 0.56, 2.24);
+        c.closePath();
+        c.fillStyle = C;
+        c.fill();
+      }
+    },
+  },
   /** P00253 croix de cimetière : 1,1 × 2 mm, traits de 0,25 mm. */
   cemeteryCross: {
     w: 1.1,

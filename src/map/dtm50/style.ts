@@ -26,10 +26,11 @@ import { douglasPeucker } from 'ol/geom/flat/simplify.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
-import { isNarrowStrip } from './measure.ts';
+import { featureLength, isClosedLine, isNarrowStrip } from './measure.ts';
 import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
 import { COVERED_BY_SIA } from './obstacles.ts';
-import { DEPOT } from './bdtopo-overlay.ts';
+import { DEPOT, REEF_NAME } from './bdtopo-overlay.ts';
+import { SEA_ROCK } from './tidal.ts';
 import { POPULATION_RANK } from './communes.ts';
 import {
   STREET,
@@ -251,7 +252,10 @@ const Z = {
   point: 80,
 } as const;
 
-const FONT_FAMILY = '"Graticule Condensed", "Roboto Condensed", "Arial Narrow", sans-serif';
+/** Unité du tireté pointé d'un espace protégé (PO_0185) : tiret de 7 mm et intervalle de 3,4 mm. */
+const CONSERVATION_UNIT_MM = 10.4;
+
+export const FONT_FAMILY = '"Graticule Condensed", "Roboto Condensed", "Arial Narrow", sans-serif';
 
 export interface Ctx {
   k: number;
@@ -1628,7 +1632,7 @@ interface LabelDef {
  * les écritures étant au même rang, l'ordre des objets dans la tuile décidait : un hameau ou
  * un numéro de route pouvait masquer le nom du bourg.
  */
-const LABEL_Z = {
+export const LABEL_Z = {
   contour: Z.point + 0.5,
   /** Points cotés : cèdent la place aux noms (§ 2.4.4.5 : jamais au hasard d'une pente). */
   spot: Z.point + 0.8,
@@ -1975,6 +1979,12 @@ function labelStyle(
     textBaseline = 'bottom';
     offsetX = mm(2.0) * ctx.k;
   }
+  // Nom d'un récif : à droite du symbole de la roche (PO_1696), dessiné par la couche BD TOPO.
+  if (feature.get(REEF_NAME) === true && ctx.s <= 60_000) {
+    textAlign = 'left';
+    textBaseline = 'bottom';
+    offsetX = mm(0.8 + LABEL_GAP_MM) * ctx.k;
+  }
   // Noms d'eau importants (voir `WATER_MAJOR`) devant les hameaux, les autres devant les fermes.
   const majorWater = def.size >= 8 || feature.get(WATER_MAJOR) === true;
   const zIndex = def.z ?? (isWaterLayer(layer) ? (majorWater ? LABEL_Z.majorWater : LABEL_Z.water) : LABEL_Z.other);
@@ -2046,7 +2056,7 @@ function contourLabel(ctx: Ctx, feature: FeatureLike, placeLinear: LinearPlacer)
  *   son rond (pas de point sans valeur). Espacement minimal de 25 mm, les plus hauts d'abord
  *   (§ 2.4.4.6 et § 2.4.4.7, voir `labels.ts`).
  * - Point géodésique (P00179) : toujours dessiné (§ 2.4.4.1), cote au sud-est (§ 3.9.1).
- * - Bloc rocheux isolé : symbole P00071 (rocher), nom à droite (texte 5, 6 pt). Ce n'est pas
+ * - Bloc rocheux isolé : symbole P00071 (rocher), P00095 dans l'eau de marée, nom à droite (texte 5, 6 pt). Ce n'est pas
  *   un point coté : il n'a pas de cote.
  */
 function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string, reserveSpot: (x: number, y: number) => boolean): Style[] | null {
@@ -2054,7 +2064,8 @@ function spotStyle(ctx: Ctx, feature: FeatureLike, symbo: string, reserveSpot: (
   const font = fontFor({ size: 8, color: DTM50.black, maxScale: 0 }, ctx);
   const halo = new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k });
   if (symbo === 'BLOC_ROCHEUX_ISOLE') {
-    const { canvas, anchor } = getPicto('rock', ctx.pr, ctx.k);
+    // En mer ou sur l'estran : roche dangereuse (PO_1696, voir `tidal.ts`).
+    const { canvas, anchor } = getPicto(feature.get(SEA_ROCK) === true ? 'hazardousRock' : 'rock', ctx.pr, ctx.k);
     const name = textOf(feature);
     return [
       new Style({
@@ -2303,9 +2314,18 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
       }
       return cached ?? undefined;
     }
+    // Espace protégé réduit à un îlot : son pourtour ne contient pas une unité du tireté pointé
+    // (PO_0185), qui en ferait un anneau noir plein. La bande verte, continue, suffit.
+    const islet =
+      layer === 'limite_lin' &&
+      /^LIM_(PARC|RESERVE|ZONE)_NATUREL/.test(symbo) &&
+      isClosedLine(feature) &&
+      featureLength(feature) < mm(CONSERVATION_UNIT_MM) * ctx.k * resolution;
+    if (islet) key += '|ilot';
     let styles = cache.get(key);
     if (styles === undefined) {
       let all = geometryStyles(ctx, layer, symbo, nature, geomType);
+      if (all && islet) all = all.filter((st) => st.getZIndex() === Z.band);
       if (all && feature.get(COVERED_BY_SIA) === true) all = all.filter((st) => (st.getZIndex() ?? 0) < Z.point);
       styles = keepForRole(all, role);
       cache.set(key, styles);

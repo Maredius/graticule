@@ -8,6 +8,9 @@
  *   moins de 0,5 mm du trait de côte (SPO_047).
  * - Cours d'eau : le Plan IGN prolonge leur axe dans l'estran et la mer. Une rivière large est
  *   une surface (BH140, PO_7110) ; son axe n'est pas dessiné dans l'eau.
+ * - Rochers : un bloc rocheux isolé dans la mer ou sur l'estran est une roche dangereuse
+ *   (Hazardous Rock BD130, PO_1696), pas un rocher à terre (PO_1750). Deux symboles qui se
+ *   toucheraient n'en font qu'un (SPO_063), celui du récif nommé de la BD TOPO s'il y en a un.
  */
 
 import RenderFeature from 'ol/render/Feature.js';
@@ -17,6 +20,12 @@ import { linearRingssContainsXY } from 'ol/geom/flat/contains.js';
 
 /** Distance au trait de côte sous laquelle les points de l'estran sont supprimés : 0,5 mm au 1:50 000. */
 export const FORESHORE_DOT_GAP_M = 25;
+
+/** Attribut posé sur un bloc rocheux isolé situé dans l'eau de marée. */
+export const SEA_ROCK = 'dtm50_sea_rock';
+
+/** Écart sous lequel deux roches se toucheraient : largeur du symbole P00095, 1,6 mm au 1:50 000. */
+const SEA_ROCK_GAP_M = 80;
 
 /** Part du contour sur la laisse de haute mer au-delà de laquelle un morceau touche la côte. */
 const SHORE_SHARE = 0.02;
@@ -196,8 +205,11 @@ function keepOutside(l: number[], step: number, drop: (x: number, y: number) => 
 
 const RIVER = /^COURS_D_EAU/;
 
-/** Remplace, dans `features`, l'estran, sa laisse de basse mer et les cours d'eau (voir plus haut). */
-export function prepareTidalWater(features: FeatureLike[]): void {
+/**
+ * Remplace, dans `features`, l'estran, sa laisse de basse mer, les cours d'eau et les rochers
+ * (voir plus haut). `reefs` : récifs de la BD TOPO, déjà dessinés en roche.
+ */
+export function prepareTidalWater(features: FeatureLike[], reefs: number[][] = []): void {
   const parts: Part[] = [];
   const partsOf = new Map<RenderFeature, Part[]>();
   const high: number[][] = [];
@@ -232,6 +244,8 @@ export function prepareTidalWater(features: FeatureLike[]): void {
   const inTide = (x: number, y: number) =>
     parts.some(({ flat, ends, extent: e }) => x >= e[0] && x <= e[2] && y >= e[1] && y <= e[3] && linearRingssContainsXY(flat, 0, [ends], 2, x, y));
 
+  const rocks = [...reefs];
+  const rockGap = SEA_ROCK_GAP_M / unit;
   const out: FeatureLike[] = [];
   for (const f of features) {
     const rf = f as RenderFeature;
@@ -248,6 +262,14 @@ export function prepareTidalWater(features: FeatureLike[]): void {
       }
     }
     const type = rf.getType();
+    if (layer === 'oro_ponc' && symbo === 'BLOC_ROCHEUX_ISOLE' && type === 'Point') {
+      const [x, y] = rf.getFlatCoordinates();
+      if (inTide(x, y)) {
+        if (rocks.some((r) => Math.hypot(r[0] - x, r[1] - y) < rockGap)) continue;
+        rocks.push([x, y]);
+        rf.getProperties()[SEA_ROCK] = true;
+      }
+    }
     const isLine = type === 'LineString' || type === 'MultiLineString';
     const isLowWater = layer === 'hydro_laisse' && symbo === 'LAISSE_BASSES_MERS';
     const isRiver = (layer === 'hydro_reseau' || layer === 'hydro_reseau_sup') && RIVER.test(symbo);

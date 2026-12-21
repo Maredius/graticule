@@ -1,6 +1,6 @@
 /*
  * Cache local des tuiles PMTiles du site (tiles/*.pmtiles : Plan IGN, bâtiments, cultures,
- * haies, lignes HTA).
+ * haies, lignes HTA, objets rares de la BD TOPO, objets maritimes).
  *
  * Les tuiles sont lues par plages d'octets (requêtes « Range »). Chrome sous Windows ne les
  * garde pas en cache (la bibliothèque PMTiles le lui interdit, pour contourner un défaut du

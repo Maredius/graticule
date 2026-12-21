@@ -56,6 +56,14 @@ export function featureLength(feature: FeatureLike): number {
   return 0;
 }
 
+/** Vrai si la ligne se referme sur elle-même (contour entier d'un îlot, non coupé par la tuile). */
+export function isClosedLine(feature: FeatureLike): boolean {
+  if (!('getFlatCoordinates' in feature) || feature.getType() !== 'LineString') return false;
+  const flat = (feature as RenderFeature).getFlatCoordinates();
+  const n = flat.length;
+  return n >= 8 && flat[0] === flat[n - 2] && flat[1] === flat[n - 1];
+}
+
 /** Périmètre d'une surface, trous compris (0 pour un autre type). */
 export function featurePerimeter(feature: FeatureLike): number {
   if (feature instanceof RenderFeature) {

@@ -45,6 +45,8 @@ export interface HydroData {
   water: WaterArea[];
   /** Trait de côte. */
   coast: Array<Array<[number, number]>>;
+  /** Le trait de côte passe dans la feuille : elle porte de l'eau de marée. */
+  tidal: boolean;
   /** Limites d'État sur la zone de l'assemblage. */
   frontiers: Array<Array<[number, number]>>;
   /** Grands axes et voies ferrées autour de la feuille (objectifs, AC § 3.9). */
@@ -275,6 +277,8 @@ const PLAN_IGN_LAYERS = [
   'hydro_reseau',
   'hydro_reseau_sup',
   'hydro_surf',
+  // Trait de côte (note de navigation, à partir du niveau 12)
+  'hydro_laisse',
   'ocs_nature_sol_surf',
   // Réseau des objectifs en bord de cadre (AC § 3.9)
   'routier_route',
@@ -579,7 +583,7 @@ function unitContains(u: AdminUnit, lon: number, lat: number): boolean {
 
 /** Réponses récentes, réutilisées tant que la feuille reste dans la zone déjà chargée. */
 const boundaryCache: Array<{ box: LonLatBox; data: BoundaryFeature[]; regions: BoundaryRegions | null }> = [];
-const hydroCache: Array<{ box: LonLatBox; data: HydroData }> = [];
+const hydroCache: Array<{ box: LonLatBox; data: Omit<HydroData, 'tidal'> }> = [];
 
 const covers = (c: LonLatBox, box: LonLatBox) => c.west <= box.west && c.east >= box.east && c.south <= box.south && c.north >= box.north;
 
@@ -629,6 +633,45 @@ export async function loadAdminBoundaries(
   return { features: out, regions };
 }
 
+/** Niveau à partir duquel le Plan IGN porte la laisse de haute mer. */
+const COAST_ZOOM = 12;
+const COAST_BATCH = 6;
+
+/**
+ * Vrai si la laisse de haute mer passe dans la feuille. Aux niveaux lus pour les schémas, rien ne
+ * distingue la mer d'un lac : les tuiles du niveau 12 sont lues là où une étendue d'eau est coupée
+ * par sa tuile (mer, grand lac, estran), en s'arrêtant à la première laisse trouvée.
+ */
+async function crossesCoast(box: LonLatBox, water: WaterArea[], signal?: AbortSignal): Promise<boolean> {
+  const inside = ([lon, lat]: [number, number]) => lon >= box.west && lon <= box.east && lat >= box.south && lat <= box.north;
+  const tiles = new Map<string, [number, number]>();
+  const size = (2 * WEB_MERCATOR_HALF) / 2 ** COAST_ZOOM;
+  for (const w of water) {
+    if (!w.cut) continue;
+    for (const p of w.rings.flat()) {
+      if (!inside(p)) continue;
+      const [mx, my] = fromLonLat(p);
+      const x = Math.floor((mx + WEB_MERCATOR_HALF) / size);
+      const y = Math.floor((WEB_MERCATOR_HALF - my) / size);
+      tiles.set(`${x}/${y}`, [x, y]);
+    }
+  }
+  const list = [...tiles.values()];
+  for (let i = 0; i < list.length; i += COAST_BATCH) {
+    const read = await Promise.all(list.slice(i, i + COAST_BATCH).map(([x, y]) => planIgnTile(COAST_ZOOM, x, y, signal)));
+    const found = read.some((features) =>
+      features?.some(
+        (f) =>
+          f.get('layer') === 'hydro_laisse' &&
+          /^LAISSES?_HAUTES_MERS$/.test(String(f.get('symbo'))) &&
+          renderFeatureLines(f).some((line) => line.some(inside)),
+      ),
+    );
+    if (found) return true;
+  }
+  return false;
+}
+
 /**
  * Hydrographie principale et frontières sur la zone de l'assemblage (la feuille et une feuille
  * de chaque côté), lues dans les tuiles vectorielles Plan IGN.
@@ -638,14 +681,14 @@ export async function loadHydroContext(box: LonLatBox, signal?: AbortSignal): Pr
   // Réutilisable si le réseau couvre encore une demi-feuille autour (destinations au-delà du cadre)
   const need = { west: box.west - pad / 2, east: box.east + pad / 2, south: box.south - pad / 2, north: box.north + pad / 2 };
   const hit = hydroCache.find((c) => covers(c.box, need));
-  if (hit) return hit.data;
+  if (hit) return { ...hit.data, tidal: await crossesCoast(box, hit.data.water, signal) };
   const padded = { west: box.west - pad, east: box.east + pad, south: box.south - pad, north: box.north + pad };
   const plan = await loadPlanIgnContext(padded, signal);
   if (!plan) return null;
-  const hydro: HydroData = { rivers: plan.rivers, water: plan.water, coast: plan.coast, frontiers: plan.frontiers, network: plan.network };
+  const hydro = { rivers: plan.rivers, water: plan.water, coast: plan.coast, frontiers: plan.frontiers, network: plan.network };
   hydroCache.unshift({ box: padded, data: hydro });
   hydroCache.length = Math.min(hydroCache.length, 6);
-  return hydro;
+  return { ...hydro, tidal: await crossesCoast(box, hydro.water, signal) };
 }
 
 /** Découpe l'emprise en zones (remplissage 4-connexe) séparées par les limites rasterisées. */
