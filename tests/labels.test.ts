@@ -107,17 +107,17 @@ test('ville au bord de sa zone bâtie : nom déplacé là où il tient dans la z
   assert.ok(Math.abs(px - x) < 1, 'déplacé vers le nord seulement');
 });
 
-test('village dans une petite zone bâtie : nom en haut à droite du centre de la zone', () => {
+test('village dans une petite zone bâtie : nom en haut à droite du point de l’IGN', () => {
   const x = 7000;
   const name = point({ layer: 'toponyme_localite_ponc', txt_typo: 'TYPO_A_5', texte: 'Saint-Silvain-Bas-le-Roc' }, x, Y0);
-  // Point de l'IGN décalé du centre de la zone : l'ancre est au centre de la zone.
-  const zone = square({ layer: 'bati_zone_surf' }, x, Y0, 60 * M);
-  const features: FeatureLike[] = [zone, point({ ...name.getProperties() }, x + 20 * M, Y0 - 10 * M)];
+  // Point de l'IGN décalé du centre de la zone : l'ancre reste au point de l'IGN.
+  const zone = square({ layer: 'bati_zone_surf' }, x - 20 * M, Y0 + 10 * M, 60 * M);
+  const features: FeatureLike[] = [zone, name];
   placeLocalityLabels(features, TILE, size);
   const placed = features[1] as RenderFeature;
   assert.equal(placed.get(LABEL_ANCHOR), 'ne');
   const [px, py] = placed.getFlatCoordinates();
-  assert.ok(Math.abs(px - x) < 1e-6 && Math.abs(py - Y0) < 1e-6, 'ancré au centre de la zone');
+  assert.ok(Math.abs(px - x) < 1e-6 && Math.abs(py - Y0) < 1e-6, 'ancré au point de l’IGN');
 });
 
 test('point d’ancrage gardé dans la tuile', () => {

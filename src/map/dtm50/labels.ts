@@ -123,33 +123,13 @@ export type LabelSize = (feature: RenderFeature) => { size: number; upper?: bool
 
 /** Rayon autour du point d'un lieu habité dans lequel ses bâtiments sont cherchés (m au sol). */
 const HAMLET_RADIUS_M = 250;
-/** Centre de gravité d'un anneau (coordonnées à plat `flat[0..end]`), ou `null` s'il est plat. */
-function ringCentroid(flat: number[], end: number): [number, number] | null {
-  // Coordonnées ramenées au premier sommet, pour la précision.
-  const ox = flat[0];
-  const oy = flat[1];
-  let a = 0;
-  let cx = 0;
-  let cy = 0;
-  for (let i = 0; i + 3 < end; i += 2) {
-    const x0 = flat[i] - ox;
-    const y0 = flat[i + 1] - oy;
-    const x1 = flat[i + 2] - ox;
-    const y1 = flat[i + 3] - oy;
-    const cross = x0 * y1 - x1 * y0;
-    a += cross;
-    cx += (x0 + x1) * cross;
-    cy += (y0 + y1) * cross;
-  }
-  return a === 0 ? null : [ox + cx / (3 * a), oy + cy / (3 * a)];
-}
 
 /**
  * Noms des lieux habités (`toponyme_localite_ponc`), catalogue § 3.6.2 et figure 21.
  *
  * - Le point de l'IGN est dans une zone bâtie : le nom y reste, centré, s'il y tient ; sinon il
  *   va à la place la plus proche (8 mm au plus) où il tient en entier dans la zone ; à défaut, il
- *   est écrit en haut à droite du centre de la zone, en partie sur elle (choix du projet : la
+ *   est écrit en haut à droite du point de l'IGN, en partie sur la zone (choix du projet : la
  *   figure 21 le met à côté du bourg).
  * - Sinon, le lieu est figuré par des bâtiments : le nom est posé en haut à droite du groupe des
  *   bâtiments les plus proches (dans un rayon de 250 m), et non sur eux. Sans bâtiment connu,
@@ -240,17 +220,8 @@ export function placeLocalityLabels(
         features[l.index] = movedPoint(l.rf, l.x + spot[0], l.y + spot[1]);
         return;
       }
-      // À défaut, en haut à droite du centre de la zone bâtie (choix du projet). Le centre
-      // d'une zone coupée par le bord de la tuile, ou hors d'une zone en croissant, est remplacé
-      // par le point de l'IGN.
-      const c = ringCentroid(zone.flat, zone.endss[0]?.[0] ?? zone.flat.length);
-      const whole =
-        zone.extent[0] >= tileExtent[0] &&
-        zone.extent[1] >= tileExtent[1] &&
-        zone.extent[2] <= tileExtent[2] &&
-        zone.extent[3] <= tileExtent[3];
-      const [cx, cy] = c && whole && zoneContains(zone, c[0], c[1]) ? c : [l.x, l.y];
-      const [px, py] = clampToTile(cx, cy);
+      // À défaut, en haut à droite du point de l'IGN, en partie sur la zone (choix du projet).
+      const [px, py] = clampToTile(l.x, l.y);
       features[l.index] = movedPoint(l.rf, px, py, 'ne');
       return;
     }
