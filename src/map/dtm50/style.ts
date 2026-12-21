@@ -349,6 +349,14 @@ function buildingStyles(
     const sym = picto(ctx, 'fortified', Z.point, true);
     return larger ? [new Style({ zIndex: Z.building, stroke: outline(ctx, DTM50.black, 0.2) }), sym] : [sym];
   }
+  // Amphithéâtre (AK164) : arènes et théâtres antiques, contour L00009 (PO_2671) ou carré plein
+  // P00006 (PO_2673), et « Amphitheatre ».
+  if (symbo === 'ARENE_THEATRE') {
+    const text = ctx.s <= 60_000 ? [descriptiveLabel(ctx, 'amphithéâtre')] : [];
+    return larger
+      ? [new Style({ zIndex: Z.building, stroke: outline(ctx, DTM50.black, 0.2) }), ...text]
+      : [picto(ctx, 'building08', Z.building, true), ...text];
+  }
   const label = symbo in BUILDING_LABELS && ctx.s <= 60_000 ? [descriptiveLabel(ctx, BUILDING_LABELS[symbo])] : [];
   const christian = CHRISTIAN_BUILDINGS.has(symbo);
   if (!larger) {
@@ -876,7 +884,6 @@ const BLACK_BUILDINGS = new Set([
   'CHATEAU_SURF',
   'MONUMENT_SURF',
   'ARC_TRIOMPHE_SURF',
-  'ARENE_THEATRE',
   'TOUR_MOULIN_SURF',
   'SILO_SURF',
   'RESERVOIR_INDUS_SURF',
@@ -1299,6 +1306,13 @@ function geometryStyles(
       if (symbo === 'FORTIF_SURF') {
         // PO_0884 : contour L00009 (noir 0,2 mm) et bâtiment fortifié P00108 au centre.
         return s <= 110_000 ? [new Style({ zIndex: Z.building, stroke: outline(ctx, DTM50.black, 0.2) }), picto(ctx, 'fortified', Z.point, true)] : null;
+      }
+      if (symbo === 'ARENE_THEATRE') {
+        // PO_2671 : contour L00009 (noir 0,2 mm), « Amphitheatre ».
+        if (s > 110_000) return null;
+        const out = [new Style({ zIndex: Z.building, stroke: outline(ctx, DTM50.black, 0.2) })];
+        if (s <= 60_000) out.push(areaLabel(ctx, 'amphithéâtre'));
+        return out;
       }
       if (symbo === 'NATATION_SURF') {
         // Swimming Pool (AK170, PO_1177) : contour L00007 (noir 0,1 mm), fond A00007 (Cyan 31 %).

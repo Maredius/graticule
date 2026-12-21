@@ -133,3 +133,10 @@ test('piscine : bassin cyan cerné de noir sans « S » (PO_1177) ; police, post
   assert.equal(FACILITY_LABELS['Palais de justice'], 'palais de justice');
   assert.equal(FACILITY_LABELS['Poste'], 'poste');
 });
+
+test('amphithéâtre (AK164, PO_2671) : contour noir de 0,2 mm sans aplat, « amphithéâtre »', () => {
+  const styles = styled(surf('ARENE_THEATRE'));
+  assert.ok(styles.some((st) => st.getStroke() && !st.getFill()));
+  assert.ok(!styles.some((st) => st.getFill()));
+  assert.deepEqual(texts(styles), ['amphithéâtre']);
+});

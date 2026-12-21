@@ -25,6 +25,12 @@
  *   localisé P00010 et « tour de contrôle » ; stations-service (AQ170, PO_2145) en symbole
  *   P00165 ; échangeurs (Road Interchange AP020, PO_2365 : pas de symbole) en écriture
  *   « échangeur » et numéro de sortie. Une emprise calculée par l'IGN (`fictif`) n'a pas de contour.
+ * - Tombeaux (zones d'activité « Tombeau », sans les crématoriums ni les cimetières d'animaux) :
+ *   Tomb (AL036, PO_0235), symbole P00271 et « tombeau ».
+ * - Cales de mise à l'eau (constructions « Cale », quais de nature détaillée « Cale ») :
+ *   Shoreline Ramp (BB082), contour L00007 (PO_1878) ou trait L00009 (PO_1884), « cale ».
+ * - Parcs de réservoirs et champs d'antennes (Aerial Farm AT012, PO_0253) : groupes formés par
+ *   `scripts/bdtopo-tiles.py`, seulement dans le fichier national.
  */
 
 import type Feature from 'ol/Feature.js';
@@ -67,7 +73,11 @@ export type Kind =
   | 'hydroPower'
   | 'thermalPower'
   | 'powerStation'
-  | 'tankFarm';
+  | 'tankFarm'
+  | 'aerialFarm'
+  | 'tomb'
+  | 'slipway'
+  | 'slipwayLine';
 
 interface Query {
   typeName: string;
@@ -97,8 +107,12 @@ export function powerKind(natureDetaillee: unknown): Kind {
   return 'powerStation';
 }
 
+/** Tombeaux de la BD TOPO qui n'en sont pas : crématoriums et cimetières d'animaux. */
+export const NOT_TOMBS = ['Crématorium', 'Cimetière animalier'];
+
 function facilityKind(f: Feature<Geometry>): Kind | null {
   if (f.get('nature_detaillee') === 'Pêcherie') return null;
+  if (f.get('nature') === 'Tombeau') return NOT_TOMBS.includes(String(f.get('nature_detaillee'))) ? null : 'tomb';
   if (f.get('nature') === 'Centrale électrique') return powerKind(f.get('nature_detaillee'));
   return FACILITY_KIND[String(f.get('nature'))] ?? null;
 }
@@ -130,7 +144,7 @@ const QUERIES: Query[] = [
   {
     typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet',
     propertyNames: ['nature', 'nature_detaillee', 'fictif', 'geometrie'],
-    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique')",
+    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique','Tombeau')",
     label: "Zones d'activité BD TOPO",
     kind: facilityKind,
   },
@@ -156,6 +170,20 @@ const QUERIES: Query[] = [
       " OR nature_detaillee IN ('Echangeur','Echangeur complet','Echangeur partiel','Station service')",
     label: 'Équipements de transport',
     kind: (f) => TRANSPORT_DETAIL_KIND[String(f.get('nature_detaillee'))] ?? TRANSPORT_KIND[String(f.get('nature'))] ?? null,
+  },
+  {
+    typeName: 'BDTOPO_V3:construction_surfacique',
+    propertyNames: ['nature', 'geometrie'],
+    cqlFilter: "nature='Cale'",
+    label: 'Cales de mise à l’eau',
+    kind: () => 'slipway',
+  },
+  {
+    typeName: 'BDTOPO_V3:construction_lineaire',
+    propertyNames: ['nature', 'nature_detaillee', 'geometrie'],
+    cqlFilter: "nature_detaillee='Cale'",
+    label: 'Cales de mise à l’eau (lignes)',
+    kind: () => 'slipwayLine',
   },
 ];
 
@@ -220,6 +248,9 @@ export const FACILITY_TEXT: Partial<Record<Kind, string>> = {
   // Tank Farm (AM071, PO_1266) : groupes de réservoirs industriels, formés par
   // `scripts/bdtopo-tiles.py` (absents du repli WFS).
   tankFarm: 'parc de réservoirs',
+  // Aerial Farm (AT012, PO_0253) : groupes d'antennes hors antennes-relais, formés par le
+  // même script (absents du repli WFS).
+  aerialFarm: "champ d'antennes",
 };
 
 /** Écriture d'un échangeur : « échangeur » et son numéro de sortie s'il en a un. */
@@ -262,6 +293,13 @@ export function createBdtopoStyleFunction(
     if (kind === 'fuelStation') return [picto(ctx, 'fuelStation', 2, true)];
     if (kind === 'interchange') return [labelAtInterior(ctx, interchangeText(numero))];
     if (kind === 'wasteHeap') return [labelAtInterior(ctx, 'terril')];
+    // Tombeau (AL036, PO_0235) : symbole P00271 (la BD TOPO ne dit pas la religion) et
+    // « Tomb », au point intérieur, même pour une emprise relevée.
+    if (kind === 'tomb') return [picto(ctx, 'tomb', 2, true), labelAtInterior(ctx, 'tombeau')];
+    // Cale de mise à l'eau hors d'eau (BB082) : en emprise, contour L00007 (noir 0,1 mm,
+    // PO_1878/PO_1881) ; en ligne, trait L00009 (noir 0,2 mm, PO_1884) ; « Slipway », « Ramp ».
+    if (kind === 'slipway') return [new Style({ zIndex: 1, stroke: outline(ctx, DTM50.black, 0.1) }), labelAtInterior(ctx, 'cale')];
+    if (kind === 'slipwayLine') return [line(ctx, DTM50.black, 0.2, 1), descriptiveLabel(ctx, 'cale')];
     if (kind === 'penstock' || kind === 'penstockBuried') {
       if (s > 110_000) return null;
       const out = [line(ctx, DTM50.cyan, 0.3, 1, kind === 'penstockBuried' ? [1.0, 0.5] : undefined)];
