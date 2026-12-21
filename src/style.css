@@ -3,7 +3,7 @@
 @import 'ol/ol.css';
 
 /* ==========================================================================
-   BASE PLEIN ÉCRAN (100vh sans défilement parasite)
+   BASE PLEIN ÉCRAN (hauteur visible réelle, sans défilement parasite)
    ========================================================================== */
 *,
 *::before,
@@ -16,7 +16,10 @@ body {
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100vh;
+  height: 100vh; /* repli pour les navigateurs sans dvh */
+  /* Sur mobile, 100vh compte la zone cachée sous les barres du navigateur (Chrome Android :
+     barre du bas), ce qui masquait le pied d'export. 100dvh suit la hauteur réellement visible. */
+  height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
