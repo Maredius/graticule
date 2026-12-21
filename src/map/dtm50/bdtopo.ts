@@ -61,7 +61,13 @@ export type Kind =
   | 'ferryStation'
   | 'controlTower'
   | 'fuelStation'
-  | 'interchange';
+  | 'interchange'
+  | 'solarFarm'
+  | 'windFarm'
+  | 'hydroPower'
+  | 'thermalPower'
+  | 'powerStation'
+  | 'tankFarm';
 
 interface Query {
   typeName: string;
@@ -77,6 +83,25 @@ const FACILITY_KIND: Record<string, Kind> = {
   "Usine de production d'eau potable": 'waterwork',
   'Stand de tir': 'firingRange',
 };
+
+/**
+ * Centrales électriques selon leur nature détaillée : Solar Farm (AD025, PO_1067), Wind Farm
+ * (AD060, PO_1073), Electric Power Station (AD010, PO_1029, « [powerSource] Power plant »).
+ */
+export function powerKind(natureDetaillee: unknown): Kind {
+  const n = typeof natureDetaillee === 'string' ? natureDetaillee : '';
+  if (n.startsWith('Centrale photovoltaïque')) return 'solarFarm';
+  if (n === 'Parc éolien') return 'windFarm';
+  if (n === 'Centrale hydroélectrique') return 'hydroPower';
+  if (n === 'Centrale thermique') return 'thermalPower';
+  return 'powerStation';
+}
+
+function facilityKind(f: Feature<Geometry>): Kind | null {
+  if (f.get('nature_detaillee') === 'Pêcherie') return null;
+  if (f.get('nature') === 'Centrale électrique') return powerKind(f.get('nature_detaillee'));
+  return FACILITY_KIND[String(f.get('nature'))] ?? null;
+}
 
 const TRANSPORT_KIND: Record<string, Kind> = {
   'Aire de triage': 'railYard',
@@ -104,10 +129,10 @@ const QUERIES: Query[] = [
   },
   {
     typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet',
-    propertyNames: ['nature', 'nature_detaillee', 'geometrie'],
-    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir')",
+    propertyNames: ['nature', 'nature_detaillee', 'fictif', 'geometrie'],
+    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique')",
     label: "Zones d'activité BD TOPO",
-    kind: (f) => (f.get('nature_detaillee') === 'Pêcherie' ? null : (FACILITY_KIND[String(f.get('nature'))] ?? null)),
+    kind: facilityKind,
   },
   {
     typeName: 'BDTOPO_V3:troncon_hydrographique',
@@ -187,6 +212,14 @@ export const FACILITY_TEXT: Partial<Record<Kind, string>> = {
   freightStation: 'gare de marchandises',
   busStation: 'gare routière',
   ferryStation: 'gare maritime',
+  solarFarm: 'centrale solaire',
+  windFarm: 'parc éolien',
+  hydroPower: 'centrale hydroélectrique',
+  thermalPower: 'centrale thermique',
+  powerStation: 'centrale électrique',
+  // Tank Farm (AM071, PO_1266) : groupes de réservoirs industriels, formés par
+  // `scripts/bdtopo-tiles.py` (absents du repli WFS).
+  tankFarm: 'parc de réservoirs',
 };
 
 /** Écriture d'un échangeur : « échangeur » et son numéro de sortie s'il en a un. */

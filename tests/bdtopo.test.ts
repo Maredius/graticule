@@ -48,3 +48,21 @@ test('échangeur : pas de symbole (PO_2365), « échangeur » et numéro de sort
   // Masqués au-delà du 1:60 000.
   assert.equal(styled({ [KIND]: 'interchange', numero: '12' }, 100_000).length, 0);
 });
+
+test('centrales selon leur source d’énergie (AD025, AD060, AD010) et parcs de réservoirs (AM071)', async () => {
+  const { powerKind } = await import('../src/map/dtm50/bdtopo.ts');
+  assert.equal(powerKind('Centrale photovoltaïque sol ou agrivoltaïque'), 'solarFarm');
+  assert.equal(powerKind('Centrale photovoltaïque flottante'), 'solarFarm');
+  assert.equal(powerKind('Parc éolien'), 'windFarm');
+  assert.equal(powerKind('Centrale hydroélectrique'), 'hydroPower');
+  assert.equal(powerKind(null), 'powerStation');
+  for (const kind of ['solarFarm', 'windFarm', 'hydroPower', 'tankFarm'] as const) {
+    const styles = styled({ [KIND]: kind });
+    assert.ok(dashed(styles), `${kind} : contour absent`);
+    assert.deepEqual(texts(styles), [FACILITY_TEXT[kind]]);
+  }
+  assert.equal(FACILITY_TEXT.tankFarm, 'parc de réservoirs');
+  // Même règle dans le script du fichier national.
+  const script = readFileSync(new URL('../scripts/bdtopo-tiles.py', import.meta.url), 'utf8');
+  for (const k of ['solarFarm', 'windFarm', 'hydroPower', 'thermalPower', 'powerStation', 'tankFarm']) assert.ok(script.includes(`"${k}"`), k);
+});

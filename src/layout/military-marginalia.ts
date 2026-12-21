@@ -1507,15 +1507,15 @@ const DTM50_LEGEND: LegendSection[] = [
       { label: 'Carrière, mine', en: 'Extraction mine', draw: legendPictos('mine') },
       {
         // SO_0022 (L00210) : emprise des installations (usines, administrations, gendarmeries…).
-        label: 'Installation ; station de pompage',
-        en: 'Facility; Pumping station',
+        label: 'Installation (école, centrale…) ; station de pompage',
+        en: 'Facility (school, power plant…); Pumping station',
         maxScale: 60_000,
         draw: legendSplit(legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }), legendPictos('building08')),
       },
       {
-        // P00010 (objet localisé : tour de contrôle) ; P00165 (station-service, AQ170).
-        label: 'Tour de contrôle ; station-service',
-        en: 'Control tower; Motor vehicle station',
+        // P00010 (objet localisé : tour de contrôle, silo PO_0112) ; P00165 (station-service, AQ170).
+        label: 'Tour de contrôle, silo ; station-service',
+        en: 'Control tower, Silo; Motor vehicle station',
         maxScale: 60_000,
         draw: legendPictos('located', 'fuelStation'),
       },

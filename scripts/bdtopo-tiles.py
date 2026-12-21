@@ -43,6 +43,10 @@ FUEL = (
     "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/"
     "prix-des-carburants-en-france-flux-instantane-v2/exports/json?select=id,geom"
 )
+# Parcs de réservoirs : écart bord à bord maximal, nombre minimal de réservoirs, marge.
+TANK_GAP_M = 80
+TANK_FARM_MIN = 3
+TANK_MARGIN_M = 10
 # Distance en deçà de laquelle une station des prix des carburants est celle de la BD TOPO.
 FUEL_SAME_M = 150
 PAGE = 5000
@@ -74,9 +78,25 @@ TRANSPORT_DETAIL_KIND = {
 }
 
 
+def power_kind(nature_detaillee) -> str:
+    """Même règle que `powerKind` dans bdtopo.ts."""
+    n = nature_detaillee or ""
+    if n.startswith("Centrale photovoltaïque"):
+        return "solarFarm"
+    if n == "Parc éolien":
+        return "windFarm"
+    if n == "Centrale hydroélectrique":
+        return "hydroPower"
+    if n == "Centrale thermique":
+        return "thermalPower"
+    return "powerStation"
+
+
 def facility_kind(p: dict) -> str | None:
     if p.get("nature_detaillee") == "Pêcherie":
         return None
+    if p.get("nature") == "Centrale électrique":
+        return power_kind(p.get("nature_detaillee"))
     return FACILITY_KIND.get(p.get("nature"))
 
 
@@ -89,8 +109,8 @@ QUERIES = [
     ("aerodrome", ["nature"], "nature='Héliport'", lambda p: "heliport"),
     (
         "zone_d_activite_ou_d_interet",
-        ["nature", "nature_detaillee"],
-        "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir')",
+        ["nature", "nature_detaillee", "fictif"],
+        "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique')",
         facility_kind,
     ),
     (
@@ -191,6 +211,133 @@ def fetch(out, bbox: list[float] | None, fuel_points: list[tuple[float, float]])
     return counts
 
 
+def ring_area_centroid(ring: list) -> tuple[float, float, float]:
+    """Aire (m², approchée) et centre d'un contour en degrés."""
+    lat0 = math.radians(ring[0][1])
+    kx, ky = 111_320 * math.cos(lat0), 110_574
+    a = cx = cy = 0.0
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+        c = x1 * y2 - x2 * y1
+        a += c
+        cx += (x1 + x2) * c
+        cy += (y1 + y2) * c
+    if abs(a) < 1e-18:
+        xs, ys = zip(*ring)
+        return 0.0, sum(xs) / len(xs), sum(ys) / len(ys)
+    return abs(a / 2) * kx * ky, cx / (3 * a), cy / (3 * a)
+
+
+def convex_hull(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower: list = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper: list = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def add_tank_farms(out, bbox: list[float] | None) -> int:
+    """
+    Parcs de réservoirs (Tank Farm, AM071, PO_1266 : contour L00210 et « Tank farm ») : la BD
+    TOPO n'a que les réservoirs, un par un (dessinés en bâtiments par les tuiles du Plan IGN).
+    Les réservoirs industriels à moins de TANK_GAP_M l'un de l'autre (bord à bord, chacun pris
+    comme un disque de même aire) forment un groupe ; un groupe d'au moins TANK_FARM_MIN
+    réservoirs devient un parc, dont l'emprise est l'enveloppe convexe des réservoirs élargie de
+    TANK_MARGIN_M.
+    """
+    cql = "nature='Réservoir industriel'"
+    if bbox:
+        w, s, e, n = bbox
+        cql = f"BBOX(geometrie,{s},{w},{n},{e}) AND ({cql})"
+    tanks = []  # (x, y, rayon m, points du contour)
+    start = 0
+    while True:
+        page = get_page("reservoir", ["nature"], cql, start)
+        features = page.get("features", [])
+        for f in features:
+            g = f.get("geometry") or {}
+            polys = g.get("coordinates") or []
+            if g.get("type") == "Polygon":
+                polys = [polys]
+            elif g.get("type") != "MultiPolygon":
+                continue
+            for poly in polys:
+                ring = [tuple(c[:2]) for c in poly[0]]
+                if len(ring) < 4:
+                    continue
+                area, x, y = ring_area_centroid(ring[:-1])
+                tanks.append((x, y, math.sqrt(area / math.pi), ring))
+        log(f"  reservoir : {start + len(features)} objets lus")
+        if len(features) < PAGE:
+            break
+        start += PAGE
+
+    # Groupes : union-find sur une grille d'environ 1 km.
+    parent = list(range(len(tanks)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    cell = 0.01
+    grid: dict[tuple[int, int], list[int]] = {}
+    for i, (x, y, _, _) in enumerate(tanks):
+        grid.setdefault((int(x // cell), int(y // cell)), []).append(i)
+    for i, (x, y, r, _) in enumerate(tanks):
+        k = math.cos(math.radians(y))
+        cx, cy = int(x // cell), int(y // cell)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in grid.get((cx + dx, cy + dy), ()):
+                    if j <= i:
+                        continue
+                    x2, y2, r2, _ = tanks[j]
+                    d = math.hypot((x2 - x) * k, y2 - y) * 111_320
+                    if d - r - r2 <= TANK_GAP_M:
+                        parent[root(j)] = root(i)
+    groups: dict[int, list[int]] = {}
+    for i in range(len(tanks)):
+        groups.setdefault(root(i), []).append(i)
+
+    farms = 0
+    for members in groups.values():
+        if len(members) < TANK_FARM_MIN:
+            continue
+        pts = [p for i in members for p in tanks[i][3]]
+        hull = convex_hull(pts)
+        if len(hull) < 3:
+            continue
+        mx = sum(p[0] for p in hull) / len(hull)
+        my = sum(p[1] for p in hull) / len(hull)
+        k = math.cos(math.radians(my))
+        ring = []
+        for x, y in hull:
+            # Élargi de TANK_MARGIN_M depuis le centre de l'enveloppe.
+            dx, dy = (x - mx) * k * 111_320, (y - my) * 111_320
+            d = math.hypot(dx, dy) or 1.0
+            f = (d + TANK_MARGIN_M) / d
+            ring.append([round(mx + (x - mx) * f, 6), round(my + (y - my) * f, 6)])
+        ring.append(ring[0])
+        feature = {"type": "Feature", "properties": {KIND: "tankFarm"}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+        out.write(json.dumps(feature) + "\n")
+        farms += 1
+    return farms
+
+
 def get_json(url: str):
     for attempt in range(6):
         try:
@@ -255,6 +402,7 @@ def main() -> None:
     with geojson.open("w", encoding="utf-8") as out:
         counts = fetch(out, bbox, fuel_points)
         counts["fuelStation (prix des carburants)"] = add_fuel_stations(out, bbox, fuel_points)
+        counts["tankFarm (groupes de réservoirs)"] = add_tank_farms(out, bbox)
     log("  " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     if not any(counts.values()):
         sys.exit("Aucun objet lu")
