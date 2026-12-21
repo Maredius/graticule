@@ -80,7 +80,7 @@ Autres objets lus dans les tuiles Plan IGN :
 | Station de pompage (AQ116, PO_1989) | carré plein de 0,8 mm (P00006), écriture « station de pompage », jusqu'au 1:60 000 | `bati_ponc` `STATION_DE_POMPAGE`, `USINE_ELEVATRICE` |
 | Limite de département (2nd Order Administrative Division, PO_0182) | tirets noirs de 0,3 mm et 7 mm (L00448), deux points de 0,4 mm (P00082) dans chaque intervalle de 5,3 mm, sans bande ; jusqu'au 1:1 000 000 | `limite_lin` `LIM_DEPARTEMENT` |
 
-Objets rares absents des tuiles : quelques objets de la BD TOPO ne passent pas dans les tuiles du Plan IGN. Ils sont lus directement sur le WFS de la Géoplateforme (`BDTOPO_V3:…`), à l'emprise de la vue, par dalles de 16 km, avec un filtre CQL (`CQL_FILTER=BBOX(geometrie, …) AND (…)`, le service refusant `BBOX` et `CQL_FILTER` ensemble). Ils ne sont que quelques centaines par feuille au plus : pas de tuiles à fabriquer, et la donnée est toujours celle du jour. Si le service ne répond pas, la feuille sort sans eux.
+Objets rares absents des tuiles : quelques objets de la BD TOPO ne passent pas dans les tuiles du Plan IGN (environ 27 000 pour toute la France). Ils sont servis avec le site dans un seul fichier, `tiles/bdtopo.pmtiles` (voir [Tuiles des cultures et des haies](#tuiles-des-cultures-et-des-haies)) : la carte n'envoie aucune requête WFS pour eux, et la donnée est celle de la dernière fabrication du fichier. Sans le fichier (développement local), ils sont lus sur le WFS de la Géoplateforme (`BDTOPO_V3:…`), avec les mêmes filtres, à l'emprise de la vue, par dalles de 16 km (`CQL_FILTER=BBOX(geometrie, …) AND (…)`, le service refusant `BBOX` et `CQL_FILTER` ensemble) ; si le service ne répond pas, la feuille sort sans eux. Ils sont dessinés jusqu'au 1:60 000 (grottes jusqu'au 1:75 000, conduites forcées jusqu'au 1:110 000). Une emprise que l'IGN a calculée au lieu de la relever (attribut `fictif`) n'a pas de contour : seule l'écriture est posée.
 
 | Objet DTM50 | Représentation | BD TOPO |
 | --- | --- | --- |
@@ -90,6 +90,14 @@ Objets rares absents des tuiles : quelques objets de la BD TOPO ne passent pas d
 | Usine d'eau potable (Waterwork, PO_1281) | contour L00210, « usine d'eau » | même classe, nature « Usine de production d'eau potable » |
 | Conduite forcée (BH110, PO_1955 / PO_1954) | trait cyan de 0,3 mm (L00016), tireté si enterrée, « conduite forcée » | `troncon_hydrographique`, nature « Conduit forcé » |
 | Grotte, gouffre (DB029, PO_1745) | symbole P00183 | `detail_orographique`, nature « Grotte » ou « Gouffre » |
+| Terril (Waste Heap AB507) | écriture « terril » (la BD TOPO n'en donne que le point) | `detail_orographique`, nature « Terril » |
+| Stand de tir (Firing Range FA015, PO_0949) | contour L00210, « stand de tir » | `zone_d_activite_ou_d_interet`, nature « Stand de tir » |
+| Gare de triage (Railway Yard AN060, PO_2087) | contour L00210, « gare de triage » | `equipement_de_transport`, nature « Aire de triage » |
+| Port (BB009, PO_1871) | contour L00210, « port » | même classe, nature « Port » |
+| Gare de marchandises, routière, maritime (Transportation Station AQ125, PO_2109) | contour L00210, « gare de marchandises », « gare routière », « gare maritime » | même classe, natures « Gare fret uniquement », « Gare routière », « Gare maritime » |
+| Tour de contrôle (AQ060, PO_0019) | objet localisé P00010 (cercle de 1,25 mm et point de 0,3 mm), « tour de contrôle » | même classe, nature « Tour de contrôle aérien » |
+| Station-service (Motor Vehicle Station AQ170, PO_2145) | symbole P00165 (« Y » sur carré de 0,5 mm) | même classe, nature détaillée « Station service » |
+| Échangeur (Road Interchange AP020, PO_2365) | pas de symbole, « échangeur » et numéro de sortie | même classe, natures détaillées « Echangeur », « Echangeur complet », « Echangeur partiel » |
 
 Les fossés n'y figurent pas : la BD TOPO n'en marque qu'environ 2 400 en France (attribut `fosse`), déjà dessinés en cours d'eau. Les centrales photovoltaïques sont des centrales électriques des tuiles, écrites « centrale électrique ».
 
@@ -113,7 +121,7 @@ Lignes électriques de distribution (Cable AT005, PO_7033) : le Plan IGN ne port
 
 #### Tuiles des cultures et des haies
 
-Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même, avec les lignes HTA, en trois fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles` et `tiles/hta.pmtiles` servis avec le site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
+Le RPG et la BD HAIE n'existent pas en tuiles vectorielles sur la Géoplateforme. Le site les sert donc lui-même, avec les lignes HTA et les objets rares de la BD TOPO, en quatre fichiers [PMTiles](https://docs.protomaps.com/pmtiles/), `tiles/rpg.pmtiles`, `tiles/haies.pmtiles`, `tiles/hta.pmtiles` et `tiles/bdtopo.pmtiles` servis avec le site. Un fichier PMTiles se lit par requêtes HTTP partielles (`Range`) : il n'y a pas de serveur de tuiles, le site reste entièrement statique. Les tuiles (niveaux 11 à 14) ne gardent que les attributs utiles (codes de culture et de groupe pour le RPG, aucun pour les haies), avec des géométries simplifiées pour chaque niveau, sans interstice entre parcelles voisines. Le chargement est bien plus léger qu'en WFS.
 
 Les plages déjà lues dans ces fichiers sont gardées dans le navigateur par un service worker (`public/sw.js`), rangées sous l'ETag du fichier : une zone déjà vue se rouvre sans nouveau téléchargement, et un fichier régénéré remplace l'ancien.
 
@@ -124,6 +132,8 @@ Les fichiers sont fabriqués par le script [`scripts/agri-tiles.py`](scripts/agr
 1. le script liste les téléchargements de la Géoplateforme et garde la dernière édition GeoPackage de chaque zone (régions et départements d'outre-mer pour le RPG, France métropolitaine pour la BD HAIE) ;
 2. chaque archive est téléchargée, décompressée et convertie en FlatGeobuf WGS 84 avec les seuls attributs utiles (`ogr2ogr`), puis effacée, une zone après l'autre ;
 3. [tippecanoe](https://github.com/felt/tippecanoe) 2.79 découpe le tout, sans supprimer d'objet (`--no-tile-size-limit`, `--no-feature-limit`) et sans simplifier les sommets partagés par deux parcelles (`--no-simplification-of-shared-nodes`).
+
+Les objets rares de la BD TOPO sont fabriqués à part par [`scripts/bdtopo-tiles.py`](scripts/bdtopo-tiles.py) : chaque requête de `src/map/dtm50/bdtopo.ts` est lue sur le WFS pour toute la France, par pages de 5 000 objets, puis tippecanoe en fait des tuiles des niveaux 11 à 14 sans écarter aucun objet, ni aux petits niveaux (`--drop-rate=1`) ni pour sa petite taille (`--no-tiny-polygon-reduction`). Le fichier pèse environ 5,5 Mo (27 000 objets, fabriqués en une demi-minute). Un test vérifie que le script et le repli WFS gardent les mêmes filtres. Le workflow « Build agri tiles » le fabrique avec les autres jeux, ou seul avec le jeu `bdtopo` ; à relancer de temps en temps pour suivre la BD TOPO (mise à jour trimestrielle). Essai sur une emprise : `python3 scripts/bdtopo-tiles.py public/tiles --bbox 1.5,46.5,2.6,47.4`.
 
 Exemples : `python3 scripts/agri-tiles.py public/tiles --zones R75` (essai sur une région), ou `--from-files rpg=a.gpkg haies=b.gpkg` à partir de GeoPackage déjà téléchargés (outils requis : `curl`, `7z`, GDAL, tippecanoe). Le dossier `public/tiles/` est ignoré par Git.
 
@@ -221,7 +231,7 @@ Trois formats, au choix dans « Format d'export » :
 | [IGN — Géoplateforme](https://geoservices.ign.fr/) : Plan IGN | Fond DTM50, limite d'État, hydrographie des schémas | Tuiles vectorielles TMS publiques, sans clé ; copie PMTiles servie avec le site sur l'emprise fabriquée |
 | IGN — RPG (ASP) et BD HAIE | Cultures et haies du fond DTM50 | PMTiles servis avec le site (fabriqués depuis le [service de téléchargement](https://data.geopf.fr/telechargement/capabilities)), WFS de la Géoplateforme en repli |
 | Agence ORE / Enedis — réseau aérien HTA | Lignes électriques de distribution | PMTiles servis avec le site (fabriqués depuis l'export GeoJSON de l'open data, Licence Ouverte) |
-| IGN — BD TOPO | Objets rares absents des tuiles (héliports, piscicultures, conduites forcées, grottes…) | WFS de la Géoplateforme, filtré à l'emprise de la vue |
+| IGN — BD TOPO | Objets rares absents des tuiles (héliports, piscicultures, conduites forcées, grottes, gares de triage, échangeurs, tours de contrôle, stations-service, ports…) | `tiles/bdtopo.pmtiles` fabriqué depuis le WFS de la Géoplateforme ; repli sur le WFS, filtré à l'emprise de la vue |
 | IGN — RGE ALTI® | Guide des altitudes | WMS raster (BIL) et service de calcul altimétrique de la Géoplateforme |
 | IGN — ADMIN EXPRESS | Schéma des limites et noms des zones | Fichiers par département servis avec le site (mêmes sommets ; limites de région tirées des contours des départements), WFS de la Géoplateforme en repli |
 | INSEE via [geo.api.gouv.fr](https://geo.api.gouv.fr/) et [code officiel géographique](https://www.insee.fr/fr/information/2560452) | Rang des noms de villes (population, chefs-lieux), nom par défaut de la feuille | Fichier `communes-population.json` produit par script |
@@ -247,6 +257,7 @@ Les attributions figurent dans l'interface et sur les PDF exportés.
   - symbole des rues repris de la figure 1 du catalogue ; règles détaillées par objet (annexes A et J) vérifiées pour une partie des objets seulement ;
   - symboles non orientés faute de donnée : col (le long de la route), grotte (vers l'amont) ;
   - limites administratives : celles des arrondissements, cantons et communes (PO_0183) ne sont pas dessinées ; une limite qui suit une route ou un cours d'eau garde tout son tireté (SPO_018 demande un élément sur trois) ;
+  - objets rares de la BD TOPO : la BD TOPO ne recense qu'environ 230 stations-service et 150 tours de contrôle pour la France, et les terrils n'y sont qu'en point (pas d'emprise) ; les écritures de ces objets passent après celles du Plan IGN quand elles se gênent ;
   - couverture : environ 30 objets du catalogue qui existent en France n'ont pas de source ouverte (aires de trafic, gares de triage, bornes frontières…), et des objets que le Plan IGN ne distingue pas sont dessinés en bâtiment ordinaire (hangars d'aviation, tours de contrôle, silos à grain, dépôts d'hydrocarbures) ou en moulin à vent (moulins à eau) ;
   - un nom de cours d'eau dont l'emplacement retenu et ses deux replis sont occupés par d'autres écritures n'est pas reporté ailleurs avant 150 mm, et rien ne garantit l'écart maximal de 300 mm ; une cote de courbe gênée n'est pas reportée avant 120 mm ;
   - points cotés : espacement de 25 mm et préférence aux plus hauts, sans choix des sommets nommés, carrefours ou confluents (§ 2.4.4.7) ni densité selon le relief ; la cote la plus haute de la feuille n'est pas mise en valeur sur la carte (§ 2.4.4.3) ;
@@ -283,7 +294,7 @@ npm run test:e2e # build puis test de bout en bout (Playwright, réseau simulé)
 
 `npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Les valeurs attendues viennent de références externes (proj4, arcs de l'ellipsoïde WGS 84, DPS et AC DTM50, norme Code 39), pas du code testé. `npm run test:e2e` construit le site, le sert avec `vite preview` et le pilote dans Chromium : chargement, changement de série et déplacement de la feuille, export PDF (570 × 750 mm, 780 mm en bilingue), tuiles indisponibles et annulation ; aucune requête ne sort vers la Géoplateforme (`PW_CHROMIUM_PATH` pour un Chromium local). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build, tests unitaires et test de bout en bout, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi.
 
-Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA) demandent Python 3.
+Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA) et `scripts/bdtopo-tiles.py` (objets rares de la BD TOPO, avec tippecanoe) demandent Python 3.
 
 ### Stack technique
 
@@ -314,7 +325,7 @@ src/
 │   │   ├── communes.ts           Populations et chefs-lieux INSEE : rang des noms, nom par défaut de la feuille
 │   │   ├── crops.ts · hedges.ts  Cultures (RPG) et haies (BD HAIE)
 │   │   ├── power-lines.ts        Lignes électriques HTA (Agence ORE)
-│   │   ├── bdtopo.ts             Objets rares de la BD TOPO (WFS filtré)
+│   │   ├── bdtopo.ts             Objets rares de la BD TOPO (PMTiles, repli WFS filtré)
 │   │   ├── bua-mask.ts           Effacement des haies et lignes HTA en zone bâtie et le long des voies
 │   │   ├── measure.ts            Longueurs et largeurs sur la carte
 │   │   ├── agri-tiles.ts · wfs.ts  Chargement PMTiles et WFS (repli, filtres CQL)

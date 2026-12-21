@@ -748,6 +748,34 @@ export const PICTOS = {
       c.fill();
     },
   },
+  /** P00010 objet localisé : cercle ouvert de 1,25 mm (trait 0,15 mm), point plein de 0,3 mm. */
+  located: {
+    w: 1.25,
+    h: 1.25,
+    anchor: [0.625, 0.625],
+    draw: (c) => {
+      circle(c, 0.625, 0.625, 0.55, undefined, K, 0.15);
+      circle(c, 0.625, 0.625, 0.15, K);
+    },
+  },
+  /**
+   * P00165 station-service : « Y » de 1,1 mm de large (branches à 60°, tige de 0,78 mm, traits de
+   * 0,15 mm) sur un carré plein de 0,5 mm ; hauteur totale 2,1 mm, origine au centre du carré.
+   */
+  fuelStation: {
+    w: 1.1,
+    h: 2.1,
+    anchor: [0.55, 1.85],
+    draw: (c) => {
+      // Triangle ouvert de 1,1 mm de large, pointe en bas à 1,6 - 0,78 = 0,82 mm du haut.
+      const top = 0.075;
+      const apex = 0.82;
+      poly(c, [[0.075, top], [1.025, top], [0.55, apex]], K, 0.15, true);
+      seg(c, 0.55, apex, 0.55, 1.6, K, 0.15);
+      c.fillStyle = K;
+      c.fillRect(0.3, 1.6, 0.5, 0.5);
+    },
+  },
   /** P00253 croix de cimetière : 1,1 × 2 mm, traits de 0,25 mm. */
   cemeteryCross: {
     w: 1.1,
