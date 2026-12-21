@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { attemptController, abortableDelay } from '../src/map/fetch-timeout.ts';
 
-import { fetchJson } from '../src/map/dtm50/wfs.ts';
+import VectorSource from 'ol/source/Vector.js';
+import { all } from 'ol/loadingstrategy.js';
+import { get as getProjection } from 'ol/proj.js';
+import { fetchJson, perProjection } from '../src/map/dtm50/wfs.ts';
 
 const noSleep = async () => {};
 
@@ -90,4 +93,17 @@ test('attente interrompue', async () => {
   const p = abortableDelay(10_000, ctrl.signal);
   ctrl.abort(new Error('stop'));
   await assert.rejects(p, /stop/);
+});
+
+test('changement de feuille : la source est vidée et rechargée dans la nouvelle projection', () => {
+  const loads: string[] = [];
+  const source: VectorSource = new VectorSource({
+    strategy: perProjection(all, (_code, previous) => {
+      if (previous !== undefined) source.refresh();
+    }),
+    loader: (_e, _r, projection) => void loads.push(projection.getCode()),
+  });
+  const [a, b] = [getProjection('EPSG:3857')!, getProjection('EPSG:4326')!];
+  for (const p of [a, a, b, b, a]) source.loadFeatures([0, 0, 1, 1], 1, p);
+  assert.deepEqual(loads, ['EPSG:3857', 'EPSG:4326', 'EPSG:3857']);
 });

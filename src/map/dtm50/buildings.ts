@@ -33,6 +33,11 @@ export const VERY_LARGE = 'dtm50_tres_grand';
 const SYMBOL_GROUND_SIZE_M = 25;
 /** Emprise au-delà de laquelle un bâtiment ordinaire est retenu dans une zone bâtie. */
 const LARGE_BUILDING_AREA_M2 = 2500;
+/** Emprise en deçà de laquelle une fortification est un point (SPO_072). */
+const FORT_OUTLINE_MIN_M2 = 62_500;
+/** Demi-côté au sol du symbole P00108 (1,6 mm au 1:50 000), et portée d'un mur d'enceinte autour. */
+const FORT_SYMBOL_M = 40;
+const FORT_WALL_M = 75;
 
 const EARTH_RADIUS = 6378137;
 
@@ -82,7 +87,10 @@ export function annotateBuildings(features: FeatureLike[]): void {
     props[LARGER_THAN_SYMBOL] = Math.max(w, h) > SYMBOL_GROUND_SIZE_M;
     const flat = b.getFlatCoordinates();
     const ends = b.getEnds() as number[];
-    props[VERY_LARGE] = polygonArea(flat, ends) * k * k > LARGE_BUILDING_AREA_M2;
+    const area = polygonArea(flat, ends) * k * k;
+    props[VERY_LARGE] = area > LARGE_BUILDING_AREA_M2;
+    // Fortification : contour seulement à partir de 62 500 m² (PO_0884), sinon symbole seul (PO_0889).
+    if (props.symbo === 'FORTIF_SURF') props[LARGER_THAN_SYMBOL] = area >= FORT_OUTLINE_MIN_M2;
     const p = b.getFlatInteriorPoint();
     let inside = false;
     for (const z of zones) {
@@ -94,6 +102,46 @@ export function annotateBuildings(features: FeatureLike[]): void {
       }
     }
     props[IN_BUILT_UP] = inside;
+  }
+}
+
+/**
+ * Retire les murs et bâtiments ordinaires que recouvre le symbole d'un petit fort (PO_0889) : ils
+ * en font partie, et leurs symboles agrandis au minimum lisible le rendraient illisible.
+ * À appeler sur chaque tuile (Web Mercator), murs et bâtiments n'étant pas dans la même.
+ */
+export function hideUnderForts(features: FeatureLike[]): void {
+  const forts: number[][] = [];
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    if (rf.get('layer') !== 'bati_surf' || rf.get('symbo') !== 'FORTIF_SURF' || rf.getType() !== 'Polygon') continue;
+    const k = mercatorScale(rf.getExtent()[1]);
+    if (polygonArea(rf.getFlatCoordinates(), rf.getEnds() as number[]) * k * k < FORT_OUTLINE_MIN_M2) {
+      forts.push(rf.getFlatInteriorPoint());
+    }
+  }
+  if (!forts.length) return;
+  const under = (flat: number[], stride: number, distance: number) => {
+    const d = distance / mercatorScale(flat[1]);
+    return forts.some(([x, y]) => {
+      for (let i = 0; i + 1 < flat.length; i += stride) {
+        if (Math.abs(flat[i] - x) > d || Math.abs(flat[i + 1] - y) > d) return false;
+      }
+      return true;
+    });
+  };
+  for (let n = features.length - 1; n >= 0; n--) {
+    const rf = features[n] as RenderFeature;
+    const layer = rf.get('layer');
+    const symbo = String(rf.get('symbo'));
+    const covered =
+      layer === 'bati_lin'
+        ? symbo.startsWith('MUR') && under(rf.getFlatCoordinates(), 2, FORT_WALL_M)
+        : layer === 'bati_surf' &&
+          ORDINARY_BUILDINGS.has(symbo) &&
+          rf.getType() === 'Polygon' &&
+          under(rf.getFlatInteriorPoint().slice(0, 2), 2, FORT_SYMBOL_M);
+    if (covered) features.splice(n, 1);
   }
 }
 

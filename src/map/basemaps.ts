@@ -24,13 +24,15 @@ import { prepareTidalWater } from './dtm50/tidal.ts';
 import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
-import { DITCH_CUT_MIN_ZOOM, cutDitches, loadBdtopoOverlay, markDepots } from './dtm50/bdtopo-overlay.ts';
-import { annotateBridges, annotateBuildings, annotateCemeteries, annotateStreets } from './dtm50/buildings.ts';
+import { DITCH_CUT_MIN_ZOOM, cutDitches, loadBdtopoOverlay, markDepots, matchMarinePoints } from './dtm50/bdtopo-overlay.ts';
+import { annotateBridges, annotateBuildings, annotateCemeteries, annotateStreets, hideUnderForts } from './dtm50/buildings.ts';
 import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
+import { perProjection } from './dtm50/wfs.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
 import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
+import { MARITIME_MAX_SCALE, createMaritimeStyleFunction } from './dtm50/maritime.ts';
 import { POWER_DISTRIBUTION_MAX_SCALE, createPowerDistributionStyleFunction } from './dtm50/power-lines.ts';
 import { BUA_MASKED_CLASS, maskBuiltUpAreas } from './dtm50/bua-mask.ts';
 import { agriTilesKnown, createAgriTileSource, probeAgriTiles, type AgriTileset } from './dtm50/agri-tiles.ts';
@@ -44,10 +46,10 @@ import type Point from 'ol/geom/Point.js';
 import type Geometry from 'ol/geom/Geometry.js';
 import type Projection from 'ol/proj/Projection.js';
 
-/** Sources du fond DTM50 (toutes souveraines : IGN, ASP, Agence ORE, ministère de l'Économie, SIA, INSEE). */
+/** Sources du fond DTM50 (toutes souveraines : IGN, ASP, Shom, Agence ORE, ministère de l'Économie, SIA, INSEE). */
 export const DTM50_CREDITS =
   "© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; BD TOPO ; RPG, ASP ; BD HAIE) ; " +
-  "Agence ORE (réseau HTA) ; ministère de l'Économie (prix des carburants : stations-service) ; symbologie DTM50";
+  "Shom (épaves, mouillages, balisage ; ne pas utiliser pour la navigation) ; Agence ORE (réseau HTA) ; ministère de l'Économie (prix des carburants : stations-service) ; symbologie DTM50";
 
 /** Mention des sources. La licence du SIA impose de citer le service et la date des obstacles. */
 export function basemapCredits(): string {
@@ -327,11 +329,12 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   let hedgeStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let htaStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let bdtopoStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
+  let maritimeStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   const report = () =>
     options.onTileProgress?.({
-      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested + htaStats.requested + bdtopoStats.requested,
-      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled + htaStats.settled + bdtopoStats.settled,
-      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed + htaStats.failed + bdtopoStats.failed,
+      requested: mainStats.requested + buildingStats.requested + cropStats.requested + hedgeStats.requested + htaStats.requested + bdtopoStats.requested + maritimeStats.requested,
+      settled: mainStats.settled + buildingStats.settled + cropStats.settled + hedgeStats.settled + htaStats.settled + bdtopoStats.settled + maritimeStats.settled,
+      failed: mainStats.failed + buildingStats.failed + cropStats.failed + hedgeStats.failed + htaStats.failed + bdtopoStats.failed + maritimeStats.failed,
     });
 
   const mainSource = createDtm50Source({
@@ -362,8 +365,10 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       // Fossés et dépôts de la BD TOPO (voir `dtm50/bdtopo-overlay.ts`).
       if (tileCoord[0] >= DITCH_CUT_MIN_ZOOM) cutDitches(features, bdtopo.ditches);
       markDepots(features, bdtopo.depots);
+      hideUnderForts(features);
+      matchMarinePoints(features, bdtopo);
       // Estran, chenaux et axes des cours d'eau dans l'eau de marée (voir `dtm50/tidal.ts`).
-      prepareTidalWater(features);
+      prepareTidalWater(features, bdtopo.reefs);
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);
       // Les petites zones bâties (hameaux) ne sont que dans les tuiles du niveau détaillé.
@@ -382,6 +387,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     exportMode,
     shared: true,
     postProcess: async (features, projection) => {
+      hideUnderForts(features);
       annotateBuildings(features);
       annotateCemeteries(features);
       await loadSiaObstacles();
@@ -528,6 +534,29 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   const htaKnown = agriTilesKnown('hta');
   if (htaKnown !== undefined) htaTiles.setVisible(htaKnown);
   else void probeAgriTiles('hta').then((ok) => htaTiles.setVisible(ok));
+  // Objets maritimes du Shom (épaves, mouillages, stations de signaux…), sans repli.
+  const maritimeTiles = new VectorTileLayer({
+    renderMode: options.renderMode,
+    source: createAgriTileSource('maritime', {
+      sourceResolutionFactor: options.sourceResolutionFactor,
+      onProgress: exportMode
+        ? (stats) => {
+            maritimeStats = { ...stats };
+            report();
+          }
+        : undefined,
+      viewProjection: options.viewProjection,
+    }),
+    declutter: true,
+    maxResolution: (MARITIME_MAX_SCALE / scaleDenominator(1)) * 1.0001,
+    preload: 0,
+    renderBuffer: 60,
+    visible: false,
+    style: createMaritimeStyleFunction(styleOptions),
+  });
+  const maritimeKnown = agriTilesKnown('maritime');
+  if (maritimeKnown !== undefined) maritimeTiles.setVisible(maritimeKnown);
+  else void probeAgriTiles('maritime').then((ok) => maritimeTiles.setVisible(ok));
   // Objets rares de la BD TOPO absents des tuiles (héliports, gares de triage, échangeurs,
   // grottes…) : fichier PMTiles national, ou à défaut WFS à l'emprise de la vue (voir `dtm50/bdtopo.ts`).
   const bdtopoStyle = createBdtopoStyleFunction(styleOptions);
@@ -597,6 +626,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     htaTiles,
     bdtopoTiles,
     ...bdtopoWfs,
+    maritimeTiles,
     mainLayer('mainAbove'),
     buildingsLayer('buildingSymbols'),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),
@@ -617,15 +647,21 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
 
 /**
  * Obstacles à la navigation aérienne du SIA (catalogue DTM50, § 2.2.2), au-dessus de tout le
- * reste du fond. Liste chargée une fois, puis convertie dans la projection de la vue.
+ * reste du fond. Liste chargée une fois, puis convertie dans la projection de la vue ;
+ * chaque feuille a la sienne, la conversion est donc refaite à chaque changement de projection.
  */
 function createSiaObstacleLayer(
   styleOptions: Pick<Dtm50StyleOptions, 'pixelRatio' | 'scaleDenominator' | 'loupe'>,
 ): VectorLayer<VectorSource<Feature<Point>>> {
+  let loaded: string | undefined;
   const source: VectorSource<Feature<Point>> = new VectorSource({
-    strategy: allStrategy,
+    strategy: perProjection(allStrategy, (code, previous) => {
+      if (previous !== undefined) source.refresh();
+      loaded = code;
+    }),
     loader: (_extent, _resolution, projection, success) => {
       void loadSiaObstacles().then(() => {
+        if (projection.getCode() !== loaded) return;
         source.addFeatures(siaObstacleFeatures(projection));
         success?.(source.getFeatures());
       });

@@ -1,17 +1,18 @@
-name: Build agri tiles (RPG, BD HAIE, HTA, BD TOPO)
+name: Build agri tiles (RPG, BD HAIE, HTA, BD TOPO, maritime)
 
 # Tuiles vectorielles des cultures (RPG), des haies (BD HAIE), des lignes électriques HTA
-# (open data Agence ORE / Enedis) et des objets rares de la BD TOPO (héliports, gares de triage,
-# échangeurs, grottes… : `scripts/bdtopo-tiles.py`) du simili DTM50, fabriquées avec
-# tippecanoe et déposées dans le bucket du site, sous `tiles/` (préfixe que le déploiement ne
+# (open data Agence ORE / Enedis), des objets rares de la BD TOPO (héliports, gares de triage,
+# échangeurs, grottes… : `scripts/bdtopo-tiles.py`) et des objets maritimes du Shom (épaves,
+# mouillages, stations… : `scripts/maritime-tiles.py`) du simili DTM50, fabriquées avec tippecanoe et déposées dans le bucket du site, sous `tiles/` (préfixe que le déploiement ne
 # touche pas). À lancer à la main : le RPG paraît une fois par an, la BD HAIE plus rarement.
-# Sans ces fichiers, le site lit les mêmes données sur le WFS de la Géoplateforme.
+# Sans ces fichiers, le site lit les mêmes données sur le WFS de la Géoplateforme
+# (sauf les lignes HTA et les objets maritimes, qui n'ont pas de repli).
 
 on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Jeu à fabriquer : rpg, haies, hta, bdtopo, ou vide pour tous"
+        description: "Jeu à fabriquer : rpg, haies, hta, bdtopo, maritime, ou vide pour tous"
         required: false
         default: ""
       zones:
@@ -65,14 +66,18 @@ jobs:
           ZONES: ${{ inputs.zones }}
         run: |
           args=("$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work")
-          [ -n "$ONLY" ] && [ "$ONLY" != "bdtopo" ] && args+=(--only "$ONLY")
+          [ -n "$ONLY" ] && args+=(--only "$ONLY")
           [ -n "$ZONES" ] && args+=(--zones "$ZONES")
-          if [ "$ONLY" != "bdtopo" ]; then
+          if [ "$ONLY" != "bdtopo" ] && [ "$ONLY" != "maritime" ]; then
             python3 scripts/agri-tiles.py "${args[@]}"
           fi
           # Objets rares de la BD TOPO (WFS de la Géoplateforme, toute la France).
           if [ -z "$ONLY" ] || [ "$ONLY" = "bdtopo" ]; then
             python3 scripts/bdtopo-tiles.py "$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work-bdtopo"
+          fi
+          # Objets maritimes (WFS du Shom, toute la France).
+          if [ -z "$ONLY" ] || [ "$ONLY" = "maritime" ]; then
+            python3 scripts/maritime-tiles.py "$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work-maritime"
           fi
           ls -la "$RUNNER_TEMP/tiles"
 

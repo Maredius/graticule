@@ -8,6 +8,10 @@
  *   BD TOPO (PO_1488 / PO_1487, voir `bdtopo.ts`).
  * - Dépôts (Storage Depot AM010, PO_1242) : une zone « Divers industriel » du Plan IGN que la
  *   BD TOPO dit entrepôt ou dépôt d'hydrocarbures est marquée (`DEPOT`) et écrite « dépôt ».
+ * - Épaves : le Plan IGN les verse dans ses amers ; l'amer est retiré, l'épave étant dessinée par
+ *   la couche BD TOPO (PO_1703).
+ * - Récifs : le Plan IGN n'en écrit que le nom, centré sur le point ; il est marqué (`REEF_NAME`)
+ *   pour être écrit à droite du symbole de la roche (PO_1696).
  */
 
 import RenderFeature from 'ol/render/Feature.js';
@@ -22,6 +26,12 @@ const KIND = 'dtm50_bdtopo';
 
 /** Attribut posé sur une zone d'activité du Plan IGN reconnue comme dépôt. */
 export const DEPOT = 'dtm50_depot';
+
+/** Attribut posé sur le nom d'un récif dont le symbole est dessiné. */
+export const REEF_NAME = 'dtm50_reef_name';
+
+/** Écart au-delà duquel deux points ne sont pas le même objet (mètres au sol). */
+const SAME_POINT_M = 10;
 
 /** Écart au-delà duquel un tronçon du Plan IGN n'est pas pris pour le fossé (mètres au sol). */
 export const DITCH_MATCH_M = 10;
@@ -38,9 +48,12 @@ export interface BdtopoOverlay {
   ditches: number[][];
   /** Dépôts : anneaux de chaque emprise. */
   depots: { flat: number[]; endss: number[][]; extent: number[] }[];
+  /** Épaves et récifs : [x, y]. */
+  wrecks: number[][];
+  reefs: number[][];
 }
 
-const EMPTY: BdtopoOverlay = { ditches: [], depots: [] };
+const EMPTY: BdtopoOverlay = { ditches: [], depots: [], wrecks: [], reefs: [] };
 
 function lines(rf: RenderFeature): number[][] {
   const flat = rf.getFlatCoordinates();
@@ -66,12 +79,14 @@ export async function loadBdtopoOverlay(tileCoord: TileCoord): Promise<BdtopoOve
 
 /** Tri des objets d'une tuile BD TOPO (séparé pour les tests). */
 export function overlayFromFeatures(features: FeatureLike[]): BdtopoOverlay {
-  const out: BdtopoOverlay = { ditches: [], depots: [] };
+  const out: BdtopoOverlay = { ditches: [], depots: [], wrecks: [], reefs: [] };
   for (const f of features) {
     const kind = f.get(KIND);
     const rf = f as RenderFeature;
     if (kind === 'ditch' || kind === 'ditchDry') {
       if (rf.getType() === 'LineString' || rf.getType() === 'MultiLineString') out.ditches.push(...lines(rf));
+    } else if (kind === 'wreck' || kind === 'reef') {
+      if (rf.getType() === 'Point') out[kind === 'wreck' ? 'wrecks' : 'reefs'].push(rf.getFlatCoordinates().slice(0, 2));
     } else if (kind === 'depot') {
       if (rf.getType() !== 'Polygon') continue;
       const flat = rf.getFlatCoordinates();
@@ -180,6 +195,23 @@ export function cutDitches(features: FeatureLike[], ditches: number[][]): number
     );
   }
   return cut;
+}
+
+/** Retire les amers du Plan IGN qui sont des épaves, et marque les noms de récifs. */
+export function matchMarinePoints(features: FeatureLike[], overlay: Pick<BdtopoOverlay, 'wrecks' | 'reefs'>): void {
+  if (!overlay.wrecks.length && !overlay.reefs.length) return;
+  const near = (rf: RenderFeature, points: number[][]) => {
+    const [x, y] = rf.getFlatCoordinates();
+    const tol = SAME_POINT_M / groundPerUnit(y);
+    return points.some((p) => Math.hypot(p[0] - x, p[1] - y) <= tol);
+  };
+  for (let n = features.length - 1; n >= 0; n--) {
+    const rf = features[n] as RenderFeature;
+    if (rf.getType() !== 'Point') continue;
+    const layer = rf.get('layer');
+    if (layer === 'bati_ponc' && rf.get('symbo') === 'AMER' && near(rf, overlay.wrecks)) features.splice(n, 1);
+    else if (layer === 'toponyme_oro_ponc' && near(rf, overlay.reefs)) rf.getProperties()[REEF_NAME] = true;
+  }
 }
 
 /** Natures du Plan IGN qu'un dépôt de la BD TOPO précise. */

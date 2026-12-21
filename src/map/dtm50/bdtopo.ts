@@ -29,6 +29,11 @@
  *   Tomb (AL036, PO_0235), symbole P00271 et « tombeau ».
  * - Cales de mise à l'eau (constructions « Cale », quais de nature détaillée « Cale ») :
  *   Shoreline Ramp (BB082), contour L00007 (PO_1878) ou trait L00009 (PO_1884), « cale ».
+ * - Sémaphores (zones d'activité « Surveillance maritime ») : Maritime Signal Station (BB155,
+ *   PO_1868), nom de la station.
+ * - Récifs (rochers en mer à fleur d'eau) : Hazardous Rock (BD130, PO_1696), symbole P00095.
+ * - Épaves servant d'amer : Wreck (BD180, PO_1703), symbole P00206.
+ * - Formes de radoub (« Cale » nommées ainsi) : Dry Dock (BB090, PO_1893), contour L00009.
  * - Parcs de réservoirs et champs d'antennes (Aerial Farm AT012, PO_0253) : groupes formés par
  *   `scripts/bdtopo-tiles.py`, seulement dans le fichier national.
  */
@@ -80,7 +85,11 @@ export type Kind =
   | 'slipwayLine'
   | 'ditch'
   | 'ditchDry'
-  | 'depot';
+  | 'depot'
+  | 'semaphore'
+  | 'dryDock'
+  | 'reef'
+  | 'wreck';
 
 interface Query {
   typeName: string;
@@ -113,7 +122,24 @@ export function powerKind(natureDetaillee: unknown): Kind {
 /** Tombeaux de la BD TOPO qui n'en sont pas : crématoriums et cimetières d'animaux. */
 export const NOT_TOMBS = ['Crématorium', 'Cimetière animalier'];
 
+/** Sémaphore qui n'est plus une station de signaux (« Ancien Sémaphore de… »). */
+const FORMER = /^ancien/i;
+/** Formes de radoub parmi les cales de la BD TOPO, d'après leur nom. */
+const DRY_DOCK = /radoub|cale sèche/i;
+
+const nameOf = (f: Feature<Geometry>): string => String(f.get('toponyme') ?? '');
+
+/** Écriture d'un sémaphore (LO_0484) : son nom, suivi de la nature s'il ne la contient pas (LPO_042). */
+export function semaphoreText(nom: unknown): string {
+  const n = typeof nom === 'string' ? nom.trim() : '';
+  if (!n) return 'sémaphore';
+  return /sémaphore/i.test(n) ? n : `${n} (sémaphore)`;
+}
+
 function facilityKind(f: Feature<Geometry>): Kind | null {
+  if (f.get('nature') === 'Surveillance maritime') {
+    return f.get('nature_detaillee') === 'Sémaphore' && !FORMER.test(nameOf(f)) ? 'semaphore' : null;
+  }
   if (f.get('nature_detaillee') === 'Pêcherie') return null;
   if (f.get('nature') === 'Tombeau') return NOT_TOMBS.includes(String(f.get('nature_detaillee'))) ? null : 'tomb';
   if (f.get('nature') === 'Centrale électrique') return powerKind(f.get('nature_detaillee'));
@@ -155,8 +181,8 @@ const QUERIES: Query[] = [
   },
   {
     typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet',
-    propertyNames: ['nature', 'nature_detaillee', 'fictif', 'geometrie'],
-    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique','Tombeau')",
+    propertyNames: ['nature', 'nature_detaillee', 'fictif', 'toponyme', 'geometrie'],
+    cqlFilter: "nature IN ('Aquaculture','Elevage','Usine de production d''eau potable','Stand de tir','Centrale électrique','Tombeau','Surveillance maritime')",
     label: "Zones d'activité BD TOPO",
     kind: facilityKind,
   },
@@ -170,9 +196,16 @@ const QUERIES: Query[] = [
   {
     typeName: 'BDTOPO_V3:detail_orographique',
     propertyNames: ['nature', 'geometrie'],
-    cqlFilter: "nature IN ('Grotte','Gouffre','Terril')",
-    label: 'Grottes',
-    kind: (f) => (f.get('nature') === 'Terril' ? 'wasteHeap' : 'cave'),
+    cqlFilter: "nature IN ('Grotte','Gouffre','Terril','Récif')",
+    label: 'Grottes, récifs',
+    kind: (f) => (f.get('nature') === 'Terril' ? 'wasteHeap' : f.get('nature') === 'Récif' ? 'reef' : 'cave'),
+  },
+  {
+    typeName: 'BDTOPO_V3:detail_hydrographique',
+    propertyNames: ['nature_detaillee', 'geometrie'],
+    cqlFilter: "nature_detaillee='Epave'",
+    label: 'Épaves',
+    kind: () => 'wreck',
   },
   {
     typeName: 'BDTOPO_V3:equipement_de_transport',
@@ -185,10 +218,10 @@ const QUERIES: Query[] = [
   },
   {
     typeName: 'BDTOPO_V3:construction_surfacique',
-    propertyNames: ['nature', 'geometrie'],
+    propertyNames: ['nature', 'toponyme', 'geometrie'],
     cqlFilter: "nature='Cale'",
     label: 'Cales de mise à l’eau',
-    kind: () => 'slipway',
+    kind: (f) => (DRY_DOCK.test(nameOf(f)) ? 'dryDock' : 'slipway'),
   },
   {
     typeName: 'BDTOPO_V3:construction_lineaire',
@@ -308,7 +341,7 @@ export function createBdtopoStyleFunction(
 ): StyleFunction {
   let cacheKey = '';
   const cache = new Map<string, Style[] | null>();
-  const build = (ctx: ReturnType<typeof dtm50RenderContext>, kind: Kind, fictif: boolean, numero: unknown): Style[] | null => {
+  const build = (ctx: ReturnType<typeof dtm50RenderContext>, kind: Kind, fictif: boolean, detail: unknown): Style[] | null => {
     const s = ctx.s;
     const text = FACILITY_TEXT[kind];
     if (text) {
@@ -328,7 +361,7 @@ export function createBdtopoStyleFunction(
     }
     if (kind === 'controlTower') return [picto(ctx, 'located', 2, true), labelAtInterior(ctx, 'tour de contrôle')];
     if (kind === 'fuelStation') return [picto(ctx, 'fuelStation', 2, true)];
-    if (kind === 'interchange') return [labelAtInterior(ctx, interchangeText(numero))];
+    if (kind === 'interchange') return [labelAtInterior(ctx, interchangeText(detail))];
     if (kind === 'wasteHeap') return [labelAtInterior(ctx, 'terril')];
     // Tombeau (AL036, PO_0235) : symbole P00271 (la BD TOPO ne dit pas la religion) et
     // « Tomb », au point intérieur, même pour une emprise relevée.
@@ -337,6 +370,14 @@ export function createBdtopoStyleFunction(
     // PO_1878/PO_1881) ; en ligne, trait L00009 (noir 0,2 mm, PO_1884) ; « Slipway », « Ramp ».
     if (kind === 'slipway') return [new Style({ zIndex: 1, stroke: outline(ctx, DTM50.black, 0.1) }), labelAtInterior(ctx, 'cale')];
     if (kind === 'slipwayLine') return [line(ctx, DTM50.black, 0.2, 1), descriptiveLabel(ctx, 'cale')];
+    // Roche dangereuse, récif (BD130 PO_1696, BD120 PO_1710) et épave (BD180, PO_1703) : pas d'écriture.
+    if (kind === 'reef') return [picto(ctx, 'hazardousRock', 2, true)];
+    if (kind === 'wreck') return [picto(ctx, 'wreck', 2, true)];
+    // Sémaphore (BB155, PO_1868) : le symbole P00006 est supprimé sur les bâtiments de la
+    // station (SPO_060), que la carte dessine ; seule l'écriture est gardée.
+    if (kind === 'semaphore') return [labelAtInterior(ctx, semaphoreText(detail))];
+    // Forme de radoub (Dry Dock BB090, PO_1893) : contour L00009 (noir 0,2 mm), « Dry dock ».
+    if (kind === 'dryDock') return [new Style({ zIndex: 1, stroke: outline(ctx, DTM50.black, 0.2) }), labelAtInterior(ctx, 'forme de radoub')];
     if (kind === 'penstock' || kind === 'penstockBuried') {
       if (s > 110_000) return null;
       const out = [line(ctx, DTM50.cyan, 0.3, 1, kind === 'penstockBuried' ? [1.0, 0.5] : undefined)];
@@ -359,11 +400,13 @@ export function createBdtopoStyleFunction(
     if (!kind) return undefined;
     // Tuiles : `fictif` n'est présent que s'il est vrai ; WFS : booléen.
     const fictif = feature.get('fictif') === true || feature.get('fictif') === 'true';
-    const numero = kind === 'interchange' ? feature.get('numero') : undefined;
-    const styleKey = `${kind}|${fictif}|${numero ?? ''}`;
+    // Tuiles : `nom` ; WFS : `toponyme`.
+    const detail =
+      kind === 'interchange' ? feature.get('numero') : kind === 'semaphore' ? feature.get('nom') ?? feature.get('toponyme') : undefined;
+    const styleKey = `${kind}|${fictif}|${detail ?? ''}`;
     let styles = cache.get(styleKey);
     if (styles === undefined) {
-      styles = build(ctx, kind, fictif, numero);
+      styles = build(ctx, kind, fictif, detail);
       cache.set(styleKey, styles);
     }
     return styles ?? undefined;

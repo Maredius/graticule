@@ -1714,6 +1714,13 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'HYDROGRAPHIE CÔTIÈRE',
     items: [
       {
+        // P00266 (PO_1853), P00095 (PO_1696), P00206 (PO_1703).
+        label: 'Mouillage ; roche ; épave',
+        en: 'Anchorage; Rock (exposed); Wreck',
+        maxScale: 110_000,
+        draw: legendPictos('anchorage', 'hazardousRock', 'wreck'),
+      },
+      {
         // BA023 : trame noire à 12 % sur l'eau de marée, points P00047 (PO_1764).
         label: 'Estran',
         en: 'Foreshore',
@@ -3852,12 +3859,19 @@ const STANDARD_NOTES: Array<[string, string]> = [
   ['TO CONVERT METERS TO FEET USE THIS FACTOR: 1 METER = 3.28 FEET.', 'POUR CONVERTIR LES MÈTRES EN PIEDS, UTILISER CE FACTEUR : 1 MÈTRE = 3,28 PIEDS.'],
 ];
 
+/** Note des feuilles qui portent de l'eau de marée (AC § 3.7.2). */
+export const TIDAL_WATER_NOTE: [string, string] = [
+  'NOT TO BE USED FOR SURFACE OR SUBSURFACE MARITIME NAVIGATION.',
+  'NE PAS UTILISER POUR LA NAVIGATION MARITIME DE SURFACE OU SOUS-MARINE.',
+];
+
 /** Lignes des notes standard, langue par langue (l'anglais d'abord). */
-function standardNoteLines(ctx: MarginaliaContext): Array<{ s: string; translated: boolean }> {
+export function standardNoteLines(ctx: Pick<MarginaliaContext, 'config' | 'data'>): Array<{ s: string; translated: boolean }> {
   const out: Array<{ s: string; translated: boolean }> = [];
   const lang = ctx.config.milLanguage;
-  if (lang !== 'fr') for (const [en] of STANDARD_NOTES) out.push({ s: en, translated: false });
-  if (lang !== 'en') for (const [, fr] of STANDARD_NOTES) out.push({ s: fr, translated: lang === 'en-fr' });
+  const notes = ctx.data?.hydro?.tidal ? [...STANDARD_NOTES, TIDAL_WATER_NOTE] : STANDARD_NOTES;
+  if (lang !== 'fr') for (const [en] of notes) out.push({ s: en, translated: false });
+  if (lang !== 'en') for (const [, fr] of notes) out.push({ s: fr, translated: lang === 'en-fr' });
   return out;
 }
 
