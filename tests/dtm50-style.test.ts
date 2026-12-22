@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import RenderFeature from 'ol/render/Feature.js';
-import type Style from 'ol/style/Style.js';
-import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, RACETRACK_LABELS, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction } from '../src/map/dtm50/style.ts';
+import Style from 'ol/style/Style.js';
+import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, RACETRACK_LABELS, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction, splitStyleFunction } from '../src/map/dtm50/style.ts';
 import { mm } from '../src/map/dtm50/palette.ts';
 
 const boundary = (symbo: string) =>
@@ -169,4 +169,29 @@ test('zone « Divers industriel » reconnue dépôt par la BD TOPO : « dépôt 
   depot.getProperties().dtm50_depot = true;
   assert.deepEqual(texts(styled(depot)), ['dépôt']);
   assert.deepEqual(texts(styled(zone('Divers industriel'))), ['site industriel']);
+});
+
+test('écritures et symboles à part des tracés, pour rester au-dessus des routes', () => {
+  const styles = [new Style({ zIndex: 1 }), new Style({ zIndex: 2 }), new Style({ zIndex: 81 })];
+  const { below, above } = splitStyleFunction(() => styles, 2);
+  const f = new RenderFeature('Point', [0, 0], [], 2, {}, undefined);
+  assert.deepEqual(below(f, 1), [styles[0]]);
+  assert.deepEqual(above(f, 1), [styles[1], styles[2]]);
+  // Rien à dessiner : pas de tableau vide (OpenLayers préparerait la couche pour rien).
+  assert.equal(splitStyleFunction(() => styles[2], 2).below(f, 1), undefined);
+});
+
+test('rôles mainAbove et mainSymbols : aucune écriture avec les réseaux, aucun tracé avec les écritures', () => {
+  const of = (role: 'mainAbove' | 'mainSymbols', props: Record<string, unknown>) => {
+    const fn = createDtm50StyleFunction({ pixelRatio: () => 1, scaleDenominator: () => 50_000, role });
+    const f = new RenderFeature('Polygon', [0, 0, 2000, 0, 2000, 2000, 0, 2000, 0, 0], [10], 2, props, undefined);
+    const out = fn(f, 14);
+    return (Array.isArray(out) ? out : out ? [out] : []) as Style[];
+  };
+  const props = { layer: 'bati_zai', symbo: 'ZAI', nature: 'Usine' };
+  const above = of('mainAbove', props);
+  const symbols = of('mainSymbols', props);
+  assert.ok(above.every((st) => !st.getText()));
+  assert.ok(symbols.some((st) => st.getText()));
+  assert.ok(symbols.every((st) => !st.getStroke() && !st.getFill()));
 });

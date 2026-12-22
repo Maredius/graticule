@@ -230,7 +230,7 @@ const FONT_FAMILY = '"Graticule Condensed", "Roboto Condensed", "Arial Narrow", 
 /** Rang des cultures : trame, puis motif, puis écriture. */
 const Z_TINT = 1;
 const Z_PATTERN = 2;
-const Z_LABEL = 3;
+export const CROP_LABEL_Z = 3;
 
 /** Fonction de style de la couche des cultures. */
 export function createCropStyleFunction(
@@ -275,7 +275,7 @@ export function createCropStyleFunction(
     return [
       ...styles,
       new Style({
-        zIndex: Z_LABEL,
+        zIndex: CROP_LABEL_Z,
         text: new Text({
           text: label,
           font: `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`,
