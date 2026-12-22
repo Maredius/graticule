@@ -58,6 +58,8 @@ export interface VectorMapBody {
   widthPt: number;
   heightPt: number;
   items: VecItem[];
+  /** Rang du premier élément des écritures : le quadrillage est dessiné juste avant. */
+  labelsAt: number;
   images: VecImage[];
   patterns: VecPattern[];
   alphas: Array<{ name: string; ca: number; CA: number }>;

@@ -136,8 +136,7 @@ function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): 
  * Sépare une fonction de style en deux couches : tracés de rang inférieur à `zIndex`, dessinés
  * sous les routes, et symboles et écritures à partir de ce rang, dessinés au-dessus. Chaque
  * couche étant dessinée en entier avant la suivante, une écriture restée dans la couche de ses
- * tracés serait recouverte par les bâtiments et les routes (halo du § 4.5 : l'écriture masque
- * les traits, pas l'inverse).
+ * tracés serait recouverte par les bâtiments et les routes.
  */
 export function splitStyleFunction(style: StyleFunction, zIndex: number): { below: StyleFunction; above: StyleFunction } {
   const keep =

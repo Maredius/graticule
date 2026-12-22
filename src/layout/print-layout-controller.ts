@@ -1,6 +1,7 @@
 import OlMap from 'ol/Map.js';
 import View from 'ol/View.js';
 import type { Extent } from 'ol/extent.js';
+import { labelCanvases } from '../map/basemaps.ts';
 import { fromLonLat, getPointResolution, toLonLat, transform as transformCoords } from 'ol/proj.js';
 
 import type { ExportFormat, MapScale, PdfExportDpi, PrintLayoutConfig, SheetGeometry } from '../types.ts';
@@ -854,27 +855,8 @@ export class PrintLayoutController {
     const metrics = getPrintableSheetMetricsMm(this.config.format, this.config.orientation, this.getSheetGeometry());
     const screenPxPerMm = sheetBox.width / Math.max(1, metrics.mapWidthMm);
 
-    // 1. Masque extérieur et marges blanches
-    drawSheetMaskAndFrame(ctx, w, h, sheetBox, {
-      marginPx: metrics.marginMm * screenPxPerMm,
-      marginsPx: {
-        top: metrics.marginTopMm * screenPxPerMm,
-        right: metrics.marginRightMm * screenPxPerMm,
-        bottom: metrics.marginBottomMm * screenPxPerMm,
-        left: metrics.marginLeftMm * screenPxPerMm,
-      },
-      extentLocked: this.config.extentLocked,
-    });
-
-    // 2. Tableau d'assemblage DTM autour de la feuille (dans la zone masquée)
-    this.drawDtmIndexOverlay(ctx, w, h, {
-      left: sheetBox.left - metrics.marginLeftMm * screenPxPerMm,
-      top: sheetBox.top - metrics.marginTopMm * screenPxPerMm,
-      right: sheetBox.right + metrics.marginRightMm * screenPxPerMm,
-      bottom: sheetBox.bottom + metrics.marginBottomMm * screenPxPerMm,
-    });
-
-    // 3. Quadrillage kilométrique
+    // 1. Quadrillage kilométrique, interrompu par les écritures de la carte (§ 4.5) : effacé sous
+    // elles avant de dessiner le reste
     drawCoordinateGridOnCanvas(
       ctx,
       this.getOrComputeGrid(sheetExtent),
@@ -895,6 +877,27 @@ export class PrintLayoutController {
         rotateSideLabels: true,
       },
     );
+    this.eraseUnderLabels(ctx, dpr);
+
+    // 2. Masque extérieur et marges blanches
+    drawSheetMaskAndFrame(ctx, w, h, sheetBox, {
+      marginPx: metrics.marginMm * screenPxPerMm,
+      marginsPx: {
+        top: metrics.marginTopMm * screenPxPerMm,
+        right: metrics.marginRightMm * screenPxPerMm,
+        bottom: metrics.marginBottomMm * screenPxPerMm,
+        left: metrics.marginLeftMm * screenPxPerMm,
+      },
+      extentLocked: this.config.extentLocked,
+    });
+
+    // 3. Tableau d'assemblage DTM autour de la feuille (dans la zone masquée)
+    this.drawDtmIndexOverlay(ctx, w, h, {
+      left: sheetBox.left - metrics.marginLeftMm * screenPxPerMm,
+      top: sheetBox.top - metrics.marginTopMm * screenPxPerMm,
+      right: sheetBox.right + metrics.marginRightMm * screenPxPerMm,
+      bottom: sheetBox.bottom + metrics.marginBottomMm * screenPxPerMm,
+    });
 
     // 4. Habillage hors-cadre (identique au PDF)
     this.paintMarginalia(
@@ -906,6 +909,23 @@ export class PrintLayoutController {
       metrics,
       dpr,
     );
+  }
+
+  /** Efface du calque ce que recouvrent les écritures et symboles de la carte (halo compris). */
+  private eraseUnderLabels(ctx: CanvasRenderingContext2D, dpr: number): void {
+    const viewport = this.map.getViewport();
+    if (!viewport) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    for (const canvas of labelCanvases(viewport)) {
+      if (canvas.width === 0 || canvas.height === 0) continue;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // OpenLayers place son canevas par une transformation CSS (pixels du canevas → pixels CSS).
+      const m = new DOMMatrix(canvas.style.transform || undefined);
+      ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+      ctx.drawImage(canvas, 0, 0);
+    }
+    ctx.restore();
   }
 
   /**

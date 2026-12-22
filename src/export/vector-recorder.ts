@@ -1070,6 +1070,8 @@ export function collectVectorBody(
   res: VectorResources,
   widthPt: number,
   heightPt: number,
+  /** Rang du premier canevas d'écritures (aucun par défaut). */
+  firstLabels = recorders.length,
 ): VectorMapBody {
   // Chaînes consécutives regroupées : moins d'objets à copier vers le worker.
   const items: VecItem[] = [];
@@ -1085,7 +1087,12 @@ export function collectVectorBody(
       items.push(it);
     }
   };
-  for (const rec of recorders) {
+  let labelsAt = -1;
+  for (const [i, rec] of recorders.entries()) {
+    if (i === firstLabels) {
+      flush();
+      labelsAt = items.length;
+    }
     rec.finish();
     if (!rec.items.length) continue;
     if (rec.mask && rec.mask.items.length) {
@@ -1104,6 +1111,7 @@ export function collectVectorBody(
     widthPt,
     heightPt,
     items,
+    labelsAt: labelsAt < 0 ? items.length : labelsAt,
     images: res.images,
     patterns: res.patterns,
     alphas: [...res.alphas.values()],

@@ -87,17 +87,19 @@ function mat(m: number[]): string {
 const CHUNK_CHARS = 1 << 16;
 
 /**
- * Écrit le fond vectoriel directement dans le flux de contenu de la page courante (sous le
- * quadrillage et l'habillage), découpé au cadre utile et dans l'ordre des couches : les lecteurs
+ * Écrit le fond vectoriel directement dans le flux de contenu de la page courante (sous
+ * l'habillage), découpé au cadre utile et dans l'ordre des couches : les lecteurs
  * PDF affichent alors la carte au fur et à mesure (surfaces, puis réseaux, puis écritures) au
  * lieu d'attendre la fin d'un formulaire unique. Les polices de l'habillage doivent déjà être
- * enregistrées (`registerCondensed`) ; `condensedFonts` dit si elles le sont.
+ * enregistrées (`registerCondensed`) ; `condensedFonts` dit si elles le sont. `drawGrid` est appelé
+ * sous les écritures, dont le halo interrompt ainsi le quadrillage (catalogue § 4.5).
  */
 export function placeVectorMap(
   doc: jsPDF,
   body: VectorMapBody,
   clipMm: { x: number; y: number; w: number; h: number },
   condensedFonts: boolean,
+  drawGrid: () => void,
 ): void {
   const internal = doc.internal as unknown as JsPdfInternal;
   // Le dictionnaire `/ExtGState` de la page n'est écrit (avec l'évènement `putGStateDict`) que si
@@ -106,31 +108,9 @@ export function placeVectorMap(
     doc.addGState('GrtOpaque', new GState({ opacity: 1 }));
   }
 
-  doc.saveGraphicsState();
-  doc.rect(clipMm.x, clipMm.y, clipMm.w, clipMm.h, null);
-  doc.clip();
-  doc.discardPath();
-  const fontCache = new Map<string, JsPdfFont>();
-  let chunk = '';
-  for (const it of body.items) {
-    if (typeof it === 'string') {
-      chunk += it;
-    } else {
-      const key = `${it.weight}|${it.italic}`;
-      let font = fontCache.get(key);
-      if (!font) {
-        font = fontFor(doc, condensedFonts, it.weight, it.italic);
-        fontCache.set(key, font);
-      }
-      chunk += `BT\n/${font.id} 1 Tf\n${it.mode} Tr\n${mat(it.m)} Tm\n${encodeText(doc, font, it.s)} Tj\nET\n`;
-    }
-    if (chunk.length >= CHUNK_CHARS) {
-      internal.write(chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk);
-      chunk = '';
-    }
-  }
-  if (chunk) internal.write(chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk);
-  doc.restoreGraphicsState();
+  writeItems(doc, internal, body.items.slice(0, body.labelsAt), clipMm, condensedFonts);
+  drawGrid();
+  writeItems(doc, internal, body.items.slice(body.labelsAt), clipMm, condensedFonts);
 
   // Ressources de la page : images, motifs, opacités et masques, écrits à la sortie du document.
   let written = false;
@@ -156,6 +136,42 @@ export function placeVectorMap(
       }
     });
   });
+}
+
+/** Écrit une suite d'éléments du fond dans le flux de la page, découpée au cadre utile. */
+function writeItems(
+  doc: jsPDF,
+  internal: JsPdfInternal,
+  items: VectorMapBody['items'],
+  clipMm: { x: number; y: number; w: number; h: number },
+  condensedFonts: boolean,
+): void {
+  if (!items.length) return;
+  doc.saveGraphicsState();
+  doc.rect(clipMm.x, clipMm.y, clipMm.w, clipMm.h, null);
+  doc.clip();
+  doc.discardPath();
+  const fontCache = new Map<string, JsPdfFont>();
+  let chunk = '';
+  for (const it of items) {
+    if (typeof it === 'string') {
+      chunk += it;
+    } else {
+      const key = `${it.weight}|${it.italic}`;
+      let font = fontCache.get(key);
+      if (!font) {
+        font = fontFor(doc, condensedFonts, it.weight, it.italic);
+        fontCache.set(key, font);
+      }
+      chunk += `BT\n/${font.id} 1 Tf\n${it.mode} Tr\n${mat(it.m)} Tm\n${encodeText(doc, font, it.s)} Tj\nET\n`;
+    }
+    if (chunk.length >= CHUNK_CHARS) {
+      internal.write(chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk);
+      chunk = '';
+    }
+  }
+  if (chunk) internal.write(chunk.endsWith('\n') ? chunk.slice(0, -1) : chunk);
+  doc.restoreGraphicsState();
 }
 
 function writeObjects(
