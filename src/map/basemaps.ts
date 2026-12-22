@@ -403,8 +403,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       role,
       buildingsBelow: role === 'mainSurfaces' || role === 'mainBelow' || role === 'mainAbove' || role === 'mainSymbols' ? buildingsActive : undefined,
     });
-  const buildingsLayer = (role: Dtm50StyleRole, background?: string | ((resolution: number) => string)) =>
+  const buildingsLayer = (role: Dtm50StyleRole, background?: string | ((resolution: number) => string), className?: string) =>
     new VectorTileLayer({
+      className,
       renderMode: options.renderMode,
       source: buildingsSource,
       declutter: true,
@@ -414,8 +415,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       renderBuffer: 60,
       style: style(role),
     });
-  const mainLayer = (role: Dtm50StyleRole, background?: (resolution: number) => string) =>
+  const mainLayer = (role: Dtm50StyleRole, background?: (resolution: number) => string, className?: string) =>
     new VectorTileLayer({
+      className,
       renderMode: options.renderMode,
       source: mainSource,
       declutter: true,
@@ -487,7 +489,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       style,
     });
     // Écritures, à placer au-dessus des routes : mêmes sources, dans des couches à part.
-    const common = { declutter: true, maxResolution, renderBuffer: 60, visible: false, style: labelStyle };
+    const common = { className: LABELS_CLASSNAME, declutter: true, maxResolution, renderBuffer: 60, visible: false, style: labelStyle };
     const tileLabels = labelStyle
       ? new VectorTileLayer({ ...common, renderMode: options.renderMode, source: tiles.getSource() ?? undefined, preload: 0 })
       : undefined;
@@ -566,8 +568,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       : undefined,
     viewProjection: options.viewProjection,
   });
-  const maritimeLayer = (style: StyleFunction) =>
+  const maritimeLayer = (style: StyleFunction, className?: string) =>
     new VectorTileLayer({
+      className,
       renderMode: options.renderMode,
       source: maritimeSource,
       declutter: true,
@@ -578,7 +581,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       style,
     });
   const maritimeShapes = maritimeLayer(maritimeStyle.below);
-  const maritimeSymbols = maritimeLayer(maritimeStyle.above);
+  const maritimeSymbols = maritimeLayer(maritimeStyle.above, LABELS_CLASSNAME);
   const showMaritime = (ok: boolean) => [maritimeShapes, maritimeSymbols].forEach((l) => l.setVisible(ok));
   const maritimeKnown = agriTilesKnown('maritime');
   if (maritimeKnown !== undefined) showMaritime(maritimeKnown);
@@ -598,8 +601,9 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     onProgress: onBdtopoProgress,
     viewProjection: options.viewProjection,
   });
-  const bdtopoLayers = (style: StyleFunction) => ({
+  const bdtopoLayers = (style: StyleFunction, className?: string) => ({
     tiles: new VectorTileLayer({
+      className,
       renderMode: options.renderMode,
       source: bdtopoSource,
       declutter: true,
@@ -614,6 +618,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       { length: BDTOPO_QUERY_COUNT },
       () =>
         new VectorLayer<VectorSource<Feature<Geometry>>>({
+          className,
           declutter: true,
           maxResolution: bdtopoMaxResolution,
           renderBuffer: 60,
@@ -624,7 +629,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     ),
   });
   const bdtopoShapes = bdtopoLayers(bdtopoStyle.below);
-  const bdtopoSymbols = bdtopoLayers(bdtopoStyle.above);
+  const bdtopoSymbols = bdtopoLayers(bdtopoStyle.above, LABELS_CLASSNAME);
   const chooseBdtopo = (useTiles: boolean) => {
     if (!useTiles && !bdtopoShapes.wfs[0].getSource()) {
       createBdtopoSources(onBdtopoProgress).forEach((source, i) => {
@@ -668,12 +673,12 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     bdtopoSymbols.tiles,
     ...bdtopoSymbols.wfs,
     maritimeSymbols,
-    mainLayer('mainSymbols'),
-    buildingsLayer('buildingSymbols'),
+    mainLayer('mainSymbols', undefined, LABELS_CLASSNAME),
+    buildingsLayer('buildingSymbols', undefined, LABELS_CLASSNAME),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),
     // Noms des villes et villages en dernier : prioritaires sur tout le reste au dégroupage
     // (catalogue § 3.1.4 et § 3.5), voir le rôle `townLabels`.
-    mainLayer('townLabels'),
+    mainLayer('townLabels', undefined, LABELS_CLASSNAME),
   ];
   layers.forEach((l) => {
     const source = l.getSource();
@@ -709,11 +714,25 @@ function createSiaObstacleLayer(
     },
   });
   return new VectorLayer({
+    className: LABELS_CLASSNAME,
     source,
     declutter: true,
     renderBuffer: 120,
     style: createObstacleStyleFunction(styleOptions, () => source.getFeatures()),
   });
+}
+
+/**
+ * Classe CSS des couches de symboles et d'écritures. OpenLayers leur donne ainsi un canevas à
+ * part, commun à toutes : le quadrillage passe entre lui et le reste de la carte (halo des
+ * écritures interrompant le quadrillage, catalogue § 4.5).
+ */
+export const LABELS_CLASS = 'dtm50-labels';
+const LABELS_CLASSNAME = `ol-layer ${LABELS_CLASS}`;
+
+/** Canevas des symboles et écritures d'une carte (un seul en pratique, aucun avant le premier rendu). */
+export function labelCanvases(root: HTMLElement): HTMLCanvasElement[] {
+  return [...root.querySelectorAll<HTMLCanvasElement>(`.${LABELS_CLASS} canvas, canvas.${LABELS_CLASS}`)];
 }
 
 /** Rang des symboles et écritures de la BD TOPO et du Shom (tracés et contours au rang 1). */

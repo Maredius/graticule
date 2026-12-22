@@ -349,24 +349,27 @@ function buildPdfArrayBuffer(payload: PdfWorkerPayload): { buffer: ArrayBuffer; 
   doc.rect(0, 0, widthMm, heightMm, 'F');
   const tFonts = performance.now();
 
-  // 2. Mosaïque du fond cartographique (PDF image). PNG indexé décodé par jsPDF puis recompressé
+  // 2. Fond et quadrillage kilométrique vectoriel, sous les écritures de la carte.
+  // Mosaïque du fond cartographique (PDF image). PNG indexé décodé par jsPDF puis recompressé
   // en `/FlateDecode` (prédicteur Paeth, niveau 9), en `/Indexed` : un octet par pixel.
   for (const b of blocks) doc.addImage(b.bytes, 'PNG', b.xMm, b.yMm, b.wMm, b.hMm, undefined, 'SLOW');
   // Fond vectoriel : écrit dans la page, couche par couche, découpé au cadre utile (polices de
   // l'habillage enregistrées d'abord, pour les écritures de la carte).
   if (payload.vectorMap) {
     const condensed = registerCondensed(doc, payload.marginFonts ?? null);
-    placeVectorMap(doc, payload.vectorMap, { x: payload.marginMm, y: mapTopMm, w: payload.mapWidthMm, h: payload.mapHeightMm }, condensed);
+    placeVectorMap(doc, payload.vectorMap, { x: payload.marginMm, y: mapTopMm, w: payload.mapWidthMm, h: payload.mapHeightMm }, condensed, () =>
+      drawVectorGridOnPdf(doc, payload),
+    );
+  } else {
+    // PDF image : lignes déjà coupées sous les écritures (voir `grid-gaps.ts`).
+    drawVectorGridOnPdf(doc, payload);
   }
   const tImages = performance.now();
 
-  // 3. Quadrillage kilométrique vectoriel
-  drawVectorGridOnPdf(doc, payload);
-
-  // 4. Habillage hors-cadre (bandeau, filet du cadre, graduations, bloc inférieur)
+  // 3. Habillage hors-cadre (bandeau, filet du cadre, graduations, bloc inférieur)
   paintMarginaliaOnPdf(doc, payload.marginalia, payload.marginFonts ?? null);
 
-  // 5. Hirondelles de coupe
+  // 4. Hirondelles de coupe
   doc.saveGraphicsState();
   setAlpha(doc, 1, 1);
   doc.setLineDashPattern([], 0);

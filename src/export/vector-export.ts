@@ -9,6 +9,7 @@ import type BaseLayer from 'ol/layer/Base.js';
 import type LayerGroup from 'ol/layer/Group.js';
 import type Layer from 'ol/layer/Layer.js';
 import type { VectorMapBody } from './pdf-types.ts';
+import { labelCanvases } from '../map/basemaps.ts';
 import {
   type Mat,
   RecordingContext2D,
@@ -116,7 +117,15 @@ export function installRecorders(group: BaseLayer, placement: VectorPagePlacemen
         const rec = recorders.get(canvas);
         if (rec && begun.get(rec) === frame && !ordered.includes(rec)) ordered.push(rec);
       });
-      return collectVectorBody(ordered, res, placement.pageWidthMm * MM_TO_PT, placement.pageHeightMm * MM_TO_PT);
+      const labels = new Set(labelCanvases(hostEl).map((canvas) => recorders.get(canvas)));
+      const firstLabels = ordered.findIndex((rec) => labels.has(rec));
+      return collectVectorBody(
+        ordered,
+        res,
+        placement.pageWidthMm * MM_TO_PT,
+        placement.pageHeightMm * MM_TO_PT,
+        firstLabels < 0 ? undefined : firstLabels,
+      );
     },
   };
 }

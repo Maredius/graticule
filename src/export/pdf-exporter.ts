@@ -1,11 +1,12 @@
 import OlMap from 'ol/Map.js';
 import View from 'ol/View.js';
+import { createGridGaps } from './grid-gaps.ts';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
 import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
 import type { PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import { encodeIndexedPng, quantizeToPalette } from './palette-png.ts';
-import { basemapCredits, createDtm50Basemap, dtm50MainLayer, type ExportTileStats } from '../map/basemaps.ts';
+import { basemapCredits, createDtm50Basemap, dtm50MainLayer, labelCanvases, type ExportTileStats } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
 import { loadAgriTilesStatus } from '../map/dtm50/agri-tiles.ts';
@@ -222,14 +223,15 @@ function compositeOlLayersToBlockCanvas(
   upscale = 1,
   /** Marge (en pixels du bloc) rendue autour du bloc puis rognée : contexte des étiquettes. */
   offsetPx = 0,
+  /** Canevas à recopier (tous ceux du fond par défaut). */
+  canvases: Iterable<HTMLCanvasElement> = hostEl.querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer'),
 ): void {
   outCtx.save();
   outCtx.imageSmoothingEnabled = true;
   outCtx.imageSmoothingQuality = 'high';
 
-  const canvases = hostEl.querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer');
-  canvases.forEach((canvas) => {
-    if (canvas.width <= 0 || canvas.height <= 0) return;
+  for (const canvas of canvases) {
+    if (canvas.width <= 0 || canvas.height <= 0) continue;
 
     const parentOpacity = canvas.parentElement?.style.opacity;
     const rawOpacity =
@@ -260,7 +262,7 @@ function compositeOlLayersToBlockCanvas(
     }
 
     outCtx.drawImage(canvas, 0, 0);
-  });
+  }
 
   outCtx.restore();
 }
@@ -657,6 +659,12 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   }
 
   const blocks: PdfRasterBlock[] = [];
+  const toSheetMm = (c: [number, number]): [number, number] => [
+    marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
+    mapTopMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
+  ];
+  const gridLines = (computedGrid?.polylines ?? []).map((pl) => ({ ptsMm: pl.coords.map(toSheetMm), isMajor: pl.isMajor }));
+  const gridGaps = createGridGaps(vectorMode || geotiffMode ? [] : gridLines);
   const geoRgb = geotiffMode ? new Uint8Array(totalPxW * totalPxH * 3) : null;
   let vectorMap: VectorMapBody | null = null;
   const vectorRecorders = vectorMode
@@ -793,6 +801,18 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           continue;
         }
         const bytes = encodeBlock(blockCanvas, blockCtx);
+        // Écritures seules : le quadrillage s'interrompt dessous.
+        blockCtx.setTransform(1, 0, 0, 1, 0, 0);
+        blockCtx.clearRect(0, 0, blockPxW, blockPxH);
+        compositeOlLayersToBlockCanvas(hostEl, blockCtx, blockPxW, upscale, blockPadCss * upscale, labelCanvases(hostEl));
+        gridGaps.hide({
+          data: blockCtx.getImageData(0, 0, blockPxW, blockPxH).data,
+          width: blockPxW,
+          height: blockPxH,
+          xMm: marginMm + (px0 / totalPxW) * mapWidthMm,
+          yMm: mapTopMm + (py0 / totalPxH) * mapHeightMm,
+          pxPerMm: totalPxW / mapWidthMm,
+        });
         blocks.push({
           bytes,
           format: 'PNG',
@@ -866,10 +886,6 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   onProgress?.(90, 'Assemblage vectoriel hors-thread (carroyage, habillage)…');
   await nextAnimationFrame();
 
-  const toSheetMm = (c: [number, number]): [number, number] => [
-    marginMm + ((c[0] - mapExtent[0]) / spanX) * mapWidthMm,
-    mapTopMm + ((mapExtent[3] - c[1]) / spanY) * mapHeightMm,
-  ];
 
 
   // Données d'habillage (altitudes, limites) : lancées dès le début de l'export (en parallèle du
@@ -945,12 +961,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       labelsEnabled: config.gridLabelsEnabled,
       font: config.gridFont,
       labelSizePx: config.gridLabelSize,
-      polylines: computedGrid
-        ? computedGrid.polylines.map((pl) => ({
-            ptsMm: pl.coords.map(toSheetMm),
-            isMajor: pl.isMajor,
-          }))
-        : [],
+      polylines: vectorMode ? gridLines : gridGaps.visible(),
       ticks: computedGrid
         ? computedGrid.ticks.map((t) => {
             const [xMm, yMm] = toSheetMm(t.coord);
