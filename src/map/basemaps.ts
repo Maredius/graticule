@@ -19,6 +19,7 @@ import {
   waterNameSize,
   type Dtm50StyleOptions,
   type Dtm50StyleRole,
+  splitStyleFunction,
 } from './dtm50/style.ts';
 import { prepareTidalWater } from './dtm50/tidal.ts';
 import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
@@ -30,7 +31,7 @@ import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeature
 import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
 import { perProjection } from './dtm50/wfs.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
-import { CROPS_MAX_SCALE, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
+import { CROPS_MAX_SCALE, CROP_LABEL_Z, createCropSource, createCropStyleFunction } from './dtm50/crops.ts';
 import { HEDGES_MAX_SCALE, createHedgeSource, createHedgeStyleFunction } from './dtm50/hedges.ts';
 import { MARITIME_MAX_SCALE, createMaritimeStyleFunction } from './dtm50/maritime.ts';
 import { POWER_DISTRIBUTION_MAX_SCALE, createPowerDistributionStyleFunction } from './dtm50/power-lines.ts';
@@ -400,7 +401,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       scaleDenominator,
       loupe: options.loupe,
       role,
-      buildingsBelow: role === 'mainSurfaces' || role === 'mainBelow' || role === 'mainAbove' ? buildingsActive : undefined,
+      buildingsBelow: role === 'mainSurfaces' || role === 'mainBelow' || role === 'mainAbove' || role === 'mainSymbols' ? buildingsActive : undefined,
     });
   const buildingsLayer = (role: Dtm50StyleRole, background?: string | ((resolution: number) => string)) =>
     new VectorTileLayer({
@@ -425,13 +426,15 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     });
   // Ordre du catalogue, les deux niveaux de tuiles mêlés (chaque couche se dessine en entier
   // avant la suivante) : zone bâtie, surfaces (végétation, eau…), bâtiments, réseaux et
-  // écritures, puis pictogrammes des bâtiments (croix des églises…) par-dessus les routes.
+  // limites, écritures et symboles, puis pictogrammes des bâtiments (croix des églises…). Les
+  // couches des autres sources sont dédoublées de même (`splitStyleFunction`) : tracés sous les
+  // routes, symboles et écritures au-dessus.
   // Cultures du RPG (voir `dtm50/crops.ts`), sous tout le reste du fond, et haies de la BD
   // HAIE (voir `dtm50/hedges.ts`) au-dessus des bois, sous l'eau ; haies et lignes HTA sont effacées des zones bâties (SPO_052), les haies aussi des routes et chemins (SPO_025, SPO_055).
   // Chacune a deux sources : les tuiles PMTiles servies avec le site (voir `dtm50/agri-tiles.ts`)
   // et, à défaut, le WFS de la Géoplateforme. Une seule des deux couches est visible.
   const styleOptions = { pixelRatio, scaleDenominator, loupe: options.loupe };
-  const cropStyle = createCropStyleFunction(styleOptions);
+  const cropStyle = splitStyleFunction(createCropStyleFunction(styleOptions), CROP_LABEL_Z);
   const hedgeStyle = createHedgeStyleFunction(styleOptions);
   const onCropProgress = exportMode
     ? (stats: ExportTileStats) => {
@@ -453,7 +456,8 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
     onProgress: ((stats: ExportTileStats) => void) | undefined,
     background?: string,
     className?: string,
-  ): [VectorTileLayer, VectorLayer<VectorSource<Feature<Geometry>>>] => {
+    labelStyle?: StyleFunction,
+  ) => {
     const maxResolution = (maxScale / scaleDenominator(1)) * 1.0001;
     const tiles = new VectorTileLayer({
       renderMode: options.renderMode,
@@ -482,25 +486,41 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       visible: false,
       style,
     });
+    // Écritures, à placer au-dessus des routes : mêmes sources, dans des couches à part.
+    const common = { declutter: true, maxResolution, renderBuffer: 60, visible: false, style: labelStyle };
+    const tileLabels = labelStyle
+      ? new VectorTileLayer({ ...common, renderMode: options.renderMode, source: tiles.getSource() ?? undefined, preload: 0 })
+      : undefined;
+    const wfsLabels = labelStyle
+      ? new VectorLayer<VectorSource<Feature<Geometry>>>({ ...common, updateWhileInteracting: false })
+      : undefined;
     const choose = (useTiles: boolean) => {
-      if (!useTiles && !wfs.getSource()) wfs.setSource(wfsSource());
+      if (!useTiles && !wfs.getSource()) {
+        const source = wfsSource();
+        wfs.setSource(source);
+        wfsLabels?.setSource(source);
+      }
       tiles.setVisible(useTiles);
+      tileLabels?.setVisible(useTiles);
       wfs.setVisible(!useTiles);
+      wfsLabels?.setVisible(!useTiles);
     };
     const known = agriTilesKnown(name);
     if (known !== undefined) choose(known);
     else void probeAgriTiles(name).then(choose);
-    return [tiles, wfs];
+    return { shapes: [tiles, wfs], labels: [tileLabels, wfsLabels].filter((l) => l !== undefined) };
   };
-  const [cropTiles, cropWfs] = agriLayers(
+  const crops = agriLayers(
     'rpg',
     CROPS_MAX_SCALE,
-    cropStyle,
+    cropStyle.below,
     () => createCropSource(onCropProgress),
     onCropProgress,
     '#ffffff',
+    undefined,
+    cropStyle.above,
   );
-  const [hedgeTiles, hedgeWfs] = agriLayers(
+  const hedges = agriLayers(
     'haies',
     HEDGES_MAX_SCALE,
     hedgeStyle,
@@ -535,31 +555,37 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   if (htaKnown !== undefined) htaTiles.setVisible(htaKnown);
   else void probeAgriTiles('hta').then((ok) => htaTiles.setVisible(ok));
   // Objets maritimes du Shom (épaves, mouillages, stations de signaux…), sans repli.
-  const maritimeTiles = new VectorTileLayer({
-    renderMode: options.renderMode,
-    source: createAgriTileSource('maritime', {
-      sourceResolutionFactor: options.sourceResolutionFactor,
-      onProgress: exportMode
-        ? (stats) => {
-            maritimeStats = { ...stats };
-            report();
-          }
-        : undefined,
-      viewProjection: options.viewProjection,
-    }),
-    declutter: true,
-    maxResolution: (MARITIME_MAX_SCALE / scaleDenominator(1)) * 1.0001,
-    preload: 0,
-    renderBuffer: 60,
-    visible: false,
-    style: createMaritimeStyleFunction(styleOptions),
+  const maritimeStyle = splitStyleFunction(createMaritimeStyleFunction(styleOptions), OVERLAY_SYMBOL_Z);
+  const maritimeSource = createAgriTileSource('maritime', {
+    sourceResolutionFactor: options.sourceResolutionFactor,
+    onProgress: exportMode
+      ? (stats) => {
+          maritimeStats = { ...stats };
+          report();
+        }
+      : undefined,
+    viewProjection: options.viewProjection,
   });
+  const maritimeLayer = (style: StyleFunction) =>
+    new VectorTileLayer({
+      renderMode: options.renderMode,
+      source: maritimeSource,
+      declutter: true,
+      maxResolution: (MARITIME_MAX_SCALE / scaleDenominator(1)) * 1.0001,
+      preload: 0,
+      renderBuffer: 60,
+      visible: false,
+      style,
+    });
+  const maritimeShapes = maritimeLayer(maritimeStyle.below);
+  const maritimeSymbols = maritimeLayer(maritimeStyle.above);
+  const showMaritime = (ok: boolean) => [maritimeShapes, maritimeSymbols].forEach((l) => l.setVisible(ok));
   const maritimeKnown = agriTilesKnown('maritime');
-  if (maritimeKnown !== undefined) maritimeTiles.setVisible(maritimeKnown);
-  else void probeAgriTiles('maritime').then((ok) => maritimeTiles.setVisible(ok));
+  if (maritimeKnown !== undefined) showMaritime(maritimeKnown);
+  else void probeAgriTiles('maritime').then(showMaritime);
   // Objets rares de la BD TOPO absents des tuiles (héliports, gares de triage, échangeurs,
   // grottes…) : fichier PMTiles national, ou à défaut WFS à l'emprise de la vue (voir `dtm50/bdtopo.ts`).
-  const bdtopoStyle = createBdtopoStyleFunction(styleOptions);
+  const bdtopoStyle = splitStyleFunction(createBdtopoStyleFunction(styleOptions), OVERLAY_SYMBOL_Z);
   const onBdtopoProgress = exportMode
     ? (stats: ExportTileStats) => {
         bdtopoStats = { ...stats };
@@ -567,39 +593,49 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       }
     : undefined;
   const bdtopoMaxResolution = (BDTOPO_EXTRA_MAX_SCALE / scaleDenominator(1)) * 1.0001;
-  const bdtopoTiles = new VectorTileLayer({
-    renderMode: options.renderMode,
-    source: createAgriTileSource('bdtopo', {
-      sourceResolutionFactor: options.sourceResolutionFactor,
-      onProgress: onBdtopoProgress,
-      viewProjection: options.viewProjection,
-    }),
-    declutter: true,
-    maxResolution: bdtopoMaxResolution,
-    preload: 0,
-    renderBuffer: 60,
-    visible: false,
-    style: bdtopoStyle,
+  const bdtopoSource = createAgriTileSource('bdtopo', {
+    sourceResolutionFactor: options.sourceResolutionFactor,
+    onProgress: onBdtopoProgress,
+    viewProjection: options.viewProjection,
   });
-  // Repli WFS : sources créées seulement si le fichier manque (aucune requête sinon).
-  const bdtopoWfs = Array.from(
-    { length: BDTOPO_QUERY_COUNT },
-    () =>
-      new VectorLayer<VectorSource<Feature<Geometry>>>({
-        declutter: true,
-        maxResolution: bdtopoMaxResolution,
-        renderBuffer: 60,
-        updateWhileInteracting: false,
-        visible: false,
-        style: bdtopoStyle,
-      }),
-  );
+  const bdtopoLayers = (style: StyleFunction) => ({
+    tiles: new VectorTileLayer({
+      renderMode: options.renderMode,
+      source: bdtopoSource,
+      declutter: true,
+      maxResolution: bdtopoMaxResolution,
+      preload: 0,
+      renderBuffer: 60,
+      visible: false,
+      style,
+    }),
+    // Repli WFS : sources créées seulement si le fichier manque (aucune requête sinon).
+    wfs: Array.from(
+      { length: BDTOPO_QUERY_COUNT },
+      () =>
+        new VectorLayer<VectorSource<Feature<Geometry>>>({
+          declutter: true,
+          maxResolution: bdtopoMaxResolution,
+          renderBuffer: 60,
+          updateWhileInteracting: false,
+          visible: false,
+          style,
+        }),
+    ),
+  });
+  const bdtopoShapes = bdtopoLayers(bdtopoStyle.below);
+  const bdtopoSymbols = bdtopoLayers(bdtopoStyle.above);
   const chooseBdtopo = (useTiles: boolean) => {
-    if (!useTiles && !bdtopoWfs[0].getSource()) {
-      createBdtopoSources(onBdtopoProgress).forEach((source, i) => bdtopoWfs[i].setSource(source));
+    if (!useTiles && !bdtopoShapes.wfs[0].getSource()) {
+      createBdtopoSources(onBdtopoProgress).forEach((source, i) => {
+        bdtopoShapes.wfs[i].setSource(source);
+        bdtopoSymbols.wfs[i].setSource(source);
+      });
     }
-    bdtopoTiles.setVisible(useTiles);
-    bdtopoWfs.forEach((l) => l.setVisible(!useTiles));
+    for (const part of [bdtopoShapes, bdtopoSymbols]) {
+      part.tiles.setVisible(useTiles);
+      part.wfs.forEach((l) => l.setVisible(!useTiles));
+    }
   };
   const bdtopoKnown = agriTilesKnown('bdtopo');
   if (bdtopoKnown !== undefined) chooseBdtopo(bdtopoKnown);
@@ -608,26 +644,31 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
   // y sont supprimées (SPO_052, voir `dtm50/bua-mask.ts`).
   const zonesLayer = buildingsLayer('zones', (resolution) => (cropsActive(resolution) ? '' : '#ffffff'));
   const surfacesLayer = mainLayer('mainSurfaces', (resolution) => (buildingsActive(resolution) ? '' : '#ffffff'));
-  maskBuiltUpAreas([hedgeTiles, hedgeWfs], { sources: () => [zonesLayer, surfacesLayer], transport: styleOptions });
+  maskBuiltUpAreas(hedges.shapes, { sources: () => [zonesLayer, surfacesLayer], transport: styleOptions });
   // Lignes aériennes : pas masquées par les routes (SPO_025 exclut les objets aériens).
   maskBuiltUpAreas([htaTiles], { sources: () => [zonesLayer, surfacesLayer] });
   const layers = [
-    cropTiles,
-    cropWfs,
+    ...crops.shapes,
     // Fond blanc porté par la zone bâtie quand les bâtiments détaillés sont affichés (par les
     // cultures, en dessous, quand elles le sont).
     zonesLayer,
     surfacesLayer,
     // Haies au-dessus des bois et des sols du Plan IGN, sous l'eau, les courbes et le reste.
-    hedgeTiles,
-    hedgeWfs,
+    ...hedges.shapes,
     mainLayer('mainBelow'),
     buildingsLayer('buildings'),
     htaTiles,
-    bdtopoTiles,
-    ...bdtopoWfs,
-    maritimeTiles,
+    bdtopoShapes.tiles,
+    ...bdtopoShapes.wfs,
+    maritimeShapes,
     mainLayer('mainAbove'),
+    // Écritures et symboles, tous au-dessus des bâtiments et des routes. Au dégroupage, la
+    // couche la plus haute passe d'abord : ceux du Plan IGN gardent la priorité.
+    ...crops.labels,
+    bdtopoSymbols.tiles,
+    ...bdtopoSymbols.wfs,
+    maritimeSymbols,
+    mainLayer('mainSymbols'),
     buildingsLayer('buildingSymbols'),
     createSiaObstacleLayer({ pixelRatio, scaleDenominator, loupe: options.loupe }),
     // Noms des villes et villages en dernier : prioritaires sur tout le reste au dégroupage
@@ -674,6 +715,9 @@ function createSiaObstacleLayer(
     style: createObstacleStyleFunction(styleOptions, () => source.getFeatures()),
   });
 }
+
+/** Rang des symboles et écritures de la BD TOPO et du Shom (tracés et contours au rang 1). */
+const OVERLAY_SYMBOL_Z = 2;
 
 /** Propriété des couches du fond DTM50 : niveau de tuiles lu (`main` ou `buildings`). */
 export const DTM50_SOURCE_KIND = 'dtm50SourceKind';

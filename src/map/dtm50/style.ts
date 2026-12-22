@@ -80,8 +80,11 @@ export interface Dtm50StyleOptions {
  * - `mainSurfaces` : zone bâtie, végétation et sols, sous les haies de la BD HAIE (le Plan IGN
  *   verse les haies de la BD TOPO dans ses bois, qui recouvraient celles de la BD HAIE) ;
  * - `mainBelow` / `mainAbove` : la carte sous / à partir du rang des bâtiments (eau, courbes
- *   et cours d'eau dessous ; réseaux, limites, points et écritures dessus), sans les surfaces
- *   de `mainSurfaces` quand ce rôle est employé ;
+ *   et cours d'eau dessous ; réseaux et limites dessus), sans les surfaces de `mainSurfaces`
+ *   quand ce rôle est employé ;
+ * - `mainSymbols` : symboles ponctuels et écritures, à part des réseaux de `mainAbove` pour
+ *   que les écritures des autres sources (BD TOPO, Shom, cultures) s'intercalent entre les
+ *   deux : au-dessus des routes, mais après celles du Plan IGN au dégroupage ;
  * - `zones` : zone bâtie du niveau détaillé ;
  * - `buildings` : bâtiments du niveau détaillé (formes et carrés) ;
  * - `buildingSymbols` : pictogrammes des bâtiments (croix des églises, châteaux d'eau…),
@@ -89,14 +92,15 @@ export interface Dtm50StyleOptions {
  * - `townLabels` : noms des villes et villages (communes), seuls, tout en haut. OpenLayers trie
  *   les écritures couche par couche, de la plus haute à la plus basse, et tuile par tuile : sur
  *   leur propre couche, ces noms passent avant les pictogrammes (croix d'église au centre du
- *   bourg…), les obstacles et toutes les autres écritures, quelle que soit la tuile. Les rôles
- *   `mainAbove` n'écrivent alors plus ces noms.
+ *   bourg…), les obstacles et toutes les autres écritures, quelle que soit la tuile. Le rôle
+ *   `mainSymbols` n'écrit alors plus ces noms.
  */
 export type Dtm50StyleRole =
   | 'main'
   | 'mainSurfaces'
   | 'mainBelow'
   | 'mainAbove'
+  | 'mainSymbols'
   | 'zones'
   | 'buildings'
   | 'buildingSymbols'
@@ -114,7 +118,9 @@ function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): 
       case 'mainBelow':
         return z >= Z.sea && z < Z.building;
       case 'mainAbove':
-        return z >= Z.building;
+        return z >= Z.building && z < Z.point;
+      case 'mainSymbols':
+        return z >= Z.point;
       case 'buildings':
         return z < Z.point;
       case 'buildingSymbols':
@@ -124,6 +130,25 @@ function keepForRole(styles: Style[] | null | undefined, role: Dtm50StyleRole): 
     }
   });
   return kept.length ? kept : null;
+}
+
+/**
+ * Sépare une fonction de style en deux couches : tracés de rang inférieur à `zIndex`, dessinés
+ * sous les routes, et symboles et écritures à partir de ce rang, dessinés au-dessus. Chaque
+ * couche étant dessinée en entier avant la suivante, une écriture restée dans la couche de ses
+ * tracés serait recouverte par les bâtiments et les routes (halo du § 4.5 : l'écriture masque
+ * les traits, pas l'inverse).
+ */
+export function splitStyleFunction(style: StyleFunction, zIndex: number): { below: StyleFunction; above: StyleFunction } {
+  const keep =
+    (test: (z: number) => boolean): StyleFunction =>
+    (feature, resolution) => {
+      const out = style(feature, resolution);
+      if (!out) return undefined;
+      const kept = (Array.isArray(out) ? out : [out]).filter((st) => test(st.getZIndex() ?? 0));
+      return kept.length ? kept : undefined;
+    };
+  return { below: keep((z) => z < zIndex), above: keep((z) => z >= zIndex) };
 }
 
 /** Longueur au sol en dessous de laquelle un pont n'a pas de traits d'extrémité. */
@@ -1912,7 +1937,7 @@ function labelStyle(
   // Nom d'eau du Plan IGN repris sur le tracé du cours d'eau ou dans le plan d'eau.
   if (feature.get(WATER_NAME_REPLACED) === true) return null;
   // Noms des villes et villages : sur leur couche à part quand le fond en a une.
-  if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainAbove' && isTownLabel(def)) return null;
+  if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainSymbols' && isTownLabel(def)) return null;
   let text = textOf(feature);
   if (!text) return null;
   // « Commune de Caumont-sur-Aure » : nom administratif d'une commune nouvelle, posé au milieu
@@ -2249,12 +2274,14 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     }
     currentResolution = resolution;
     currentK = ctx.k;
+    // Rôles sans symbole ni écriture : tracés et surfaces seulement.
+    const linework = role === 'mainSurfaces' || role === 'mainBelow' || role === 'mainAbove';
     if (layer.startsWith('toponyme_')) {
-      return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role) ?? undefined);
+      return linework ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role) ?? undefined);
     }
     if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
-    if (layer === 'oro_ponc') return role === 'mainBelow' || role === 'mainSurfaces' ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
+    if (layer === 'oro_ponc') return linework ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
     let nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     if (nature === 'Espace public Vert') nature += `#${parkSize(feature)}`;
     // Entrepôt ou dépôt d'hydrocarbures selon la BD TOPO (voir `bdtopo-overlay.ts`).
@@ -2275,9 +2302,9 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     }
     // Cotes des courbes maîtresses (§ 2.4.2.1.1, § 3.11) : sur la courbe, en brun, par séries
     // espacées de 100 à 150 mm.
-    if (layer === 'oro_courbe' && role !== 'mainBelow' && role !== 'mainSurfaces' && isIndexContour(symbo, feature)) {
+    if (layer === 'oro_courbe' && !linework && isIndexContour(symbo, feature)) {
       const label = contourLabel(ctx, feature, placeLinear);
-      if (role === 'mainAbove') return label ? [label] : undefined;
+      if (role === 'mainSymbols') return label ? [label] : undefined;
       const lines = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role) ?? [];
       return label ? [...lines, label] : lines;
     }
