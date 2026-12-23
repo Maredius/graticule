@@ -167,10 +167,14 @@ export function createObstacleStyleFunction(
     if (!g) return undefined;
     const name = symbolFor(g);
     const withLabel = g.label !== null && ctx.s <= VO_LABEL_MAX_SCALE;
+    // Nature (texte 15), altitude du sommet en gras (texte 46), hauteur entre parenthèses (texte 95).
+    const zvh = String(Math.round(g.top.zvh));
+    const hgt = `(${Math.round(g.top.hgt)})`;
+    const regular = `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`;
     const text = withLabel
-      ? [g.label, String(Math.round(g.top.zvh)), `(${Math.round(g.top.hgt)})`].filter(Boolean).join('\n')
-      : '';
-    const styleKey = `${name}|${text}`;
+      ? [...(g.label ? [g.label, regular, '\n', ''] : []), zvh, regular.replace('400', '700'), '\n', '', hgt, regular]
+      : null;
+    const styleKey = `${name}|${text?.join('|') ?? ''}`;
     let style = styles.get(styleKey);
     if (!style) {
       const { canvas, anchor } = getPicto(name, ctx.pr, ctx.k);
@@ -179,7 +183,7 @@ export function createObstacleStyleFunction(
         text: text
           ? new Text({
               text,
-              font: `400 ${(pt(6) * ctx.k).toFixed(2)}px ${FONT_FAMILY}`,
+              font: regular,
               fill: new Fill({ color: DTM50.blue072 }),
               stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
               textAlign: 'left',

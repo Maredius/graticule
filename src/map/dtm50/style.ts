@@ -27,7 +27,7 @@ import type { FeatureLike } from 'ol/Feature.js';
 import type RenderFeature from 'ol/render/Feature.js';
 import { DTM50, DTM50_REFERENCE_SCALE, dtm50SymbolFactor, mm, pt } from './palette.ts';
 import { featureLength, isClosedLine, isNarrowStrip } from './measure.ts';
-import { getPattern, getPicto, type PatternName, type PictoName } from './pictos.ts';
+import { getPattern, getPicto, getRouteMarker, type PatternName, type PictoName, type RouteMarkerKind } from './pictos.ts';
 import { COVERED_BY_SIA } from './obstacles.ts';
 import { DEPOT, REEF_NAME } from './bdtopo-overlay.ts';
 import { SEA_ROCK } from './tidal.ts';
@@ -170,7 +170,7 @@ const LINEAR_NAME_SPACING_MM = 150;
 type LinearPlacer = (
   text: string,
   feature: FeatureLike,
-  kind: 'marker' | 'line' | 'contour',
+  kind: 'marker' | 'line' | 'contour' | 'cable',
   textWidthPx: number,
 ) => SimpleGeometry | null | undefined;
 
@@ -245,6 +245,9 @@ function alternateWindows(flat: number[], start: number, end: number, from: numb
 
 /** Distance minimale entre deux cotes d'une même courbe (séries tous les 100 à 150 mm, § 3.11.3). */
 const CONTOUR_LABEL_SPACING_MM = 120;
+
+/** Distance minimale entre deux écritures de câble (mm) : une par câble, sauf câbles voisins. */
+const CABLE_LABEL_SPACING_MM = 25;
 
 /** Agrandissement maximal de l'effet loupe (1:6 250 pour une carte au 1:50 000). */
 export const DTM50_LOUPE_MAX = 8;
@@ -502,6 +505,7 @@ type MarkKind =
   | 'block'
   | 'image'
   | 'bridgeEnds'
+  | 'footbridgeEnds'
   | 'tunnelEnds';
 
 export interface MarkSpec {
@@ -579,6 +583,29 @@ function marksRenderer(ctx: Ctx, spec: MarkSpec): RenderFunction {
           g.lineTo(p[0] - nx * hw, p[1] - ny * hw);
           g.lineTo(p[0] + nx * hw, p[1] + ny * hw);
           g.lineTo(p[0] + nx * hw + (ux + nx) * len * Math.SQRT1_2, p[1] + ny * hw + (uy + ny) * len * Math.SQRT1_2);
+          g.stroke();
+        }
+      });
+      g.restore();
+      return;
+    }
+    if (spec.kind === 'footbridgeEnds') {
+      // P00105 : pointe du « V » (branches à 45° de l'axe) sur l'extrémité de la passerelle.
+      const d45 = spec.length * f * Math.SQRT1_2;
+      const info = state.feature?.get(BRIDGE_INFO) as BridgeInfo | undefined;
+      lines.forEach((pts, part) => {
+        if (pts.length < 2) return;
+        const ends: [number[], number[]][] = [];
+        if (!info || info.free[2 * part] !== false) ends.push([pts[0], pts[1]]);
+        if (!info || info.free[2 * part + 1] !== false) ends.push([pts[pts.length - 1], pts[pts.length - 2]]);
+        for (const [p, q] of ends) {
+          const d = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
+          const ux = (p[0] - q[0]) / d;
+          const uy = (p[1] - q[1]) / d;
+          g.beginPath();
+          g.moveTo(p[0] + (ux - uy) * d45, p[1] + (uy + ux) * d45);
+          g.lineTo(p[0], p[1]);
+          g.lineTo(p[0] + (ux + uy) * d45, p[1] + (uy - ux) * d45);
           g.stroke();
         }
       });
@@ -901,7 +928,7 @@ export function transportSymbolWidthMm(layer: string, symbo: string, s: number):
 }
 
 // ---------------------------------------------------------------------------------------------
-// Voies ferrées (PO_2053, PO_2050, PO_2054, PO_2011, PO_7172, PO_2003, PO_1994…)
+// Voies ferrées (PO_2053, PO_2050, PO_2054, PO_2011, PO_7172, PO_2003, PO_1992…)
 // ---------------------------------------------------------------------------------------------
 
 function railStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
@@ -923,10 +950,11 @@ function railStyles(ctx: Ctx, base: string, level: Level): Style[] | null {
   if (base === 'VF_SERVICE') return [...pre, line(ctx, DTM50.black, 0.15, z), ticks(1.5)];
   if (base === 'VF_NON_EXPLOITEE') return [...pre, line(ctx, DTM50.black, 0.3, z, [2.0, 0.5])];
   if (base === 'VF_EN_CONSTR') return [...pre, line(ctx, DTM50.black, 0.3, z, [2.0, 1.0])];
-  if (base === 'TRANSPORT_URBAIN') {
-    return [line(ctx, DTM50.black, 0.75, z), line(ctx, DTM50.paper, 0.45, z + 0.05), ticks(0.75)];
+  // Carline (PO_1992, SO_0202) : tramway, métro, funiculaire, crémaillère. Trait L00008 et
+  // traverses P00044 tous les 3,8 mm, la première à 1,9 mm.
+  if (base === 'TRANSPORT_URBAIN' || base === 'FUNI_CREMAILLERE') {
+    return [...pre, line(ctx, DTM50.black, 0.15, z), ticks(1.5, 'tick', 3.8, 1.9)];
   }
-  if (base === 'FUNI_CREMAILLERE') return [line(ctx, DTM50.blue072, 0.5, z)];
   return null;
 }
 
@@ -1009,8 +1037,9 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   ANTENNE: { picto: 'commTower', maxScale: 150_000 },
   TOUR_HERTZIENNE: { picto: 'commTower', maxScale: 150_000 },
   CHATEAU_EAU_PONC: { picto: 'waterTower', maxScale: 110_000 },
-  CHEMINEE: { picto: 'obstruction', maxScale: 150_000 },
-  TORCHERE: { picto: 'obstruction', maxScale: 150_000 },
+  // Moins de 46 m (PO_1063, PO_0290) ; au-delà, l'obstacle du SIA les remplace.
+  CHEMINEE: { picto: 'smokestack', maxScale: 110_000 },
+  TORCHERE: { picto: 'flarePipe', maxScale: 110_000 },
   CHEVALEMENT: { picto: 'mine', maxScale: 110_000 },
   CITERNE: { picto: 'cistern', maxScale: 60_000 },
   RESERVOIR_EAU_PONC: { picto: 'cistern', maxScale: 60_000 },
@@ -1027,9 +1056,10 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   RESERVOIR_PONC: { picto: 'tank', maxScale: 110_000 },
   TRANSFORMATEUR: { picto: 'substation', maxScale: 60_000 },
   // hydro_ponc
-  SOURCE: { picto: 'spring', maxScale: 60_000 },
-  SOURCE_CAPTEE: { picto: 'spring', maxScale: 60_000 },
-  RESURGENCE: { picto: 'spring', maxScale: 60_000 },
+  // Source : Natural Pool (PO_7077), que le catalogue nomme « natural pools (springs) ».
+  SOURCE: { picto: 'pool', maxScale: 60_000 },
+  SOURCE_CAPTEE: { picto: 'pool', maxScale: 60_000 },
+  RESURGENCE: { picto: 'pool', maxScale: 60_000 },
   POINT_D_EAU: { picto: 'pool', maxScale: 60_000 },
   CASCADE: { picto: 'waterfall', maxScale: 110_000 },
   FONTAINE: { picto: 'fountain', maxScale: 40_000 },
@@ -1346,7 +1376,15 @@ function geometryStyles(
     case 'routier_liaison':
       if (!isLine) return null;
       if (symbo === 'PONT_LIN' || symbo === 'PONT_MOBILE_LIN') return s <= 150_000 ? bridgeStyles(ctx, 0.3) : null;
-      if (symbo === 'PONT_PASSERELLE') return s <= 60_000 ? [line(ctx, DTM50.black, 0.3, Z.bridge)] : null;
+      // Passerelle (PO_7024, SO_0070) : trait L00011, un « V » P00105 ouvert vers l'extérieur à chaque bout.
+      if (symbo === 'PONT_PASSERELLE') {
+        return s <= 60_000
+          ? [
+              line(ctx, DTM50.black, 0.3, Z.bridge),
+              marks(ctx, { kind: 'footbridgeEnds', color: DTM50.black, spacing: 1, length: 0.8, lw: 0.15 }, Z.bridge + 0.1),
+            ]
+          : null;
+      }
       if (symbo.startsWith('BAC') || symbo === 'LIAISON_MARITIME') {
         return s <= 400_000 ? [line(ctx, DTM50.black, 0.2, Z.network, [1.0, 0.5])] : null;
       }
@@ -1422,8 +1460,9 @@ function geometryStyles(
         }
         return out;
       }
-      if (symbo === 'PISTE_DUR') return [area(DTM50.blue072, Z.runway)];
-      if (symbo === 'PISTE_HERBE') return [area(DTM50.blue072_42, Z.runway)];
+      // Pistes en dur ou en herbe : même aplat A00002 (PO_0054, PO_0055). La trame à 42 % est
+      // celle d'une piste hors service.
+      if (symbo === 'PISTE_DUR' || symbo === 'PISTE_HERBE') return [area(DTM50.blue072, Z.runway)];
       // Pêcherie en surface : contour L00013 et écriture, comme la pêcherie linéaire (PO_1686).
       if (symbo === 'PECHERIE_SURF') {
         return s <= 60_000
@@ -1506,7 +1545,10 @@ function geometryStyles(
             : null;
         case 'CABLE':
         case 'REMONTEE_MEC':
-          return s <= 150_000 ? [line(ctx, DTM50.blue072, 0.73, Z.network + 0.5)] : null;
+          // Cableway de moins de 46 m (PO_0908, SO_0189) : tireté L00032, nature écrite le long du
+          // trait (voir `cableLabel`). Le trait bleu L00006 est réservé aux obstacles (46 m et plus),
+          // et le Plan IGN ne donne pas la hauteur du câble.
+          return s <= 150_000 ? [line(ctx, DTM50.black, 0.2, Z.network + 0.5, [2.0, 0.5])] : null;
         case 'HYDROCARBURES':
         case 'CONDUITE_MATIERES_P':
           return s <= 150_000
@@ -1597,8 +1639,7 @@ function geometryStyles(
                 marks(ctx, { kind: 'cross', color: DTM50.black, spacing: 4.0, offset: 3.5, length: 1.0, lw: 0.15 }, Z.network),
               ]
             : null;
-        case 'LAYON':
-          return s <= 60_000 ? [line(ctx, DTM50.brown, 0.15, Z.network)] : null;
+        // LAYON : Cleared Way (EC040), que le catalogue ne représente pas (« NO SYMBOL »).
         default:
           return null;
       }
@@ -1642,7 +1683,7 @@ interface LabelDef {
   /** Halo plus large (cotes de courbes : masque de 0,5 mm). */
   wideHalo?: boolean;
   /** Cartouche de numéro de route. */
-  marker?: 'motorway' | 'national' | 'local';
+  marker?: RouteMarkerKind;
   /** Priorité au dégroupage (zIndex du style), voir `LABEL_Z`. */
   z?: number;
 }
@@ -1803,8 +1844,9 @@ defOcs(['TYPO_B_7', 'TYPO_B_8', 'TYPO_B_9'], { size: 7, color: DTM50.black, uppe
 defOcs(['TYPO_B_10', 'TYPO_B_11'], { size: 6, color: DTM50.black, upper: true, weight: 300, maxScale: 40_000 });
 
 const ROUTE_NUMBER: Record<string, LabelDef> = {
-  Autoroute: { size: 6.5, color: DTM50.black, weight: 700, maxScale: 2_000_000, marker: 'motorway' },
-  Nationale: { size: 6.5, color: DTM50.black, weight: 700, maxScale: 1_000_000, marker: 'national' },
+  // Texte 1 de l'annexe D (6 pt) pour les trois cartouches (PO_1641 à PO_1643).
+  Autoroute: { size: 6, color: DTM50.black, maxScale: 2_000_000, marker: 'motorway' },
+  Nationale: { size: 6, color: DTM50.black, maxScale: 1_000_000, marker: 'national' },
   Départementale: { size: 6, color: DTM50.black, maxScale: 150_000, marker: 'local' },
 };
 
@@ -1918,6 +1960,25 @@ function isUsefulSiteName(typo: string, symbo: string, text: string): boolean {
   return USEFUL_SITE_NAME.test(text);
 }
 
+let measureContext: CanvasRenderingContext2D | null | undefined;
+
+/** Largeur (mm papier) d'un numéro de route au corps `size` (pt). */
+function markerTextWidthMm(text: string, size: number): number {
+  if (measureContext === undefined) {
+    measureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  }
+  const em = (size * 25.4) / 72;
+  if (!measureContext?.measureText) return text.length * em * 0.5;
+  measureContext.font = `400 100px ${FONT_FAMILY}`;
+  return (measureContext.measureText(text).width / 100) * em;
+}
+
+/**
+ * Col : les tuiles du 1:50 000 classent les noms de relief par taille (`TYPO_G_*`), sans dire ce
+ * qu'ils désignent ; seules celles des petites échelles ont un type `ORO_COL_*`. Le nom tranche.
+ */
+const PASS_NAME = /^cols?\s/i;
+
 /** Style d'écriture d'un objet toponymique (ou `null`). */
 function labelStyle(
   ctx: Ctx,
@@ -1960,19 +2021,14 @@ function labelStyle(
   const halo = new Stroke({ color: DTM50.paper, width: mm(def.wideHalo ? 1.0 : 0.4) * ctx.k });
   const rotation = Number(feature.get('rotation'));
   if (def.marker) {
+    // P00158, P00268 ou P00160, élargi au besoin du numéro (LPO_011), qu'il porte en son centre.
+    const font = fontFor(def, ctx);
+    const { canvas, anchor } = getRouteMarker(def.marker, markerTextWidthMm(text, def.size), ctx.pr, ctx.k);
     return new Style({
       zIndex: LABEL_Z.routeMarker,
       geometry,
-      text: new Text({
-        text,
-        font: fontFor(def, ctx),
-        fill: new Fill({ color: DTM50.black }),
-        backgroundFill: new Fill({ color: def.marker === 'local' ? DTM50.paper : DTM50.paper }),
-        backgroundStroke: new Stroke({ color: DTM50.black, width: mm(def.marker === 'local' ? 0.12 : 0.2) * ctx.k }),
-        padding: [0, 2, 0, 2].map((v) => v * ctx.k),
-        placement: 'point',
-        overflow: true,
-      }),
+      image: new Icon({ img: canvas, scale: 1 / ctx.pr, anchor }),
+      text: new Text({ text, font, fill: new Fill({ color: DTM50.black }), placement: 'point', overflow: true }),
     });
   }
   // Position calculée au chargement de la tuile (voir `labels.ts`) : nom d'un lieu habité en
@@ -1996,7 +2052,7 @@ function labelStyle(
   // Col (PO_1751) : symbole P00029 sur le point, nom à droite (LPO_036). Les tuiles ne donnent
   // pas l'axe de la route : le symbole reste droit, ouvertures vers le haut et le bas.
   let image: Icon | undefined;
-  if (layer === 'toponyme_oro_ponc' && typo.startsWith('ORO_COL') && ctx.s <= 110_000) {
+  if (layer === 'toponyme_oro_ponc' && (typo.startsWith('ORO_COL') || PASS_NAME.test(text)) && ctx.s <= 110_000) {
     const { canvas, anchor } = getPicto('pass', ctx.pr, ctx.k);
     image = new Icon({ img: canvas, scale: 1 / ctx.pr, anchor });
     textAlign = 'left';
@@ -2037,6 +2093,33 @@ function labelStyle(
 
 /** Écart entre un nom et l'objet (zone bâtie, bâtiments, plan d'eau) qu'il désigne (mm papier). */
 const LABEL_GAP_MM = 0.5;
+
+/** Nature écrite le long d'un câble (LO_0111 « Cableway »). */
+const CABLE_LABELS: Record<string, string> = { CABLE: 'câble', REMONTEE_MEC: 'remontée mécanique' };
+
+/** Écriture d'un câble : 6 pt noir, à 0,5 mm au-dessus du trait et parallèle à lui (LPO_007, LPO_039). */
+function cableLabel(ctx: Ctx, symbo: string, feature: FeatureLike, placeLinear: LinearPlacer): Style | null {
+  if (ctx.s > 60_000) return null;
+  const text = CABLE_LABELS[symbo];
+  const fontPx = pt(6) * ctx.k;
+  const geometry = placeLinear(text, feature, 'cable', text.length * fontPx * 0.45);
+  if (!geometry) return null;
+  return new Style({
+    zIndex: LABEL_Z.other,
+    geometry,
+    text: new Text({
+      text,
+      font: `400 ${fontPx.toFixed(2)}px ${FONT_FAMILY}`,
+      fill: new Fill({ color: DTM50.black }),
+      stroke: new Stroke({ color: DTM50.paper, width: mm(0.4) * ctx.k }),
+      placement: 'line',
+      textBaseline: 'bottom',
+      offsetY: -mm(LABEL_GAP_MM) * ctx.k,
+      overflow: false,
+      maxAngle: Math.PI / 6,
+    }),
+  });
+}
 
 /** Courbe maîtresse : symbole IGN, ou altitude multiple de 50 m (équidistance de 10 m). */
 function isIndexContour(symbo: string, feature: FeatureLike): boolean {
@@ -2213,7 +2296,13 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
       ends = simplifiedEnds;
     }
     const spacingMm =
-      kind === 'marker' ? ROUTE_MARKER_SPACING_MM : kind === 'contour' ? CONTOUR_LABEL_SPACING_MM : LINEAR_NAME_SPACING_MM;
+      kind === 'marker'
+        ? ROUTE_MARKER_SPACING_MM
+        : kind === 'contour'
+          ? CONTOUR_LABEL_SPACING_MM
+          : kind === 'cable'
+            ? CABLE_LABEL_SPACING_MM
+            : LINEAR_NAME_SPACING_MM;
     const min = mm(spacingMm) * currentK * currentResolution;
     const need = textWidthPx * currentResolution;
     // Morceaux du plus long au plus court : l'écriture va d'abord sur le plus long. Sur chaque
@@ -2304,6 +2393,11 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     if (layer === 'oro_courbe' && !linework && isIndexContour(symbo, feature)) {
       const label = contourLabel(ctx, feature, placeLinear);
       if (role === 'mainSymbols') return label ? [label] : undefined;
+      const lines = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role) ?? [];
+      return label ? [...lines, label] : lines;
+    }
+    if (layer === 'bati_lin' && symbo in CABLE_LABELS && !linework) {
+      const label = cableLabel(ctx, symbo, feature, placeLinear);
       const lines = keepForRole(geometryStyles(ctx, layer, symbo, nature, geomType), role) ?? [];
       return label ? [...lines, label] : lines;
     }

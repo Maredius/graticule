@@ -13,7 +13,7 @@ import { fromLonLat, toLonLat } from 'ol/proj.js';
 
 import type { PrintLayoutConfig } from '../types.ts';
 import { DTM50, PX_PER_MM } from '../map/dtm50/palette.ts';
-import { PICTOS, type PictoName, type PatternName, getPattern, getPicto } from '../map/dtm50/pictos.ts';
+import { PICTOS, type PictoName, type PatternName, type RouteMarkerKind, getPattern, getPicto, getRouteMarker, routeMarkerShape } from '../map/dtm50/pictos.ts';
 import { DTM_FORMAT_SCALE, formatScaleDenominator } from './paper-math.ts';
 import type { DtmSheet } from './sheet-index.ts';
 import type { MarginData } from './margin-data.ts';
@@ -162,7 +162,8 @@ function wrapText(
 ): string[] {
   const lines: string[] = [];
   for (const para of s.split(/\r?\n/)) {
-    const words = para.split(/\s+/).filter(Boolean);
+    // L'espace insécable ne coupe pas la ligne.
+    const words = para.split(/[^\S\u00a0]+/).filter(Boolean);
     if (words.length === 0) {
       lines.push('');
       continue;
@@ -1140,8 +1141,8 @@ function makeLegendBlock(
       p.text(x, cy, tr(ctx, 'LEGEND', 'LÉGENDE'), S(9), { bold: true, base: 'top' });
       const legTr = trSub(ctx, 'LÉGENDE');
       // Titre traduit : à côté, ou au-dessus de la colonne du français (légende sur une ligne)
-      const legColW = tall ? (w - 4 * fs * (tall.cols - 1)) / tall.cols : w;
-      const legTrX = tall && legColW >= 50 * fs ? x + (legColW - 12 * fs - 1.5 * fs) * 0.5 : x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs;
+      const legColW = tall ? (w - 3 * fs * (tall.cols - 1)) / tall.cols : w;
+      const legTrX = tall && legColW >= 50 * fs ? x + (legColW - 12 * fs - 1.2 * fs) * 0.5 : x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs;
       if (legTr) p.text(legTrX, cy, legTr, S(9), { medium: true, base: 'top', ...trIt(ctx) });
       cy += S(9) * PT_TO_MM * fs + 1.4 * fs;
 
@@ -1248,10 +1249,19 @@ function legendPictos(...names: PictoName[]): LegendItem['draw'] {
   return draw;
 }
 
-/** Case remplie d'une trame et d'un motif de l'annexe I (forêts, cultures…). */
-function legendPattern(pattern: PatternName | null, tint: string | null, outline?: { color: string; lw: number }): LegendItem['draw'] {
+/**
+ * Case remplie d'une trame et d'un motif de l'annexe I (forêts, cultures…). Les arbres des
+ * forêts, espacés de plusieurs mm, tomberaient hors d'une petite case : `centers` donne les
+ * points du motif (mm depuis son origine) à centrer, chacun dans une part égale de la case.
+ */
+function legendPattern(
+  pattern: PatternName | null,
+  tint: string | null,
+  outline?: { color: string; lw: number; dash?: number[] },
+  centers: MmPt[] = [],
+): LegendItem['draw'] {
   return (p, x, y, w, h) => {
-    const key = `pattern:${pattern}:${tint}:${w.toFixed(2)}x${h.toFixed(2)}`;
+    const key = `pattern:${pattern}:${tint}:${centers.join('/')}:${w.toFixed(2)}x${h.toFixed(2)}`;
     // Tuiles des motifs pas encore chargées : trame seule, sans mise en cache
     const ready = !pattern || typeof getPattern(pattern, LEGEND_PX_PER_MM / PX_PER_MM, 1) !== 'string';
     p.image(x, y, w, h, ready ? key : `${key}:pending`, () => {
@@ -1266,11 +1276,32 @@ function legendPattern(pattern: PatternName | null, tint: string | null, outline
       }
       if (pattern) {
         g.fillStyle = getPattern(pattern, LEGEND_PX_PER_MM / PX_PER_MM, 1);
-        g.fillRect(0, 0, c.width, c.height);
+        const parts: (MmPt | null)[] = centers.length ? centers : [null];
+        const pw = c.width / parts.length;
+        parts.forEach((center, i) => {
+          g.save();
+          g.beginPath();
+          g.rect(i * pw, 0, pw, c.height);
+          g.clip();
+          const dx = center ? Math.round((i + 0.5) * pw - center[0] * LEGEND_PX_PER_MM) : 0;
+          const dy = center ? Math.round(c.height / 2 - center[1] * LEGEND_PX_PER_MM) : 0;
+          g.translate(dx, dy);
+          g.fillRect(i * pw - dx, -dy, pw, c.height);
+          g.restore();
+        });
       }
       return c;
     });
-    if (outline) p.rect(x, y, w, h, { stroke: outline.color, lw: outline.lw / p.fs });
+    if (outline) {
+      p.prims.push({
+        k: 'path',
+        pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+        closed: true,
+        stroke: outline.color,
+        lw: outline.lw,
+        dash: outline.dash,
+      });
+    }
   };
 }
 
@@ -1286,17 +1317,42 @@ function legendSplit(...draws: LegendItem['draw'][]): LegendItem['draw'] {
   return draw;
 }
 
-/** Cartouche de numéro de route, comme sur la carte. */
-function legendMarker(text: string, national: boolean): LegendItem['draw'] {
-  return (p, x, y, w, h) => {
-    const pt = national ? 6.5 : 6;
-    const tw = p.w(text, pt, { bold: national }) + 1.2 * p.fs;
-    const th = pt * PT_TO_MM * p.fs + 0.8 * p.fs;
-    const bx = x + (w - tw) / 2;
-    const by = y + (h - th) / 2;
-    p.rect(bx, by, tw, th, { stroke: DTM50.black, fill: DTM50.paper, lw: national ? 0.2 : 0.12 });
-    p.text(bx + tw / 2, by + th / 2, text, pt, { align: 'center', base: 'middle', bold: national });
+/** Cartouches de numéro de route, comme sur la carte (P00158, P00268, P00160). */
+function legendMarkers(...items: [RouteMarkerKind, string][]): LegendItem['draw'] {
+  const pt = 6;
+  const shapeOf = (kind: RouteMarkerKind, text: string) => routeMarkerShape(kind, measureTextMm(text, pt));
+  const draw: LegendDraw = (p, x, y, w, h) => {
+    const gap = 0.8 * p.fs;
+    const shapes = items.map(([kind, text]) => shapeOf(kind, text));
+    let cx = x + (w - shapes.reduce((a, d) => a + d.w * p.fs, 0) - gap * (items.length - 1)) / 2;
+    items.forEach(([kind, text], i) => {
+      const [sw, sh] = [shapes[i].w * p.fs, shapes[i].h * p.fs];
+      p.image(cx, y + (h - sh) / 2, sw, sh, `route:${kind}:${shapes[i].w}`, () => getRouteMarker(kind, measureTextMm(text, pt), LEGEND_PX_PER_MM / PX_PER_MM, 1).canvas);
+      p.text(cx + sw / 2, y + h / 2, text, pt, { align: 'center', base: 'middle' });
+      cx += sw + gap;
+    });
   };
+  draw.natH = Math.max(...items.map(([kind, text]) => shapeOf(kind, text).h));
+  return draw;
+}
+
+/**
+ * Tireté coté (AC § 3.5.1) : longueur au sol de `lengthMm` de symbole (tiret et intervalle), en
+ * 3 pt gras entre deux repères au-dessus du trait, à l'échelle de la feuille.
+ */
+function legendMeasured(symbol: LegendDraw, lengthMm: number, symbolHalfMm: number): LegendItem['draw'] {
+  const draw: LegendDraw = (p, x, y, w, h, ctx) => {
+    // Le trait descend dans la case pour laisser la cote au-dessus.
+    const cy = y + h / 2 + 0.75 * p.fs;
+    symbol(p, x, cy - h / 2, w, h, ctx);
+    const bottom = cy - (symbolHalfMm + 0.15) * p.fs;
+    const top = bottom - 1.1 * p.fs;
+    for (const tx of [x, x + lengthMm]) p.line([[tx, top], [tx, bottom]], 0.1);
+    const metres = Math.round((lengthMm * ctx.config.scaleDenominator) / 1000);
+    p.text(x + lengthMm / 2, (top + bottom) / 2, `${metres} m`, 3, { align: 'center', base: 'middle', bold: true });
+  };
+  draw.natH = 2.6;
+  return draw;
 }
 
 /**
@@ -1324,45 +1380,115 @@ function legendSpots(): LegendItem['draw'] {
   };
 }
 
-/**
- * Pont routier (catalogue : tablier bordé de noir, traits d'extrémité obliques) sur une
- * route d'une voie, au milieu de la case.
- */
-function legendBridge(): LegendItem['draw'] {
+/** Voie ferrée : trait de `lw` mm et traverses. */
+function legendRail(o: { lw?: number; spacing?: number; len?: number; double?: boolean; kind?: 'tick' | 'elec' | 'altSide' }): LegendItem['draw'] {
   return (p, x, y, w, h) => {
     const cy = y + h / 2;
-    const bx0 = x + w * 0.3;
-    const bx1 = x + w * 0.7;
-    legendLine(p, x + w * 0.15, y, w * 0.7, h, 0.2, DTM50.cyan);
-    p.prims.push({ k: 'path', pts: [[x, cy], [x + w, cy]], stroke: DTM50.black, lw: 0.5 });
-    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.black, lw: 1.3 });
-    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.paper, lw: 0.7 });
-    p.prims.push({ k: 'path', pts: [[x, cy], [x + w, cy]], stroke: DTM50.brown, lw: 0.3 });
-    const half = 0.65;
+    const len = o.len ?? 1.5;
+    const spacing = o.spacing ?? w / 2;
+    legendLine(p, x, y, w, h, o.lw ?? 0.3, DTM50.black);
+    const stroke = (pts: MmPt[]) => p.prims.push({ k: 'path', pts, stroke: DTM50.black, lw: 0.15 });
+    let i = 0;
+    for (let t = spacing / 2; t < w; t += spacing, i++) {
+      const tx = x + t;
+      if (o.kind === 'elec' && i % 2 === 0) {
+        // P00280 : traverse surmontée d'un retour de 0,7 mm.
+        stroke([[tx, cy + len / 2], [tx, cy - len / 2], [tx + 0.7, cy - len / 2]]);
+        continue;
+      }
+      for (const dx of o.double ? [-0.325, 0.325] : [0]) {
+        if (o.kind === 'altSide') stroke([[tx + dx, cy], [tx + dx, cy + (i % 2 ? len : -len)]]);
+        else stroke([[tx + dx, cy - len / 2], [tx + dx, cy + len / 2]]);
+      }
+    }
+  };
+}
+
+/** Route d'une voie ou voie ferrée unique, au milieu de la case, sur toute sa largeur. */
+function legendWay(p: Painter, x0: number, x1: number, cy: number, way: 'road' | 'rail'): void {
+  const at = (lw: number, color: string) => p.prims.push({ k: 'path', pts: [[x0, cy], [x1, cy]], stroke: color, lw });
+  if (way === 'road') {
+    at(0.5, DTM50.black);
+    at(0.3, DTM50.brown);
+  } else {
+    at(0.3, DTM50.black);
+  }
+}
+
+/** Pont (PO_2376) : tablier bordé de noir, quatre traits d'extrémité de 0,75 mm à 45°. */
+function legendBridge(way: 'road' | 'rail'): LegendItem['draw'] {
+  return (p, x, y, w, h) => {
+    const cy = y + h / 2;
+    const bx0 = x + w * 0.25;
+    const bx1 = x + w * 0.75;
+    const inner = way === 'road' ? 0.5 : 1.0;
+    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.black, lw: inner + 1.0 });
+    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.paper, lw: inner + 0.4 });
+    legendWay(p, x, x + w, cy, way);
+    const half = (inner + 0.7) / 2;
+    const d = 0.75 * Math.SQRT1_2;
     for (const [ex, dir] of [[bx0, -1], [bx1, 1]] as const) {
       for (const side of [-1, 1]) {
-        p.prims.push({
-          k: 'path',
-          pts: [[ex, cy + side * half], [ex + dir * 0.55, cy + side * (half + 0.55)]],
-          stroke: DTM50.black,
-          lw: 0.15,
-        });
+        p.prims.push({ k: 'path', pts: [[ex, cy + side * half], [ex + dir * d, cy + side * (half + d)]], stroke: DTM50.black, lw: 0.15 });
       }
+    }
+  };
+}
+
+/** Passerelle (PO_7024) : trait de 0,3 mm, un « V » P00105 ouvert vers l'extérieur à chaque bout. */
+function legendFootbridge(): LegendItem['draw'] {
+  return (p, x, y, w, h) => {
+    const cy = y + h / 2;
+    const half = Math.min(1, w / 2 - 0.6);
+    const d = 0.8 * Math.SQRT1_2;
+    const cx = x + w / 2;
+    p.prims.push({ k: 'path', pts: [[cx - half, cy], [cx + half, cy]], stroke: DTM50.black, lw: 0.3 });
+    for (const dir of [-1, 1]) {
+      const ex = cx + dir * half;
+      p.prims.push({ k: 'path', pts: [[ex + dir * d, cy - d], [ex, cy], [ex + dir * d, cy + d]], stroke: DTM50.black, lw: 0.15 });
+    }
+  };
+}
+
+/** Tunnel : tireté comme sur la carte, têtes P00073 (PO_2419) et voie à l'air libre de part et d'autre. */
+function legendTunnel(way: 'road' | 'rail'): LegendItem['draw'] {
+  return (p, x, y, w, h) => {
+    const cy = y + h / 2;
+    const bx0 = x + w * 0.25;
+    const bx1 = x + w * 0.75;
+    legendWay(p, x, bx0, cy, way);
+    legendWay(p, bx1, x + w, cy, way);
+    p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.black, lw: way === 'road' ? 0.5 : 0.2, dash: [1.0, 0.5] });
+    if (way === 'road') p.prims.push({ k: 'path', pts: [[bx0, cy], [bx1, cy]], stroke: DTM50.paper, lw: 0.3 });
+    const hw = 0.8;
+    const d = 0.5 * Math.SQRT1_2;
+    for (const [ex, dir] of [[bx0, -1], [bx1, 1]] as const) {
+      p.prims.push({
+        k: 'path',
+        pts: [[ex + dir * d, cy - hw - d], [ex, cy - hw], [ex, cy + hw], [ex + dir * d, cy + hw + d]],
+        stroke: DTM50.black,
+        lw: 0.2,
+      });
     }
   };
 }
 
 /** Obstacle vertical écrit comme sur la carte : altitude du sommet, hauteur entre parenthèses. */
 function legendObstacleValues(): LegendItem['draw'] {
-  return (p, x, y, w, h, ctx) => {
+  const draw: LegendDraw = (p, x, y, w, h, ctx) => {
     const pw = PICTOS.obstruction.w * p.fs;
-    const txt = '430 (70)';
-    const tw = p.w(txt, 6);
+    const top = '430';
+    const height = ' (70)';
+    const topW = p.w(top, 6, { bold: true });
+    const tw = topW + p.w(height, 6);
     const gap = 0.8 * p.fs;
     const x0 = x + (w - pw - gap - tw) / 2;
     legendPictos('obstruction')(p, x0, y, pw, h, ctx);
-    p.text(x0 + pw + gap, y + h / 2, txt, 6, { base: 'middle', color: DTM50.blue072 });
+    p.text(x0 + pw + gap, y + h / 2, top, 6, { base: 'middle', bold: true, color: DTM50.blue072 });
+    p.text(x0 + pw + gap + topW, y + h / 2, height, 6, { base: 'middle', color: DTM50.blue072 });
   };
+  draw.natH = PICTOS.obstruction.h;
+  return draw;
 }
 
 const DTM50_LEGEND: LegendSection[] = [
@@ -1370,7 +1496,12 @@ const DTM50_LEGEND: LegendSection[] = [
     en: 'POPULATED PLACES',
     fr: 'LIEUX HABITÉS',
     items: [
-      { label: 'Zone bâtie', en: 'Built-up area', draw: legendArea(DTM50.brown21, { color: DTM50.black, lw: 0.1 }) },
+      {
+        // A00121 : le Plan IGN ne donne pas la densité des zones bâties.
+        label: 'Zone bâtie : dispersée ou moyenne',
+        en: 'Built-up areas: Sparse or moderate',
+        draw: legendArea(DTM50.brown21, { color: DTM50.black, lw: 0.1 }),
+      },
       {
         label: 'Bâtiments',
         en: 'Buildings',
@@ -1385,35 +1516,73 @@ const DTM50_LEGEND: LegendSection[] = [
     en: 'ROADS',
     fr: 'ROUTES',
     items: [
-      { label: 'Autoroute, route à chaussées séparées', en: 'Divided highway', draw: legendRoad(1.1, 0.8, DTM50.brown, 'center') },
-      { label: 'Quatre voies et plus', en: 'Four or more lanes wide', draw: legendRoad(0.9, 0.6, DTM50.brown) },
-      { label: 'Deux ou trois voies', en: 'Two or three lanes wide', draw: legendRoad(0.7, 0.5, DTM50.brown) },
-      { label: 'Une voie', en: 'One lane wide', draw: legendRoad(0.5, 0.3, DTM50.brown) },
-      { label: 'Route non revêtue', en: 'All-weather, loose surface', maxScale: 150_000, draw: legendRoad(0.5, 0.3, DTM50.paper, 'loose') },
-      { label: 'Rue', en: 'Street', maxScale: 150_000, draw: legendRoad(0.45, 0.27, DTM50.paper) },
+      {
+        label: 'Autoroute, chaussées séparées',
+        en: 'Divided highway: Narrow separation',
+        draw: legendRoad(1.1, 0.8, DTM50.brown, 'center'),
+      },
+      {
+        label: 'Quatre voies et plus',
+        en: 'Four or more lanes wide',
+        draw: legendRoad(0.9, 0.6, DTM50.brown),
+      },
+      {
+        label: 'Deux ou trois voies',
+        en: 'Two or three lanes wide',
+        draw: legendRoad(0.7, 0.5, DTM50.brown),
+      },
+      {
+        label: 'Une voie',
+        en: 'One lane wide',
+        draw: legendRoad(0.5, 0.3, DTM50.brown),
+      },
+      {
+        label: 'Route non revêtue',
+        en: 'All-weather, loose surface',
+        maxScale: 150_000,
+        draw: legendMeasured(legendRoad(0.5, 0.3, DTM50.paper, 'loose'), 5, 0.25),
+      },
+      {
+        label: 'Route de beau temps ; rue',
+        en: 'Fair-weather road/Street',
+        maxScale: 150_000,
+        draw: legendRoad(0.45, 0.27, DTM50.paper),
+      },
+      {
+        label: 'Route en construction',
+        en: 'Not intact (construction)',
+        maxScale: 400_000,
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.5, DTM50.black, [2.0, 1.0]);
+          legendLine(p, x, y, w, h, 0.3, DTM50.paper);
+        },
+      },
       {
         label: 'Chemin ; sentier',
         en: 'Cart track; Trail',
         maxScale: 110_000,
         draw: legendSplit(
-          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.25, DTM50.black, [3.5, 0.5]),
-          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [1.5, 0.5]),
+          legendMeasured((p, x, y, w, h) => legendLine(p, x, y, w, h, 0.25, DTM50.black, [3.5, 0.5]), 4, 0.125),
+          legendMeasured((p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [1.5, 0.5]), 4, 0.1),
         ),
       },
-      { label: 'Pont', en: 'Bridge: Road', maxScale: 150_000, draw: legendBridge() },
       {
-        label: 'Tunnel ; bac',
-        en: 'Tunnel; Ferry',
-        maxScale: 150_000,
-        draw: legendSplit(
-          (p, x, y, w, h) => {
-            legendLine(p, x, y, w, h, 0.5, DTM50.black, [1.0, 0.5]);
-            legendLine(p, x, y, w, h, 0.3, DTM50.paper);
-          },
-          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [1.0, 0.5]),
-        ),
+        label: 'Numéros : nationale ; autoroute',
+        en: 'Route markers: National; National motorway',
+        draw: legendMarkers(['national', 'N7'], ['motorway', 'A71']),
       },
-      { label: 'Numéros : nationale ; départementale', en: 'Route markers: National; Local', draw: legendSplit(legendMarker('N7', true), legendMarker('D21', false)) },
+      {
+        label: 'Numéro : départementale',
+        en: 'Route marker: Local',
+        maxScale: 150_000,
+        draw: legendMarkers(['local', 'D21'], ['local', 'D943']),
+      },
+      {
+        label: 'Bac',
+        en: 'Ferry',
+        maxScale: 400_000,
+        draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [1.0, 0.5]),
+      },
     ],
   },
   {
@@ -1421,17 +1590,43 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'VOIES FERRÉES',
     items: [
       {
-        label: 'Voie unique ; voies multiples',
-        en: 'Single track; Multi-track',
+        label: 'Voie normale : unique ; multiple',
+        en: 'Standard gauge >= 1.44m: Single; Multi-track',
         draw: legendSplit(
-          (p, x, y, w, h) => {
-            legendLine(p, x, y, w, h, 0.3, DTM50.black);
-            legendTicks(p, x, y, w, h, { spacing: w / 2, len: 1.5, lw: 0.15, color: DTM50.black });
-          },
-          (p, x, y, w, h) => {
-            legendLine(p, x, y, w, h, 0.3, DTM50.black);
-            legendTicks(p, x, y, w, h, { spacing: w / 2, len: 1.5, lw: 0.15, color: DTM50.black, double: true });
-          },
+          legendRail({}),
+          legendRail({ double: true }),
+        ),
+      },
+      {
+        // P00277 de 0,75 mm, d’un côté puis de l’autre.
+        label: 'Voie étroite',
+        en: 'Narrow < 1.44m',
+        draw: legendRail({ kind: 'altSide', len: 0.75, spacing: 3 }),
+      },
+      {
+        label: 'Voie électrifiée : unique ; multiple',
+        en: 'Electrified: Single; Multi-track',
+        draw: legendSplit(
+          legendRail({ kind: 'elec' }),
+          legendRail({ kind: 'elec', double: true }),
+        ),
+      },
+      {
+        // PO_1992 (P00044 tous les 3,8 mm) ; voie de service.
+        label: 'Tramway ; voie de service',
+        en: 'Carline; Sidetrack',
+        maxScale: 110_000,
+        draw: legendSplit(
+          legendRail({ lw: 0.15, spacing: 3.8 }),
+          legendRail({ lw: 0.15, spacing: 5.5 }),
+        ),
+      },
+      {
+        label: 'Non exploitée ; en construction',
+        en: 'Not in use; Under construction',
+        draw: legendSplit(
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.3, DTM50.black, [2.0, 0.5]),
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.3, DTM50.black, [2.0, 1.0]),
         ),
       },
       {
@@ -1478,7 +1673,7 @@ const DTM50_LEGEND: LegendSection[] = [
       {
         // PO_1611 : tirets de 3 mm, point de 0,25 mm dans chaque intervalle, bande noire à 42 %.
         label: 'Terrain militaire, champ de tir',
-        en: 'Military area; Firing range',
+        en: 'Military installation',
         draw: (p, x, y, w, h) => {
           legendLine(p, x, y, w, h, 1.0, DTM50.black42);
           legendLine(p, x, y, w, h, 0.15, DTM50.black, [3.0, 2.0]);
@@ -1502,53 +1697,102 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'ÉLÉMENTS CULTURELS',
     items: [
       {
-        // P00075, P00076, P00077 (lieux de culte en point) ; P00253 (cimetière, PO_0209).
-        label: 'Église, mosquée, synagogue ; cimetière',
-        en: 'Church, Mosque, Synagogue; Cemetery',
+        // P00075, P00076, P00077.
+        label: 'Édifice : chrétien ; musulman ; israélite',
+        en: 'Building: Christian; Islam; Judaism',
         maxScale: 75_000,
-        draw: legendPictos('church', 'mosque', 'synagogue', 'cemeteryCross'),
+        draw: legendPictos('church', 'mosque', 'synagogue'),
       },
-      { label: 'Tour ; château d’eau ; antenne', en: 'Tower; Water tower; Communication', draw: legendPictos('tower', 'waterTower', 'commTower') },
-      { label: 'Moulin ; éolienne', en: 'Windmill; Wind turbine', draw: legendPictos('windmill', 'windTurbine') },
-      { label: 'Poste électrique ; réservoir', en: 'Power substation; Storage tank', draw: legendPictos('substation', 'tank') },
-      { label: 'Monument ; abri', en: 'Monument; Hut', draw: legendPictos('monument', 'hut') },
       {
-        // P00271 (tombeau, AL036) ; contour L00009 (amphithéâtre, AK164).
-        label: 'Tombeau ; amphithéâtre',
-        en: 'Tomb; Amphitheatre',
-        draw: legendSplit(legendPictos('tomb'), legendArea(DTM50.paper, { color: DTM50.black, lw: 0.2 })),
+        label: 'Hôpital ; station-service',
+        en: 'Building: Hospital; Motor vehicle',
+        maxScale: 110_000,
+        draw: legendPictos('hospital', 'fuelStation'),
       },
-      { label: 'Carrière, mine', en: 'Extraction mine', draw: legendPictos('mine') },
       {
-        // SO_0022 (L00210) : emprise des installations (usines, administrations, gendarmeries…).
-        label: 'Installation (école, centrale, dépôt…) ; station de pompage',
-        en: 'Facility (school, power plant, storage depot…); Pumping station',
+        // P00010 (objet localisé, PO_0112) ; P00006.
+        label: 'Tour de contrôle, silo ; station de pompage',
+        en: 'Control tower, Silo; Pumping station',
         maxScale: 60_000,
-        draw: legendSplit(legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }), legendPictos('building08')),
+        draw: legendPictos('located', 'building08'),
       },
       {
-        // P00010 (objet localisé : tour de contrôle, silo PO_0112) ; P00165 (station-service, AQ170).
-        label: 'Tour de contrôle, silo ; station-service',
-        en: 'Control tower, Silo; Motor vehicle station',
-        maxScale: 60_000,
-        draw: legendPictos('located', 'fuelStation'),
+        label: 'Bâtiment fortifié ; monument ; abri',
+        en: 'Fortified building; Monument; Hut',
+        maxScale: 110_000,
+        draw: legendPictos('fortified', 'monument', 'hut'),
       },
       {
-        label: 'Ruines',
-        en: 'Ruins',
+        label: 'Ruines ; amphithéâtre',
+        en: 'Ruins; Amphitheatre',
+        maxScale: 110_000,
+        draw: legendSplit(
+          legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }),
+          legendArea(DTM50.paper, { color: DTM50.black, lw: 0.2 }),
+        ),
+      },
+      {
+        // SO_0022 (L00210) : emprise, avec sa nature écrite sur la carte.
+        label: 'Installation (école…)',
+        en: 'Facility (school, plant…)',
         maxScale: 60_000,
-        draw: (p, x, y, w, h) => {
-          const bw = 3 * p.fs;
-          const bh = 2 * p.fs;
-          p.poly(
-            [[x + (w - bw) / 2, y + (h - bh) / 2], [x + (w + bw) / 2, y + (h - bh) / 2], [x + (w + bw) / 2, y + (h + bh) / 2], [x + (w - bw) / 2, y + (h + bh) / 2]],
-            { stroke: DTM50.black, lw: 0.1, dash: [1.0, 0.5] },
-          );
-        },
+        draw: legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }),
+      },
+      {
+        label: 'Serre',
+        en: 'Greenhouse: Surface',
+        maxScale: 150_000,
+        draw: legendPattern('greenhouse', DTM50.green42, { color: DTM50.black, lw: 0.1 }),
+      },
+      {
+        label: 'Cimetière : chrétien ; musulman ; israélite',
+        en: 'Cemetery: Christian; Islam; Judaism',
+        maxScale: 75_000,
+        draw: legendPictos('cemeteryCross', 'cemeteryCrescent', 'cemeteryT'),
+      },
+      {
+        label: 'Tombeau ; camping',
+        en: 'Tomb; Campsite',
+        maxScale: 60_000,
+        draw: legendPictos('tomb', 'tent'),
+      },
+      {
+        label: 'Tour : antenne ; autre ; château d’eau',
+        en: 'Tower: Communication; Other; Water',
+        maxScale: 110_000,
+        draw: legendPictos('commTower', 'tower', 'waterTower'),
+      },
+      {
+        label: 'Phare ; moulin ; éolienne',
+        en: 'Lighthouse; Windmill; Wind turbine',
+        draw: legendPictos('lighthouse', 'windmill', 'windTurbine'),
+      },
+      {
+        label: 'Cheminée ; torchère',
+        en: 'Smokestack; Flare pipe',
+        maxScale: 110_000,
+        draw: legendPictos('smokestack', 'flarePipe'),
+      },
+      {
+        label: 'Péage, contrôle ; poste électrique',
+        en: 'Checkpoint; Power substation',
+        maxScale: 150_000,
+        draw: legendPictos('checkpoint', 'substation'),
+      },
+      {
+        label: 'Réservoir ; puits hors eau',
+        en: 'Storage tank; Non-water well',
+        maxScale: 110_000,
+        draw: legendPictos('tank', 'nonWaterWell'),
+      },
+      {
+        label: 'Carrière, mine',
+        en: 'Extraction mine',
+        draw: legendPictos('mine'),
       },
       {
         label: 'Barrage ; écluse',
-        en: 'Dam; Lock',
+        en: 'Dam: Hard; Lock',
         draw: legendSplit(
           (p, x, y, w, h, ctx) => {
             legendArea(DTM50.cyan31)(p, x, y + h * 0.15, w / 2, h * 0.7, ctx);
@@ -1562,8 +1806,32 @@ const DTM50_LEGEND: LegendSection[] = [
         ),
       },
       {
+        label: 'Tunnel : route ; voie ferrée',
+        en: 'Tunnel: Road; Railway',
+        maxScale: 110_000,
+        draw: legendSplit(
+          legendTunnel('road'),
+          legendTunnel('rail'),
+        ),
+      },
+      {
+        label: 'Passerelle',
+        en: 'Bridge: Pedestrian',
+        maxScale: 60_000,
+        draw: legendFootbridge(),
+      },
+      {
+        label: 'Pont : route ; voie ferrée',
+        en: 'Bridge: Road; Railway',
+        maxScale: 150_000,
+        draw: legendSplit(
+          legendBridge('road'),
+          legendBridge('rail'),
+        ),
+      },
+      {
         label: 'Mur ; conduite',
-        en: 'Wall; Pipeline',
+        en: 'Wall; Pipeline: Surface, Not water',
         maxScale: 60_000,
         draw: legendSplit(
           (p, x, y, w, h) => {
@@ -1594,7 +1862,7 @@ const DTM50_LEGEND: LegendSection[] = [
       },
       {
         label: 'Terrain de sport ; parking',
-        en: 'Sports ground; Parking',
+        en: 'Sports ground; Vehicle lot',
         maxScale: 60_000,
         draw: legendSplit(
           (p, x, y, w, h, ctx) => {
@@ -1607,7 +1875,6 @@ const DTM50_LEGEND: LegendSection[] = [
           },
         ),
       },
-      { label: 'Serre', en: 'Greenhouse', maxScale: 150_000, draw: legendPattern('greenhouse', DTM50.green42, { color: DTM50.black, lw: 0.1 }) },
       {
         // Swimming Pool (PO_1177 : L00007, A00007) ; Park (PO_7085 : L00368, A00101).
         label: 'Piscine ; parc',
@@ -1619,11 +1886,32 @@ const DTM50_LEGEND: LegendSection[] = [
         ),
       },
       {
-        // Camp Site (P00005), Fortification (P00108), Racetrack (PO_1167 : L00013).
-        label: 'Camping, fortification ; hippodrome',
-        en: 'Campsite, Fortification; Racetrack',
+        // PO_1167 (L00013).
+        label: 'Hippodrome',
+        en: 'Racetrack',
         maxScale: 60_000,
-        draw: legendSplit(legendPictos('tent', 'fortified'), (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.4, DTM50.black)),
+        draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.4, DTM50.black),
+      },
+    ],
+  },
+  {
+    en: 'VERTICAL OBSTRUCTIONS (VO) (>=46m)',
+    fr: 'OBSTACLES VERTICAUX',
+    items: [
+      {
+        label: 'Isolé ; groupe',
+        en: 'Single; Group',
+        draw: legendPictos('obstruction', 'obstructionMultiple'),
+      },
+      {
+        label: 'Altitude du sommet ; (hauteur)',
+        en: 'Top above sea level; (Above ground level)',
+        draw: legendObstacleValues(),
+      },
+      {
+        label: 'Éolienne : isolée ; groupe',
+        en: 'Wind turbine VO: Single; Multiple',
+        draw: legendPictos('windTurbineObstruction', 'windTurbineObstructionMultiple'),
       },
     ],
   },
@@ -1649,16 +1937,13 @@ const DTM50_LEGEND: LegendSection[] = [
           for (const t of [0.3, 0.7]) p.circle(x + w * t, y + h / 2, 0.275, { fill: DTM50.paper, stroke: DTM50.blue072, lw: 0.25 / p.fs });
         },
       },
-      { label: 'Remontée mécanique, câble', en: 'Cableway', maxScale: 150_000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.73, DTM50.blue072) },
-    ],
-  },
-  {
-    en: 'VERTICAL OBSTRUCTIONS (VO)',
-    fr: 'OBSTACLES VERTICAUX',
-    items: [
-      { label: 'Isolé ; groupe', en: 'Single; Group', draw: legendPictos('obstruction', 'obstructionMultiple') },
-      { label: 'Altitude du sommet ; (hauteur)', en: 'Top elevation; (Height above ground)', draw: legendObstacleValues() },
-      { label: 'Éolienne : isolée ; groupe', en: 'Wind turbine VO: Single; Multiple', draw: legendPictos('windTurbineObstruction', 'windTurbineObstructionMultiple') },
+      {
+        // PO_0908 (L00032).
+        label: 'Remontée mécanique, câble',
+        en: 'Cableway',
+        maxScale: 150_000,
+        draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black, [2.0, 0.5]),
+      },
     ],
   },
   {
@@ -1667,8 +1952,8 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'AÉRONAUTIQUE',
     items: [
       {
-        label: 'Aérodrome : piste ; balise',
-        en: 'Aerodrome: Runway; Beacon',
+        label: 'Piste ; balise d’aérodrome',
+        en: 'Intact runway; Aerodrome beacon',
         maxScale: 400_000,
         draw: legendSplit(
           (p, x, y, w, h) => p.rect(x, y + h / 2 - 0.5, w, 1.0, { fill: DTM50.blue072, lw: 0 }),
@@ -1683,7 +1968,7 @@ const DTM50_LEGEND: LegendSection[] = [
     items: [
       {
         label: 'Cours d’eau : permanent ; intermittent',
-        en: 'River: Perennial; Intermittent',
+        en: 'River: Perennial; Intermittent/Dry',
         draw: legendSplit(
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.cyan),
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.cyan, [2.0, 0.5]),
@@ -1692,23 +1977,67 @@ const DTM50_LEGEND: LegendSection[] = [
       {
         // BH030 : fossé pérenne L00108 (PO_1488) ; intermittent ou à sec L00246 (PO_1487).
         label: 'Fossé : permanent ; intermittent',
-        en: 'Ditch: Perennial; Intermittent or Dry',
+        en: 'Ditch: Perennial; Intermittent/Dry',
         maxScale: 110_000,
         draw: legendSplit(
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.cyan),
           (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.1, DTM50.cyan, [2.0, 0.5]),
         ),
       },
-      { label: 'Plan d’eau', en: 'Inland waterbody', draw: legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }) },
-      { label: 'Source ; puits', en: 'Spring; Water well', maxScale: 75_000, draw: legendPictos('spring', 'well') },
       {
-        // BB082 : cale de mise à l'eau, trait L00009 (PO_1884).
-        label: 'Cale de mise à l’eau',
-        en: 'Slipway',
+        label: 'Plan d’eau : permanent ; intermittent',
+        en: 'Inland waterbody: Perennial; Intermittent/Dry',
+        draw: legendSplit(
+          legendArea(DTM50.cyan31, { color: DTM50.cyan, lw: 0.2 }),
+          legendPattern('dryWater', null, { color: DTM50.cyan, lw: 0.2, dash: [2.0, 0.5] }),
+        ),
+      },
+      {
+        label: 'Souterrain : cours d’eau ; aqueduc',
+        en: 'Underground: River; Aqueduct',
+        maxScale: 150_000,
+        draw: legendSplit(
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.cyan, [1.0, 0.5]),
+          (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.3, DTM50.cyan, [1.0, 0.5]),
+        ),
+      },
+      {
+        label: 'Perte ; cascade',
+        en: 'River: Disappearing; Waterfall',
+        maxScale: 110_000,
+        draw: legendPictos('sink', 'waterfall'),
+      },
+      {
+        label: 'Source ; puits ; citerne',
+        en: 'Natural pool; Water well; Cistern',
         maxScale: 60_000,
+        draw: legendPictos('pool', 'well', 'cistern'),
+      },
+      {
+        // L00009 (PO_1884).
+        label: 'Quai, cale de mise à l’eau',
+        en: 'Wharf, Slipway',
+        maxScale: 150_000,
         draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.2, DTM50.black),
       },
-      { label: 'Marais', en: 'Bog/Marsh', maxScale: 150_000, draw: legendPattern('marsh', null) },
+      {
+        label: 'Marais salant ; rizière',
+        en: 'Salt evaporator; Rice',
+        maxScale: 150_000,
+        draw: legendSplit(
+          legendPattern('salt', null, { color: DTM50.cyan, lw: 0.2 }),
+          legendPattern('rice', null),
+        ),
+      },
+      {
+        label: 'Terrain inondable ; marais',
+        en: 'Land subject to inundation; Bog/Marsh',
+        maxScale: 150_000,
+        draw: legendSplit(
+          legendPattern('inundation', null),
+          legendPattern('marsh', null),
+        ),
+      },
     ],
   },
   {
@@ -1736,6 +2065,12 @@ const DTM50_LEGEND: LegendSection[] = [
           for (let j = 1; j < ny; j++) for (const e of [x, x + w]) dot(e, y + (j * h) / ny);
         },
       },
+      {
+        label: 'Balise, feu, amer',
+        en: 'Beacon, Light, Landmark',
+        maxScale: 110_000,
+        draw: legendPictos('beacon'),
+      },
     ],
   },
   {
@@ -1743,11 +2078,25 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'VÉGÉTATION',
     items: [
       {
+        // Arbres repérés sur les tuiles A00011, A00012 et A00013.
         label: 'Forêt : feuillus ; résineux ; mixte',
         en: 'Forest: Deciduous; Evergreen; Mixed',
-        draw: legendSplit(legendPattern('deciduous', DTM50.green31), legendPattern('evergreen', DTM50.green31), legendPattern('mixed', DTM50.green31)),
+        draw: legendSplit(
+          legendPattern('deciduous', DTM50.green31, undefined, [[14.15, 5.6]]),
+          legendPattern('evergreen', DTM50.green31, undefined, [[6.95, 9.0]]),
+          legendPattern('mixed', DTM50.green31, undefined, [[7.3, 5.7], [14.5, 8.7]]),
+        ),
       },
-      { label: 'Arbres épars ; broussailles', en: 'Scattered trees; Brush/Thicket', maxScale: 150_000, draw: legendSplit(legendPattern('scattered', null), legendPattern('scrub', null)) },
+      {
+        label: 'Indéterminée ; arbres épars ; fourrés',
+        en: 'Unknown; Scattered trees; Brush/Thicket',
+        maxScale: 150_000,
+        draw: legendSplit(
+          legendArea(DTM50.green31),
+          legendPattern('scattered', null),
+          legendPattern('scrub', null),
+        ),
+      },
       { label: 'Vigne ; verger', en: 'Vineyard; Orchard', maxScale: 150_000, draw: legendSplit(legendPattern('vineyard', null), legendPattern('orchard', null)) },
       { label: 'Cultures ; prairies', en: 'Cropland; Grassland', maxScale: 150_000, draw: legendSplit(legendPattern('cropland', DTM50.brown07), legendPattern('grassland', null)) },
       {
@@ -1759,7 +2108,6 @@ const DTM50_LEGEND: LegendSection[] = [
           legendTicks(p, x, y, w, h, { spacing: 2.0, len: 0.35, lw: 0.45, color: DTM50.green362 });
         },
       },
-      { label: 'Layon, coupe-feu', en: 'Cut line', maxScale: 60_000, draw: (p, x, y, w, h) => legendLine(p, x, y, w, h, 0.15, DTM50.brown) },
     ],
   },
   {
@@ -1768,6 +2116,36 @@ const DTM50_LEGEND: LegendSection[] = [
     items: [
       { label: 'Point coté : le plus haut ; courant', en: 'Spot elevation: Highest; Normal', maxScale: 110_000, draw: legendSpots() },
       { label: 'Point géodésique', en: 'Survey point: Geodetic', maxScale: 110_000, draw: legendPictos('geodetic') },
+      {
+        label: 'Grotte ; col',
+        en: 'Cave mouth; Mountain pass',
+        maxScale: 110_000,
+        draw: legendPictos('cave', 'pass'),
+      },
+      {
+        label: 'Bloc rocheux ; zone rocheuse',
+        en: 'Rock formation: Point; Surface',
+        draw: legendSplit(
+          legendPictos('rock'),
+          (p, x, y, w, h) => {
+            legendLine(p, x, y, w, h, 0.2, DTM50.brown);
+            for (let t = 0.75; t < w; t += 1.5) {
+              p.prims.push({ k: 'path', pts: [[x + t, y + h / 2], [x + t, y + h / 2 - 1.0]], stroke: DTM50.brown, lw: 0.2 });
+            }
+          },
+        ),
+      },
+      {
+        label: 'Talus',
+        en: 'Fill',
+        maxScale: 60_000,
+        draw: (p, x, y, w, h) => {
+          legendLine(p, x, y, w, h, 0.15, DTM50.brown);
+          for (let t = 0.5; t < w; t += 1.0) {
+            p.prims.push({ k: 'path', pts: [[x + t, y + h / 2], [x + t, y + h / 2 + 0.5]], stroke: DTM50.brown, lw: 0.15 });
+          }
+        },
+      },
       {
         label: 'Digue',
         en: 'Levee/Dyke',
@@ -1780,40 +2158,41 @@ const DTM50_LEGEND: LegendSection[] = [
         },
       },
       {
-        label: 'Talus',
-        en: 'Embankment',
-        maxScale: 60_000,
-        draw: (p, x, y, w, h) => {
-          legendLine(p, x, y, w, h, 0.15, DTM50.brown);
-          for (let t = 0.5; t < w; t += 1.0) {
-            p.prims.push({ k: 'path', pts: [[x + t, y + h / 2], [x + t, y + h / 2 + 0.5]], stroke: DTM50.brown, lw: 0.15 });
-          }
-        },
-      },
-      {
-        label: 'Rochers ; sables',
-        en: 'Rock; Sand',
+        label: 'Sable ; gravier, moraine',
+        en: 'Sand; Gravel/Moraine',
+        maxScale: 400_000,
         draw: legendSplit(
-          (p, x, y, w, h) => {
-            legendLine(p, x, y, w, h, 0.2, DTM50.brown);
-            for (let t = 0.75; t < w; t += 1.5) {
-              p.prims.push({ k: 'path', pts: [[x + t, y + h / 2], [x + t, y + h / 2 - 1.0]], stroke: DTM50.brown, lw: 0.2 });
-            }
-          },
           legendPattern('sand', null),
+          legendPattern('gravel', null),
         ),
       },
     ],
   },
+  {
+    en: 'FROZEN REGION FEATURES',
+    fr: 'RÉGIONS GLACÉES',
+    items: [
+      {
+        label: 'Glacier',
+        en: 'Glacier',
+        maxScale: 400_000,
+        draw: legendPattern('glacier', null, { color: DTM50.cyan, lw: 0.2, dash: [2.0, 0.5] }),
+      },
+    ],
+  },
 ];
+
+/** Corps unique des entrées et des rubriques de la légende (AC annexe B.5 : 6 pt, rubriques en gras). */
+const LEGEND_PT = 6;
 
 /**
  * Entrées de la légende par section (AC annexe B.5) : libellé à gauche, symbole à droite ; en
  * habillage bilingue, la traduction française sous le libellé anglais, ou sur la même ligne
  * quand les colonnes sont assez larges (libellé anglais, traduction, symbole, reliés par des
  * filets comme sur la feuille de style AC annexe B.2). Plusieurs colonnes si la largeur le
- * permet ; les corps diminuent un peu si la hauteur manque. `colBottoms` borne chaque colonne
- * séparément (notes logées sous la première colonne).
+ * permet. Tous les textes ont le même corps, 6 pt : un libellé trop long passe à la ligne, comme
+ * à l'annexe B.5. Si la hauteur manque, les interlignes se resserrent ; en dernier recours, le
+ * corps diminue pour toute la légende à la fois. `colBottoms` borne chaque colonne séparément.
  */
 function drawLegendEntries(
   p: Painter,
@@ -1831,152 +2210,157 @@ function drawLegendEntries(
     (s) => s.items.length,
   );
   const symW = 12 * fs;
-  const colGap = 4 * fs;
+  const colGap = 3 * fs;
   const cols = Math.max(1, Math.min(o.maxCols ?? 3, Math.floor((w + colGap) / (40 * fs + colGap))));
   const colW = (w - colGap * (cols - 1)) / cols;
   const bilingual = lang === 'en-fr';
   // Anglais et français sur la même ligne quand la colonne le permet
   const inline = bilingual && colW >= 50 * fs;
   const availOf = (c: number) => (o.colBottoms?.[c] !== undefined ? Math.min(avail, o.colBottoms[c] - top) : avail);
-  // Hauteurs à l'échelle `k` (réduite si la légende ne tient pas)
-  const sizes = (k: number) =>
-    inline
-      ? { head: (6 * PT_TO_MM + 1.1) * fs * k, row: (2.3 + 0.5) * fs * k }
-      : {
-          head: (6 * PT_TO_MM + (bilingual ? 5.4 * PT_TO_MM + 0.2 : 0) + 1.4) * fs * k,
-          row: ((bilingual ? 5.6 * PT_TO_MM + 5.2 * PT_TO_MM + 0.3 : 5.6 * PT_TO_MM) + 1.3) * fs * k,
-        };
-  // Ligne serrée (même ligne) : un pictogramme plus haut que la ligne l'agrandit, sans chevaucher
-  const rowOf = (item: LegendItem, z: { row: number }) => (inline && item.draw.natH ? Math.max(z.row, (item.draw.natH + 0.7) * fs) : z.row);
-  // Simule la mise en colonnes (titres gardés avec leur première entrée) : la
-  // légende doit tenir en entier, sauts de colonne compris.
-  const fits = (k: number) => {
-    const z = sizes(k);
-    let c = 0;
-    let yy = 0;
-    for (const sec of sections) {
-      if (yy + z.head + rowOf(sec.items[0], z) > availOf(c) && c < cols - 1) {
-        c++;
-        yy = 0;
-      }
-      yy += z.head;
-      for (const item of sec.items) {
-        const r = rowOf(item, z);
-        if (yy + r > availOf(c)) {
-          if (c >= cols - 1) return false;
-          c++;
-          yy = 0;
-        }
-        yy += r;
-      }
+  const labW = colW - symW - 1.2 * fs;
+  const frO = { light: true as const, ...trIt(ctx) };
+  const textGap = 1.2 * fs;
+
+  /** Textes d'une entrée au corps `pt` : lignes des deux langues et début du français. */
+  interface EntryText {
+    main: string[];
+    fr: string[];
+    frX: number;
+  }
+  const entryText = (item: LegendItem, pt: number): EntryText => {
+    const main = lang === 'fr' ? item.label : item.en;
+    // Le deux-points et le point-virgule français restent avec le mot qui les précède.
+    const wrap = (txt: string, maxW: number, opts = {}) =>
+      wrapText(txt.replace(/ ([;:])/g, '\u00a0$1'), pt * fs, maxW, opts).map((l) => l.replace(/\u00a0/g, ' '));
+    if (!bilingual) return { main: wrap(main, labW), fr: [], frX: 0 };
+    if (!inline) return { main: wrap(main, labW), fr: wrap(item.label, labW, frO), frX: 0 };
+    // Le français commence au milieu ; il se décale quand les deux textes tiennent ainsi sur une ligne.
+    const [wEn, wFr] = [p.w(main, pt), p.w(item.label, pt, frO)];
+    if (wEn + textGap + wFr <= labW) {
+      return { main: [main], fr: [item.label], frX: Math.min(Math.max(labW / 2, wEn + textGap), labW - wFr) };
     }
-    return true;
+    // Sinon, la coupure qui demande le moins de lignes, au plus près du milieu.
+    let best: EntryText | null = null;
+    for (const shift of [0, 0.04, -0.04, 0.08, -0.08, 0.12, -0.12]) {
+      const frX = labW * (0.5 + shift);
+      const t = { main: wrap(main, frX - textGap), fr: wrap(item.label, labW - frX, frO), frX };
+      if (!best || Math.max(t.main.length, t.fr.length) < Math.max(best.main.length, best.fr.length)) best = t;
+    }
+    return best as EntryText;
   };
-  let k = 1;
-  while (k > 0.6 && !fits(k)) k -= 0.025;
-  // Corps des textes : `kt` ; en ligne serrée, la place restante aère les lignes (jusqu’à +60 %)
-  // sans grossir les textes au-delà de leur corps nominal
-  const kt = inline ? Math.min(k, 1) : k;
-  if (inline) while (k < 1.6 && fits(k + 0.025)) k += 0.025;
-  const z = sizes(k);
-  // Colonnes équilibrées : chaque colonne (sauf la dernière) s'arrête vers la hauteur moyenne
-  const total = sections.reduce((a, sec) => a + z.head + sec.items.reduce((b, it) => b + rowOf(it, z), 0), 0);
-  const target = total / cols + 2 * z.row;
-  const availFits = availOf;
-  const balancedFits = (() => {
+
+  /** Mise en page au corps `pt`, avec `gap` mm entre deux entrées. */
+  const layout = (pt: number, gap: number) => {
+    const lineH = pt * PT_TO_MM * 1.08 * fs;
+    // Blanc au-dessus du titre (sauf en tête de colonne), pour le rattacher à ses entrées
+    const headH = lineH * (bilingual && !inline ? 2 : 1) + (0.8 + gap) * fs;
+    const headTop = 0.6 * fs;
+    return {
+      pt,
+      lineH,
+      headH,
+      headTop,
+      sections: sections.map((sec) => ({
+        sec,
+        rows: sec.items.map((item) => {
+          const text = entryText(item, pt);
+          const lines = inline ? Math.max(text.main.length, text.fr.length) : text.main.length + text.fr.length;
+          return { item, text, h: Math.max(lines * lineH, (item.draw.natH ?? 0) * fs) + gap * fs };
+        }),
+      })),
+    };
+  };
+  type Layout = ReturnType<typeof layout>;
+  /**
+   * Colonne de chaque entrée si aucune colonne ne dépasse `limit` (ni la place disponible), sinon
+   * `null`. Un titre reste avec sa première entrée.
+   */
+  const pack = (l: Layout, limit: number): number[][] | null => {
     let c = 0;
     let yy = 0;
-    const lim = (cc: number) => (cc < cols - 1 ? Math.min(availFits(cc), target) : availFits(cc));
-    for (const sec of sections) {
-      if (yy + z.head + rowOf(sec.items[0], z) > lim(c) && c < cols - 1) {
-        c++;
-        yy = 0;
-      }
-      yy += z.head;
-      for (const item of sec.items) {
-        if (yy + rowOf(item, z) > lim(c)) {
-          if (c >= cols - 1) return false;
+    const out: number[][] = [];
+    for (const { rows } of l.sections) {
+      const at: number[] = [];
+      rows.forEach((row, i) => {
+        const need = (i === 0 ? l.headH : 0) + row.h;
+        if (yy > 0 && yy + need > Math.min(limit, availOf(c))) {
           c++;
           yy = 0;
         }
-        yy += rowOf(item, z);
-      }
+        yy += need;
+        at.push(c);
+      });
+      if (c >= cols || yy > availOf(c) + 1e-6) return null;
+      out.push(at);
     }
-    return true;
-  })();
-  const colLimit = (c: number) => (balancedFits && c < cols - 1 ? Math.min(availOf(c), target) : availOf(c));
-  let col = 0;
-  let cy = top;
-  const colX = () => x + col * (colW + colGap);
-  // Colonne du français en mode « même ligne » : moitié de la place laissée au texte
-  const labW = colW - symW - 1.5 * fs;
-  const frOff = labW * 0.5;
+    return out;
+  };
+  const MIN_GAP = 0.3;
+  let chosen = layout(LEGEND_PT, MIN_GAP);
+  for (let pt = LEGEND_PT - 0.1; pt >= 4 && !pack(chosen, Infinity); pt -= 0.1) chosen = layout(pt, MIN_GAP);
+  // Place restante : lignes aérées, sans grossir les textes
+  for (let gap = MIN_GAP + 0.05; gap <= 2; gap += 0.05) {
+    const airy = layout(chosen.pt, gap);
+    if (!pack(airy, Infinity)) break;
+    chosen = airy;
+  }
+  // Colonnes équilibrées : la plus petite hauteur commune où tout tient
+  const total = chosen.sections.reduce((a, s) => a + chosen.headH + s.rows.reduce((h, r) => h + r.h, 0), 0);
+  let columns: number[][] | null = null;
+  for (let limit = total / cols; !columns && limit < avail; limit += 0.5 * fs) columns = pack(chosen, limit);
+  columns ??= pack(chosen, Infinity);
+  if (!columns) return;
+
+  const { pt, lineH, headH, headTop } = chosen;
   /** Filet de rappel entre deux textes (AC annexe B.2), au pied des lettres. */
   const leader = (x0: number, x1: number, yy: number) => {
     if (x1 - x0 > 1.2 * fs) p.line([[x0 + 0.5 * fs, yy], [x1 - 0.6 * fs, yy]], 0.05, INK_SOFT);
   };
-  for (const sec of sections) {
-    // Titre gardé avec sa première entrée
-    if (cy + z.head + rowOf(sec.items[0], z) > top + colLimit(col) && col < cols - 1) {
-      col++;
-      cy = top;
-    }
-    const head = lang === 'fr' ? sec.fr : sec.en;
-    p.text(colX(), cy, head, 6 * kt, { bold: true, base: 'top' });
-    // Titre traduit dans la colonne du français, décalé si le titre anglais la déborde
-    if (inline) p.text(colX() + Math.max(frOff, p.w(head, 6 * kt, { bold: true }) + 1.5 * fs), cy, sec.fr, 6 * kt, { medium: true, base: 'top', ...trIt(ctx) });
-    else if (bilingual) p.text(colX(), cy + 6 * kt * PT_TO_MM * fs + 0.2 * fs * k, sec.fr, 5.4 * kt, { medium: true, base: 'top', ...trIt(ctx) });
-    cy += z.head;
-    for (const item of sec.items) {
-      const rowH = rowOf(item, z);
-      if (cy + rowH > top + colLimit(col)) {
-        if (col >= cols - 1) return;
-        col++;
+  let col = 0;
+  let cy = top;
+  chosen.sections.forEach(({ sec, rows }, si) => {
+    rows.forEach(({ item, text, h }, ri) => {
+      const c = (columns as number[][])[si][ri];
+      if (c !== col) {
+        col = c;
         cy = top;
       }
-      const ex = colX();
-      const main = lang === 'fr' ? item.label : item.en;
-      const sh = inline ? Math.min(rowH - 0.6 * fs, 3.2 * fs) : Math.min(z.row - 1.1 * fs, 3.2 * fs);
-      const symY = inline ? cy + (rowH - 0.3 * fs - sh) / 2 : cy + (z.row - 1.3 * fs * k - sh) / 2;
-      if (inline) {
-        // Libellés centrés sur le symbole, filets jusqu'à la traduction puis jusqu'au symbole
-        const ty = symY + sh / 2;
-        const base = ty + (5.6 * kt * PT_TO_MM * fs) * 0.36;
-        // Libellé trop long : sur deux lignes en corps un peu réduit, dans la hauteur de l'entrée
-        const label = (lx: number, txt: string, maxW: number, o: { light?: true; italic?: true }): number => {
-          // Corps réduit au besoin (jusqu'à 4,6 pt) avant de passer sur deux lignes
-          for (let pt = 5.6 * kt; pt >= 4.6 * kt - 1e-6; pt -= 0.2 * kt) {
-            if (p.w(txt, pt, o) <= maxW) {
-              p.text(lx, ty, txt, pt, { base: 'middle', ...o });
-              return p.w(txt, pt, o);
-            }
-          }
-          const pt2 = 4.2 * kt;
-          const lines = wrapText(txt, pt2 * fs, maxW, o);
-          const two = lines.length <= 2 ? lines : [lines[0], truncateToWidth(lines.slice(1).join(' '), pt2 * fs, maxW, o)];
-          const lh2 = pt2 * PT_TO_MM * fs + 0.15 * fs;
-          two.forEach((l, i) => p.text(lx, ty + (i - (two.length - 1) / 2) * lh2, l, pt2, { base: 'middle', ...o }));
-          return p.w(two[two.length - 1], pt2, o);
-        };
-        const frO = { light: true as const, ...trIt(ctx) };
-        const enEnd = label(ex, main, frOff - 1.5 * fs, {});
-        const frEnd = label(ex + frOff, item.label, labW - frOff, frO);
-        leader(ex + enEnd, ex + frOff, base);
-        leader(ex + frOff + frEnd, ex + colW - symW, base);
-      } else {
-        p.text(ex, cy, truncateToWidth(main, 5.6 * kt * fs, labW), 5.6 * kt, { base: 'top' });
-        if (bilingual) {
-          p.text(ex, cy + (5.6 * PT_TO_MM + 0.3) * fs * k, truncateToWidth(item.label, 5.2 * kt * fs, labW, { light: true, italic: true }), 5.2 * kt, {
-            base: 'top',
-            light: true,
-            ...trIt(ctx),
-          });
-        }
+      const ex = x + col * (colW + colGap);
+      if (ri === 0) {
+        if (cy > top) cy += headTop;
+        const head = lang === 'fr' ? sec.fr : sec.en;
+        p.text(ex, cy, head, pt, { bold: true, base: 'top' });
+        const frHead = { medium: true as const, base: 'top' as const, ...trIt(ctx) };
+        // Titre traduit dans la colonne du français, décalé si le titre anglais la déborde
+        if (inline) p.text(ex + Math.max(labW / 2, p.w(head, pt, { bold: true }) + 1.5 * fs), cy, sec.fr, pt, frHead);
+        else if (bilingual) p.text(ex, cy + lineH, sec.fr, pt, frHead);
+        cy += headH - headTop;
       }
-      item.draw(p, ex + colW - symW, symY, symW, sh, ctx);
-      cy += rowH;
-    }
-  }
+      // Libellés centrés sur le symbole ; filets depuis la dernière ligne de chaque texte
+      const mid = cy + h / 2;
+      const sh = Math.min(h - 0.3 * fs, 3.2 * fs);
+      const base = (n: number, count: number) => mid + (n - (count - 1) / 2) * lineH;
+      const foot = pt * PT_TO_MM * fs * 0.36;
+      const write = (lx: number, lines: string[], from: number, count: number, opts: { light?: true; italic?: true }) => {
+        lines.forEach((l, i) => p.text(lx, base(from + i, count), l, pt, { base: 'middle', ...opts }));
+        return lx + p.w(lines[lines.length - 1], pt, opts);
+      };
+      const symX = ex + colW - symW;
+      if (inline) {
+        const [nEn, nFr] = [text.main.length, text.fr.length];
+        const enEnd = write(ex, text.main, 0, nEn, {});
+        leader(enEnd, ex + text.frX, base(nEn - 1, nEn) + foot);
+        const frEnd = write(ex + text.frX, text.fr, 0, nFr, frO);
+        leader(frEnd, symX, base(nFr - 1, nFr) + foot);
+      } else {
+        const count = text.main.length + text.fr.length;
+        write(ex, text.main, 0, count, {});
+        if (text.fr.length) write(ex, text.fr, text.main.length, count, frO);
+      }
+      item.draw(p, symX, mid - sh / 2, symW, sh, ctx);
+      cy += h;
+    });
+  });
 }
 
 // ----- Échelles graphiques, équidistance, notes géodésiques -----------------

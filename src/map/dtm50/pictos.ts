@@ -420,6 +420,66 @@ export const PICTOS = {
       towerBase(c, 0.5, 2.45, 1);
     },
   },
+  /** P00140 cheminée : fût plein effilé, fumée, cercle de base ; 1,189 × 2,65 mm (relevé sur la grille de l'annexe H). */
+  smokestack: {
+    w: 1.189,
+    h: 2.65,
+    anchor: [0.52, 2.35],
+    draw: (c) => {
+      c.beginPath();
+      c.moveTo(0.21, 0.75);
+      c.lineTo(0.83, 0.75);
+      c.lineTo(0.88, 2.35);
+      c.lineTo(0.16, 2.35);
+      c.closePath();
+      c.fillStyle = K;
+      c.fill();
+      c.strokeStyle = K;
+      c.lineWidth = 0.12;
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(0.14, 0.58);
+      c.bezierCurveTo(0.03, 0.4, 0.2, 0.2, 0.42, 0.3);
+      c.moveTo(0.35, 0.25);
+      c.bezierCurveTo(0.42, 0, 0.85, 0.0, 1.05, 0.24);
+      c.moveTo(0.5, 0.52);
+      c.lineTo(0.74, 0.5);
+      c.bezierCurveTo(0.8, 0.75, 1.1, 0.75, 1.13, 0.47);
+      c.stroke();
+      seg(c, 0.0, 2.35, 1.04, 2.35, K, 0.1);
+      circle(c, 0.52, 2.35, 0.25, WHITE, K, 0.1);
+    },
+  },
+  /** P00145 torchère : fût plein de 0,4 mm aux angles coupés, flamme, cercle de base ; 1 × 2,6 mm. */
+  flarePipe: {
+    w: 1,
+    h: 2.6,
+    anchor: [0.5, 2.3],
+    draw: (c) => {
+      c.beginPath();
+      c.moveTo(0.4, 0.75);
+      c.lineTo(0.6, 0.75);
+      c.lineTo(0.7, 0.85);
+      c.lineTo(0.7, 2.3);
+      c.lineTo(0.3, 2.3);
+      c.lineTo(0.3, 0.85);
+      c.closePath();
+      c.fillStyle = K;
+      c.fill();
+      c.beginPath();
+      c.moveTo(0.74, 0.07);
+      c.bezierCurveTo(0.45, 0.2, 0.42, 0.28, 0.29, 0.42);
+      c.bezierCurveTo(0.15, 0.62, 0.42, 0.7, 0.55, 0.64);
+      c.bezierCurveTo(0.85, 0.5, 0.75, 0.35, 0.71, 0.27);
+      c.closePath();
+      c.strokeStyle = K;
+      c.lineWidth = 0.08;
+      c.lineJoin = 'miter';
+      c.stroke();
+      towerBase(c, 0.5, 2.3, 1);
+    },
+  },
   /** P00142 château d'eau : comme la tour, sommet rond plein cyan cerclé de noir. */
   waterTower: {
     w: 1,
@@ -634,17 +694,7 @@ export const PICTOS = {
   well: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => circle(c, 0.4, 0.4, 0.4, C) },
   /** P00007 citerne : carré plein cyan de 0,8 mm. */
   cistern: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => ((c.fillStyle = C), c.fillRect(0, 0, 0.8, 0.8)) },
-  /** Source (absente du catalogue DTM50 : symbole maison dérivé du point d'eau P00026). */
-  spring: {
-    w: 1.6,
-    h: 0.8,
-    anchor: [0.4, 0.4],
-    draw: (c) => {
-      circle(c, 0.4, 0.4, 0.3, undefined, C, 0.15);
-      seg(c, 0.7, 0.4, 1.55, 0.4, C, 0.2);
-    },
-  },
-  /** P00026 point d'eau permanent : rond plein cyan de 0,8 mm et queue ondulée (2,7 mm). */
+  /** P00026 point d'eau permanent, source : rond plein cyan de 0,8 mm et queue ondulée (2,7 mm). */
   pool: {
     w: 0.8,
     h: 2.7,
@@ -671,16 +721,8 @@ export const PICTOS = {
       circle(c, 0.55, 0.55, 0.15, C);
     },
   },
-  /** Cascade : deux traits cyan (symbole maison, la cascade DTM50 étant linéaire). */
-  waterfall: {
-    w: 1.2,
-    h: 1.2,
-    anchor: [0.6, 0.6],
-    draw: (c) => {
-      seg(c, 0.1, 0.35, 1.1, 0.35, C, 0.2);
-      seg(c, 0.1, 0.85, 1.1, 0.85, C, 0.2);
-    },
-  },
+  /** P00061 cascade (PO_1597) : trait cyan de 1,5 mm, épais de 0,2 mm. */
+  waterfall: { w: 1.5, h: 0.2, anchor: [0.75, 0.1], draw: (c) => seg(c, 0, 0.1, 1.5, 0.1, C, 0.2) },
   /** P00028 perte : rond plein cyan de 1,5 mm, cercle blanc de 0,5 mm décalé de 0,35 mm. */
   sink: {
     w: 1.5,
@@ -1026,10 +1068,14 @@ const pictoCache = new Map<string, { canvas: HTMLCanvasElement; anchor: [number,
  * et point d'ancrage en fractions de la taille.
  */
 export function getPicto(name: PictoName, pixelRatio: number, k = 1): { canvas: HTMLCanvasElement; anchor: [number, number] } {
-  const key = `${name}|${pixelRatio.toFixed(3)}|${k.toFixed(2)}`;
+  return rasterize(name, PICTOS[name], pixelRatio, k);
+}
+
+/** Pictogramme `def` en canevas, à la résolution du rendu ; `id` l'identifie dans le cache. */
+function rasterize(id: string, def: PictoDef, pixelRatio: number, k: number): { canvas: HTMLCanvasElement; anchor: [number, number] } {
+  const key = `${id}|${pixelRatio.toFixed(3)}|${k.toFixed(2)}`;
   const cached = pictoCache.get(key);
   if (cached) return cached;
-  const def: PictoDef = PICTOS[name];
   const scale = PX_PER_MM * pixelRatio * k;
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(2, Math.ceil(def.w * scale));
@@ -1043,4 +1089,71 @@ export function getPicto(name: PictoName, pixelRatio: number, k = 1): { canvas: 
   const entry = { canvas, anchor: [def.anchor[0] / def.w, def.anchor[1] / def.h] as [number, number] };
   pictoCache.set(key, entry);
   return entry;
+}
+
+export type RouteMarkerKind = 'motorway' | 'national' | 'local';
+
+/**
+ * Cartouche de numéro de route, fond papier et trait noir de 0,1 mm : rectangle de 4,5 × 2,25 mm
+ * pour l'autoroute (P00158), le même aux angles arrondis à 0,7 mm pour la nationale (P00268),
+ * cercle de 3,8 mm pour la départementale (P00160). Le symbole s'élargit dans l'axe horizontal
+ * si le numéro, large de `textMm`, n'y tient pas (LPO_011).
+ */
+export function routeMarkerShape(kind: RouteMarkerKind, textMm: number): PictoDef {
+  const lw = 0.1;
+  const paint = (c: Ctx) => {
+    c.fillStyle = WHITE;
+    c.fill();
+    c.strokeStyle = K;
+    c.lineWidth = lw;
+    c.lineJoin = 'miter';
+    c.stroke();
+  };
+  if (kind === 'local') {
+    const h = 3.8;
+    const ry = (h - lw) / 2;
+    // Corde de l'ellipse à la hauteur des chiffres (1,5 mm de haut), avec 0,15 mm de marge.
+    const chord = Math.sqrt(1 - (0.75 / ry) ** 2);
+    const w = Math.max(h, Math.ceil((((textMm + 0.3) / chord + lw) * 10)) / 10);
+    return {
+      w,
+      h,
+      anchor: [w / 2, h / 2],
+      draw: (c) => {
+        c.beginPath();
+        c.ellipse(w / 2, h / 2, (w - lw) / 2, ry, 0, 0, Math.PI * 2);
+        c.closePath();
+        paint(c);
+      },
+    };
+  }
+  const h = 2.25;
+  const w = Math.max(4.5, Math.ceil((textMm + 0.8) * 10) / 10);
+  const r = kind === 'national' ? 0.7 : 0;
+  return {
+    w,
+    h,
+    anchor: [w / 2, h / 2],
+    draw: (c) => {
+      const [x0, y0, x1, y1] = [lw / 2, lw / 2, w - lw / 2, h - lw / 2];
+      c.beginPath();
+      if (r) {
+        c.moveTo(x0 + r, y0);
+        c.arc(x1 - r, y0 + r, r, -Math.PI / 2, 0);
+        c.arc(x1 - r, y1 - r, r, 0, Math.PI / 2);
+        c.arc(x0 + r, y1 - r, r, Math.PI / 2, Math.PI);
+        c.arc(x0 + r, y0 + r, r, Math.PI, Math.PI * 1.5);
+      } else {
+        c.rect(x0, y0, x1 - x0, y1 - y0);
+      }
+      c.closePath();
+      paint(c);
+    },
+  };
+}
+
+/** Cartouche de numéro de route prêt à dessiner (voir `routeMarkerShape`). */
+export function getRouteMarker(kind: RouteMarkerKind, textMm: number, pixelRatio: number, k = 1) {
+  const def = routeMarkerShape(kind, textMm);
+  return rasterize(`route-${kind}-${def.w}`, def, pixelRatio, k);
 }
