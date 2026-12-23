@@ -38,7 +38,6 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from collections import Counter
 from pathlib import Path
 
 from tileset_dates import description
@@ -133,6 +132,15 @@ def latest_entries(name: str) -> list[str]:
 
 def edition_date(name: str, entry: str) -> str:
     return DATASETS[name]["entry"].match(entry).group(5)
+
+
+def oldest_edition(name: str, entries: list[str]) -> str:
+    """Édition d'un fichier qui réunit plusieurs zones : la plus ancienne des leurs.
+
+    Règle commune à la date écrite dans le fichier (reprise en marge de la carte) et au contrôle
+    de `tiles_refresh.py`. Une date plus récente serait fausse pour les zones en retard, et leur
+    nouvelle édition passerait ensuite inaperçue."""
+    return min(edition_date(name, entry) for entry in entries)
 
 
 def download_urls(name: str, entry: str) -> list[str]:
@@ -300,14 +308,14 @@ def main() -> None:
                 to_flatgeobuf(name, gpkg, fgb_dir / f"local-{i}.fgb")
         else:
             entries = latest_entries(name)
+            # Le filtre d'essai ne vise que les régions du RPG (la BD HAIE est d'un seul tenant).
+            if zones and name == "rpg":
+                entries = [e for e in entries if DATASETS[name]["entry"].match(e).group(4) in zones]
+            if not entries:
+                sys.exit(f"Aucune zone de {name} parmi {args.zones}")
             log("  éditions retenues : " + ", ".join(entries))
-            # Édition la plus courante : une région peut en garder une plus ancienne.
-            source = Counter(edition_date(name, e) for e in entries).most_common(1)[0][0]
+            source = oldest_edition(name, entries)
             for entry in entries:
-                zone = DATASETS[name]["entry"].match(entry).group(4)
-                # Le filtre d'essai ne vise que les régions du RPG (la BD HAIE est d'un seul tenant).
-                if zones and name == "rpg" and zone not in zones:
-                    continue
                 prepare_zone(name, entry, work, fgb_dir / f"{entry}.fgb")
         inputs = sorted(fgb_dir.glob("*.fgb"))
         if not inputs:

@@ -4,8 +4,8 @@ name: Build Plan IGN tiles
 # sous `tiles/` (préfixe que le déploiement ne touche pas) : `plan-ign.pmtiles` (tuiles
 # compressées) et `plan-ign-bati.pmtiles` (bâtiments seuls). Voir scripts/plan-ign-tiles.py.
 # Hors de l'emprise fabriquée, ou sans ces fichiers, le site lit data.geopf.fr comme avant.
-# Refait toutes les 12 semaines : `scripts/tiles_refresh.py` lit chaque samedi l'âge du fichier en
-# ligne. Peut aussi se lancer à la main.
+# Refait toutes les 12 semaines : `scripts/tiles_refresh.py` lit chaque samedi l'âge des deux
+# fichiers en ligne ; si l'un est à refaire, les deux le sont. Peut aussi se lancer à la main.
 
 on:
   schedule:
@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       sets: ${{ steps.due.outputs.sets }}
+      code: ${{ steps.due.outputs.code }}
     steps:
       - uses: actions/checkout@v4
       - id: due
@@ -44,8 +45,23 @@ jobs:
           FORCE: ${{ github.event_name != 'schedule' && '--force' || '' }}
           SITE_URL: ${{ vars.SITE_URL }}
         run: |
-          sets=$(python3 scripts/tiles_refresh.py due plan-ign $FORCE)
+          code=0
+          sets=$(python3 scripts/tiles_refresh.py due plan-ign plan-ign-bati $FORCE) || code=$?
+          # Code 3 : un fichier du site est illisible. Les jeux à refaire le sont quand même, et
+          # le job `unreadable` met le workflow en échec.
+          [ "$code" = 0 ] || [ "$code" = 3 ] || exit "$code"
           echo "sets=$sets" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  # Échec visible sans retarder les autres jeux ; la vérification reprend la semaine suivante.
+  unreadable:
+    needs: due
+    if: ${{ needs.due.outputs.code == '3' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "::error::Fichier du site illisible : voir le job « due »."
+          exit 1
 
   build:
     needs: due
