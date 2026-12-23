@@ -54,15 +54,19 @@ export function onTilesetInfo(listener: () => void): void {
   listeners.add(listener);
 }
 
+/** Services en continu : le jour de l'extraction date les données. */
+const CONTINUOUS: ReadonlySet<DatedTileset> = new Set(['plan-ign', 'bdtopo', 'maritime']);
+
 /**
- * Date des données d'une source telle que dessinée. Fichier absent : le Plan IGN et la BD TOPO
+ * Date des données d'une source telle que dessinée. Un jeu publié par éditions (RPG, haies, HTA)
+ * dont l'édition est inconnue reste sans date : celle du téléchargement tromperait. Fichier absent : le Plan IGN et la BD TOPO
  * sont lus en direct sur la Géoplateforme (date du jour), l'édition du RPG ou des haies y est
  * inconnue, et les autres ne sont pas dessinées.
  */
 function dataDate(name: DatedTileset, all: TilesetInfos, today: string): string | undefined {
   const info = all.get(name);
   if (!info) return undefined;
-  if (info.served) return info.source ?? info.generated;
+  if (info.served) return info.source ?? (CONTINUOUS.has(name) ? info.generated : undefined);
   return name === 'plan-ign' || name === 'bdtopo' ? today : undefined;
 }
 

@@ -30,6 +30,8 @@ test('mention des sources : chaque source datée de ses données, pas de sa fabr
   assert.match(c, /Plan IGN, tuiles vectorielles, 12\/2026 ; BD TOPO, 12\/2026 ; RPG, ASP, 01\/2025 ; BD HAIE, 03\/2024\)/);
   assert.match(c, /réseau HTA, 02\/2026/);
   assert.match(c, /ne pas utiliser pour la navigation/);
+  // Édition inconnue : la date de téléchargement n'est pas donnée pour celle des données.
+  assert.match(datedCredits(all({ hta: { served: true, generated: '2026-12-23' } }), now), /\(réseau HTA\)/);
 });
 
 test('mention des sources : une source non dessinée n’est pas citée', () => {
