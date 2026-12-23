@@ -40,6 +40,8 @@ from pathlib import Path
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
+from tileset_dates import description
+
 URL = "https://data.geopf.fr/tms/1.0.0/PLAN.IGN/{z}/{x}/{y}.pbf"
 USER_AGENT = "graticule-plan-ign-tiles (https://github.com/Maredius/graticule)"
 
@@ -203,6 +205,7 @@ class Archive:
             },
             {
                 "name": self.name,
+                "description": description(),
                 "attribution": "© IGN — Plan IGN (Géoplateforme), Licence Ouverte Etalab 2.0",
                 "bbox": list(self.bbox),
             },

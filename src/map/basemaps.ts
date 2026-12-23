@@ -27,7 +27,8 @@ import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
 import { DITCH_CUT_MIN_ZOOM, cutDitches, loadBdtopoOverlay, markDepots, matchMarinePoints } from './dtm50/bdtopo-overlay.ts';
 import { annotateBridges, annotateBuildings, annotateCemeteries, annotateStreets, hideUnderForts } from './dtm50/buildings.ts';
-import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaObstacleFeatures } from './dtm50/obstacles.ts';
+import { datedCredits, sourceYears, tilesetInfos } from './dtm50/data-sources.ts';
+import { loadSiaObstacles, markSiaDuplicates, siaAttribution, siaCycle, siaObstacleFeatures } from './dtm50/obstacles.ts';
 import { annotatePopulationRanks, loadCommunePopulations } from './dtm50/communes.ts';
 import { perProjection } from './dtm50/wfs.ts';
 import { createObstacleStyleFunction } from './dtm50/obstacles-style.ts';
@@ -47,15 +48,19 @@ import type Point from 'ol/geom/Point.js';
 import type Geometry from 'ol/geom/Geometry.js';
 import type Projection from 'ol/proj/Projection.js';
 
-/** Sources du fond DTM50 (toutes souveraines : IGN, ASP, Shom, Agence ORE, ministère de l'Économie, SIA, INSEE). */
-export const DTM50_CREDITS =
-  "© IGN — Géoplateforme (Plan IGN, tuiles vectorielles ; BD TOPO ; RPG, ASP ; BD HAIE) ; " +
-  "Shom (épaves, mouillages, balisage ; ne pas utiliser pour la navigation) ; Agence ORE (réseau HTA) ; ministère de l'Économie (prix des carburants : stations-service) ; symbologie DTM50";
-
-/** Mention des sources. La licence du SIA impose de citer le service et la date des obstacles. */
+/**
+ * Mention des sources du fond DTM50 (toutes souveraines : IGN, ASP, Shom, Agence ORE, ministère
+ * de l'Économie, SIA), datées. La licence du SIA impose de citer le service et la date des obstacles.
+ */
 export function basemapCredits(): string {
   const sia = siaAttribution();
-  return sia ? `${DTM50_CREDITS} ; ${sia}` : DTM50_CREDITS;
+  const credits = datedCredits(tilesetInfos(), new Date());
+  return sia ? `${credits} ; ${sia}` : credits;
+}
+
+/** Années des données du fond, pour la note d'actualité (AC § 3.4.2.1.1). */
+export function basemapSourceYears(): string {
+  return sourceYears(tilesetInfos(), [siaCycle()], new Date());
 }
 
 const IGN_ATTRIBUTION_HTML =

@@ -118,6 +118,9 @@ test('export PDF : 570 × 780 mm en bilingue (AC annexe B.2), 570 × 750 mm en a
 test('export PDF vectoriel : fond dans le flux de la page (affichage progressif), sans bloc raster', { timeout: 240_000 }, async () => {
   const page = await openApp('ok');
   const pdf = await exportPdf(page, 'vector');
+  // Fichiers de tuiles absents du site de test : ce qui manque sur la feuille est signalé.
+  await page.waitForSelector('#pdf-export-warning:not([hidden])');
+  assert.match((await page.locator('#pdf-export-warning-text').textContent()) ?? '', /non dessinées sur la feuille : lignes électriques .*objets maritimes/);
   const raw = pdf.toString('latin1');
   assert.equal(raw.slice(0, 5), '%PDF-');
   assert.ok(!raw.includes('/GrtMap'), 'formulaire unique inattendu');

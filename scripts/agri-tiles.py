@@ -31,13 +31,17 @@ Outils requis : curl, 7z, ogr2ogr / ogrinfo (GDAL), tippecanoe (2.79 ou plus).
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
+from collections import Counter
 from pathlib import Path
+
+from tileset_dates import description
 
 FEED = "https://data.geopf.fr/telechargement/resource/{resource}?page={page}"
 DOWNLOAD = "https://data.geopf.fr/telechargement/download/{resource}/{entry}/{entry}.7z"
@@ -181,8 +185,20 @@ def to_flatgeobuf(name: str, gpkg: Path, out: Path) -> None:
     log(f"  {out.name} : {m.group(1) if m else '?'} objets")
 
 
-def prepare_download(name: str, work: Path, out: Path) -> None:
-    """Jeu servi en GeoJSON (WGS 84) : premier export qui répond, converti en FlatGeobuf."""
+def modified_date(export_url: str) -> str | None:
+    """Dernière mise à jour d'un jeu Opendatasoft, d'après sa fiche ; `None` si illisible."""
+    try:
+        metas = json.loads(fetch_text(export_url.removesuffix("/exports/geojson")))["metas"]["default"]
+        return metas.get("modified") or metas.get("data_processed")
+    except Exception as err:
+        log(f"  date du jeu inconnue ({err})")
+        return None
+
+
+def prepare_download(name: str, work: Path, out: Path) -> str | None:
+    """Jeu servi en GeoJSON (WGS 84) : premier export qui répond, converti en FlatGeobuf.
+
+    Renvoie la date de mise à jour du jeu, si elle est connue."""
     dest = work / f"{name}.geojson"
     for url in DATASETS[name]["urls"]:
         try:
@@ -200,6 +216,7 @@ def prepare_download(name: str, work: Path, out: Path) -> None:
          "-nlt", "PROMOTE_TO_MULTI", "-skipfailures", "-lco", "SPATIAL_INDEX=NO",
          "-where", "OGR_GEOMETRY IN ('LINESTRING', 'MULTILINESTRING')"])
     dest.unlink()
+    return modified_date(url)
 
 
 def prepare_zone(name: str, entry: str, work: Path, out: Path) -> None:
@@ -227,7 +244,7 @@ def prepare_zone(name: str, entry: str, work: Path, out: Path) -> None:
         shutil.rmtree(zone_dir, ignore_errors=True)
 
 
-def tile(name: str, inputs: list[Path], output: Path, tmp: Path) -> None:
+def tile(name: str, inputs: list[Path], output: Path, tmp: Path, source: str | None) -> None:
     cmd = [
         "tippecanoe", "--force", f"--output={output}",
         f"--minimum-zoom={MIN_ZOOM}", f"--maximum-zoom={MAX_ZOOM}",
@@ -236,6 +253,7 @@ def tile(name: str, inputs: list[Path], output: Path, tmp: Path) -> None:
         # Sommets partagés par deux parcelles voisines gardés : pas d'interstice entre elles.
         "--no-simplification-of-shared-nodes",
         "--no-tile-stats", "--quiet", f"--temporary-directory={tmp}",
+        f"--description={description(source)}",
         *DATASETS[name]["tippecanoe"],
         *[str(p) for p in inputs],
     ]
@@ -266,14 +284,17 @@ def main() -> None:
         log(f"== {name}")
         fgb_dir = work / f"{name}-fgb"
         fgb_dir.mkdir(exist_ok=True)
+        source = None
         if "urls" in DATASETS[name] and name not in local:
-            prepare_download(name, work, fgb_dir / f"{name}.fgb")
+            source = prepare_download(name, work, fgb_dir / f"{name}.fgb")
         elif name in local:
             for i, gpkg in enumerate(local[name]):
                 to_flatgeobuf(name, gpkg, fgb_dir / f"local-{i}.fgb")
         else:
             entries = latest_entries(name)
             log("  éditions retenues : " + ", ".join(entries))
+            # Édition la plus courante : une région peut en garder une plus ancienne.
+            source = Counter(DATASETS[name]["entry"].match(e).group(5) for e in entries).most_common(1)[0][0]
             for entry in entries:
                 zone = DATASETS[name]["entry"].match(entry).group(4)
                 # Le filtre d'essai ne vise que les régions du RPG (la BD HAIE est d'un seul tenant).
@@ -285,7 +306,7 @@ def main() -> None:
             sys.exit(f"Aucune donnée pour {name}")
         tmp = work / f"{name}-tmp"
         tmp.mkdir(exist_ok=True)
-        tile(name, inputs, args.out_dir / f"{name}.pmtiles", tmp)
+        tile(name, inputs, args.out_dir / f"{name}.pmtiles", tmp, source)
         shutil.rmtree(fgb_dir, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
         log(f"  {name}.pmtiles : {(args.out_dir / f'{name}.pmtiles').stat().st_size / 1e6:.1f} Mo")

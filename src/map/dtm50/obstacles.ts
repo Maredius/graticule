@@ -166,6 +166,11 @@ export function loadSiaObstacles(): Promise<void> {
   return loading;
 }
 
+/** Date du cycle AIRAC des obstacles (AAAA-MM-JJ), vide tant qu'ils ne sont pas chargés. */
+export function siaCycle(): string {
+  return cycle;
+}
+
 /** Mention de source exigée par la licence du SIA. */
 export function siaAttribution(): string {
   if (!obstacles.length) return '';

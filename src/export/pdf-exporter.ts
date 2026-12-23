@@ -6,10 +6,12 @@ import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
 
 import type { PrintLayoutConfig, SheetGeometry } from '../types.ts';
 import { encodeIndexedPng, quantizeToPalette } from './palette-png.ts';
-import { basemapCredits, createDtm50Basemap, dtm50MainLayer, labelCanvases, type ExportTileStats } from '../map/basemaps.ts';
+import { basemapCredits, basemapSourceYears, createDtm50Basemap, dtm50MainLayer, labelCanvases, type ExportTileStats } from '../map/basemaps.ts';
 import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
 import { loadAgriTilesStatus } from '../map/dtm50/agri-tiles.ts';
+import { loadPlanIgnStatus } from '../map/dtm50/plan-ign-tiles.ts';
+import { dataWarnings, tilesetInfos } from '../map/dtm50/data-sources.ts';
 import { computeSheetExtent, getGroundSizeMeters, getPrintableSheetMetricsMm } from '../layout/paper-math.ts';
 import {
   computeCoordinateGrid,
@@ -79,6 +81,8 @@ export interface PdfExportResult {
   dpi: number;
   blocksRendered: number;
   failedTiles: number;
+  /** Données absentes de la feuille ou trop anciennes, à signaler. */
+  dataWarnings: string[];
   estimatedTiles: number;
 }
 
@@ -590,7 +594,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   // Un pixel CSS de la vue d'export mesure 0,28 mm sur le papier à l'échelle demandée.
   onProgress?.(3, 'Préparation de la symbologie DTM50…');
   // Cultures et haies : tuiles PMTiles ou WFS, choisi avant de créer le fond.
-  await abortable(Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus()]), abortSignal);
+  await abortable(Promise.all([loadMarginFonts(), loadDtm50Assets(), loadSiaObstacles(), loadAgriTilesStatus(), loadPlanIgnStatus()]), abortSignal);
   const centerLat = toLonLat(sheetCenter3857)[1];
   const sourceFactor = epsgCode === 'EPSG:3857' ? 1 : Math.cos((centerLat * Math.PI) / 180);
   const exportBasemapLayer = createDtm50Basemap({
@@ -879,6 +883,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       dpi,
       blocksRendered: totalBlocks,
       failedTiles: latestStats.failed,
+      dataWarnings: dataWarnings(tilesetInfos(), now),
       estimatedTiles,
     };
   }
@@ -930,6 +935,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           dtm,
           data: marginData,
           basemapCredits: basemapCredits(),
+          sourceYears: basemapSourceYears(),
           date: now,
         });
 
@@ -1002,6 +1008,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     dpi,
     blocksRendered: vectorMode ? 1 : totalBlocks,
     failedTiles: latestStats.failed,
+    dataWarnings: dataWarnings(tilesetInfos(), now),
     estimatedTiles,
   };
 }

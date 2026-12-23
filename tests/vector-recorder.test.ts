@@ -153,6 +153,19 @@ test('save/restore : q/Q seulement autour d’un découpage, état PDF suivi au 
   assert.match(s, /q\n0 0 m\n5 0 l\n5 5 l\n0 5 l\nh\nW n\n0 0 1 rg\n[\s\S]*f\nQ\n0 0 m\n1 0 l\n1 1 l\n0 1 l\nh\nf\n$/);
 });
 
+test('découpage de tuile : élargi pour recouvrir la tuile voisine, les autres découpages intacts', () => {
+  const quad = (pts: number[][]) => {
+    const { rec, text } = recorder();
+    rec.save();
+    rec.beginPath();
+    pts.forEach(([x, y], i) => (i ? rec.lineTo(x, y) : rec.moveTo(x, y)));
+    rec.clip();
+    return text();
+  };
+  assert.match(quad([[10, 10], [10, 30], [50, 30], [50, 10]]), /9\.64 9\.64 m\n9\.64 30\.36 l\n50\.36 30\.36 l\n50\.36 9\.64 l\nW n/);
+  assert.match(quad([[10, 10], [12, 30], [50, 30], [50, 10]]), /10 10 m\n12 30 l\n50 30 l\n50 10 l\nW n/);
+});
+
 test('regroupement : tracés opaques de même style en un seul chemin, motifs regroupés par motif', () => {
   const { rec, text } = recorder();
   rec.strokeStyle = '#000';

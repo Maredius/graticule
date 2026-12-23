@@ -41,6 +41,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from tileset_dates import description
+
 WFS = "https://data.geopf.fr/wfs/ows"
 FUEL = (
     "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/"
@@ -508,6 +510,7 @@ def main() -> None:
             # (--drop-rate=1), ni petites emprises fondues en carrés (tiny polygon reduction).
             "--no-tile-size-limit", "--no-feature-limit", "--drop-rate=1", "--no-tiny-polygon-reduction",
             "--no-tile-stats", "--quiet", f"--temporary-directory={work}",
+            f"--description={description()}",
             "--layer=bdtopo", "--read-parallel", str(geojson),
         ],
         check=True,

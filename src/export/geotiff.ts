@@ -227,7 +227,7 @@ function writeIfd(view: DataView, at: number, tags: Tag[], next: number): void {
       extra += bytes + (bytes & 1);
     }
     if (typeof t.values === 'string') {
-      for (let k = 0; k < t.values.length; k++) view.setUint8(p + k, t.values.charCodeAt(k) & 0x7f);
+      for (let k = 0; k < t.values.length; k++) view.setUint8(p + k, t.values.charCodeAt(k));
       view.setUint8(p + t.values.length, 0);
       return;
     }
@@ -281,7 +281,10 @@ export function encodeGeoTiff(input: GeoTiffInput, onProgress?: (ratio: number) 
 
   // Répertoires en tête (tailles connues : les décalages ne changent pas la taille des IFD).
   const geo = geoTags(input);
-  const description: Tag[] = input.description ? [{ id: 270, type: ASCII, values: input.description }] : [];
+  // Description en UTF-8, un caractère par octet : l'usage pour les accents dans une étiquette
+  // ASCII, et l'encodage que GDAL et QGIS attendent.
+  const utf8 = String.fromCharCode(...new TextEncoder().encode(input.description ?? ''));
+  const description: Tag[] = utf8 ? [{ id: 270, type: ASCII, values: utf8 }] : [];
   const software: Tag[] = [{ id: 305, type: ASCII, values: 'Graticule' }];
   const extraOf = (i: number) => (i === 0 ? [...description, ...software, ...geo] : []);
   const dummy = (l: Level) => l.tiles.map(() => 0);

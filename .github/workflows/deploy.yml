@@ -11,7 +11,16 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Rien n'est mis en ligne si les types, le build ou un test échouent.
+  verify:
+    uses: ./.github/workflows/check.yml
+    with:
+      deploy: true
+    permissions:
+      contents: read
+
   build-and-deploy:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
