@@ -313,7 +313,7 @@ function isBridgeFeature(rf: RenderFeature): boolean {
   if (BRIDGE_LAYERS.has(layer)) return true;
   if (layer === 'routier_liaison') {
     const symbo = rf.get('symbo');
-    return symbo === 'PONT_LIN' || symbo === 'PONT_MOBILE_LIN';
+    return symbo === 'PONT_LIN' || symbo === 'PONT_MOBILE_LIN' || symbo === 'PONT_PASSERELLE';
   }
   return false;
 }

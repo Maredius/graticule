@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import RenderFeature from 'ol/render/Feature.js';
 import Style from 'ol/style/Style.js';
 import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, RACETRACK_LABELS, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction, splitStyleFunction } from '../src/map/dtm50/style.ts';
-import { mm } from '../src/map/dtm50/palette.ts';
+import { DTM50, mm } from '../src/map/dtm50/palette.ts';
+import { routeMarkerShape } from '../src/map/dtm50/pictos.ts';
 
 const boundary = (symbo: string) =>
   new RenderFeature('LineString', [0, 0, 10_000, 0], [4], 2, { layer: 'limite_lin', symbo }, undefined);
@@ -194,4 +195,60 @@ test('rôles mainAbove et mainSymbols : aucune écriture avec les réseaux, aucu
   assert.ok(above.every((st) => !st.getText()));
   assert.ok(symbols.some((st) => st.getText()));
   assert.ok(symbols.every((st) => !st.getStroke() && !st.getFill()));
+});
+
+const lineFeature = (layer: string, symbo: string, props = {}, length = 10_000) =>
+  new RenderFeature('LineString', [0, 0, length, 0], [4], 2, { layer, symbo, ...props }, undefined);
+const mmOf = (px: number) => +(px / mm(1)).toFixed(3);
+
+test('câble et remontée mécanique : tireté noir L00032 et nature écrite (PO_0908)', () => {
+  for (const [symbo, label] of [
+    ['CABLE', 'câble'],
+    ['REMONTEE_MEC', 'remontée mécanique'],
+  ]) {
+    const styles = styled(lineFeature('bati_lin', symbo));
+    const stroke = styles.find((st) => st.getStroke())!.getStroke()!;
+    assert.equal(stroke.getColor(), DTM50.black);
+    assert.equal(mmOf(stroke.getWidth()!), 0.2);
+    assert.deepEqual(stroke.getLineDash()!.map(mmOf), [2, 0.5]);
+    assert.deepEqual(texts(styles), [label]);
+  }
+  // Trop court pour son écriture : le trait seul.
+  assert.deepEqual(texts(styled(lineFeature('bati_lin', 'CABLE', {}, 5))), []);
+});
+
+test('tramway et funiculaire : même symbole Carline, trait noir de 0,15 mm (PO_1992)', () => {
+  for (const symbo of ['TRANSPORT_URBAIN', 'FUNI_CREMAILLERE']) {
+    const strokes = styled(lineFeature('ferre', symbo)).flatMap((st) => st.getStroke() ?? []);
+    assert.equal(strokes.length, 1);
+    assert.equal(strokes[0].getColor(), DTM50.black);
+  }
+});
+
+test('layon non dessiné (EC040), pistes en dur et en herbe en bleu 072 plein (PO_0054, PO_0055)', () => {
+  assert.equal(styled(lineFeature('limite_lin', 'LAYON')).length, 0);
+  for (const symbo of ['PISTE_DUR', 'PISTE_HERBE']) assert.equal(styled(surf(symbo))[0].getFill()!.getColor(), DTM50.blue072);
+});
+
+test('passerelle : trait L00011 et « V » d’extrémité (PO_7024)', () => {
+  const [deck, ends] = styled(lineFeature('routier_liaison', 'PONT_PASSERELLE'));
+  assert.equal(mmOf(deck.getStroke()!.getWidth()!), 0.3);
+  assert.ok(ends.getRenderer());
+});
+
+test('col : symbole P00029 d’après le nom, les tuiles du 1:50 000 ne typant pas les cols (PO_1751)', () => {
+  const relief = (texte: string) =>
+    withFakeCanvas(() => styled(new RenderFeature('Point', [0, 0], [], 2, { layer: 'toponyme_oro_ponc', txt_typo: 'TYPO_G_7', texte }, undefined)));
+  assert.ok(relief('Col du Midi')[0].getImage());
+  for (const other of ['Collet Blanc', 'Colline du Fort', 'Pointe Lachenal']) assert.equal(relief(other)[0].getImage(), null);
+});
+
+test('cartouches de route : tailles du catalogue, élargis pour un long numéro (P00158, P00268, P00160, LPO_011)', () => {
+  for (const kind of ['motorway', 'national'] as const) {
+    assert.deepEqual([routeMarkerShape(kind, 2).w, routeMarkerShape(kind, 2).h], [4.5, 2.25]);
+    assert.ok(routeMarkerShape(kind, 5).w > 5.5);
+  }
+  assert.deepEqual([routeMarkerShape('local', 2.5).w, routeMarkerShape('local', 2.5).h], [3.8, 3.8]);
+  const long = routeMarkerShape('local', 5);
+  assert.ok(long.w > 5.3 && long.h === 3.8);
 });
