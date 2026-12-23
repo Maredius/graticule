@@ -80,6 +80,7 @@ DATASETS = {
         "tippecanoe": ["--layer=haies", "--exclude-all"],
     },
     "hta": {
+        "record": "https://www.data.gouv.fr/api/1/datasets/ore-lignes-electriques-aeriennes-moyenne-tension-hta/",
         # Export GeoJSON (WGS 84) de l'open data, essayé dans l'ordre.
         "urls": [
             "https://portail.agenceore.fr/api/explore/v2.1/catalog/datasets/reseau-aerien-moyenne-tension-hta/exports/geojson",
@@ -185,11 +186,13 @@ def to_flatgeobuf(name: str, gpkg: Path, out: Path) -> None:
     log(f"  {out.name} : {m.group(1) if m else '?'} objets")
 
 
-def modified_date(export_url: str) -> str | None:
-    """Dernière mise à jour d'un jeu Opendatasoft, d'après sa fiche ; `None` si illisible."""
+def modified_date(name: str) -> str | None:
+    """Dernière mise à jour du jeu d'après sa fiche data.gouv.fr ; `None` si elle est illisible.
+
+    Le portail d'origine ne donne plus que l'export : sa fiche répond « 410 Gone »."""
     try:
-        metas = json.loads(fetch_text(export_url.removesuffix("/exports/geojson")))["metas"]["default"]
-        return metas.get("modified") or metas.get("data_processed")
+        record = json.loads(fetch_text(DATASETS[name]["record"]))
+        return record["harvest"]["modified_at"]
     except Exception as err:
         log(f"  date du jeu inconnue ({err})")
         return None
@@ -216,7 +219,8 @@ def prepare_download(name: str, work: Path, out: Path) -> str | None:
          "-nlt", "PROMOTE_TO_MULTI", "-skipfailures", "-lco", "SPATIAL_INDEX=NO",
          "-where", "OGR_GEOMETRY IN ('LINESTRING', 'MULTILINESTRING')"])
     dest.unlink()
-    return modified_date(url)
+    # La fiche décrit le jeu de l'Agence ORE, pas les exports de secours d'Enedis.
+    return modified_date(name) if "agenceore" in url else None
 
 
 def prepare_zone(name: str, entry: str, work: Path, out: Path) -> None:
