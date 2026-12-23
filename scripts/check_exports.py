@@ -6,7 +6,7 @@ Contrôle des exports de référence (fichiers de `scripts/reference-exports.ts`
 - alertes affichées par le site à la fin de l'export ;
 - PDF : une page au format de la feuille, numéro, noms de villes, nombre de mots, sources datées ;
 - GeoTIFF : échelle exacte au 1:50 000 et coins de la feuille à leur place (DPS DTM50 § 3.14.2) ;
-- contenu : part de chaque famille de couleurs (eau, végétation, brun, noir) dans chaque case de la
+- contenu : encre de chaque famille de couleurs (eau, végétation, brun, noir) dans chaque case de la
   carte, comparée à celle de la référence. Une couche ou une zone absente se voit ainsi même
   quand l'export se termine sans alerte.
 
@@ -40,8 +40,8 @@ SOURCES = ("Plan IGN", "BD TOPO", "RPG", "BD HAIE", "épaves", "réseau HTA", "p
 PDF_TOLERANCE = 0.1
 SHEET_TOLERANCE = 0.1
 CELL_TOLERANCE = 0.25
-# Part de surface sous laquelle un écart relatif ne veut rien dire.
-MIN_SHARE = 0.01
+# Quantité d'encre sous laquelle un écart relatif ne veut rien dire.
+MIN_SHARE = 0.002
 # Un pixel d'arrondi en dimensions.
 SCALE_TOLERANCE = 0.0005
 # Le bord sud est un parallèle, donc un arc : il déborde de 0,3 mm la ligne de ses coins.
@@ -66,23 +66,24 @@ def measure_pdf(path: Path) -> dict:
 
 
 def shares(rgb) -> list[dict]:
-    """Part de chaque famille de couleurs dans les `GRID` × `GRID` cases, ligne par ligne."""
+    """Encre moyenne (0 à 1) de chaque famille de couleurs dans les `GRID` × `GRID` cases.
+
+    Moyenne d'intensités et non compte de pixels au-dessus d'un seuil : le lissage des traits fins,
+    qui change avec la version de Chromium, étale l'encre sans en changer la quantité.
+    """
     import numpy as np
 
     out = []
     for rows in np.array_split(rgb, GRID, axis=1):
         for cell in np.array_split(rows, GRID, axis=2):
             r, g, b = cell.astype(np.int16)
-            top, low = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
-            dark = top < 110
-            tinted = ~dark & (top - low > 8)
-            masks = (
-                tinted & (b == top) & (g > r),
-                tinted & (g == top) & (g > b),
-                tinted & (r == top) & (g >= b),
-                dark,
+            inks = (
+                np.minimum(g, b) - r,
+                g - np.maximum(r, b),
+                np.where(r >= g, r - b, 0),
+                255 - np.maximum(np.maximum(r, g), b),
             )
-            out.append({k: round(float(m.mean()), 4) for k, m in zip(FAMILIES, masks)})
+            out.append({k: round(float(ink.clip(0).mean()) / 255, 5) for k, ink in zip(FAMILIES, inks)})
     return out
 
 
@@ -120,7 +121,7 @@ def compare_shares(cells: list[dict], reference: list[dict]) -> list[str]:
         now = sum(c[family] for c in cells) / len(cells)
         before = sum(c[family] for c in reference) / len(reference)
         if abs(now - before) > max(before, MIN_SHARE) * SHEET_TOLERANCE:
-            out.append(f"{family} : {now:.1%} de la carte au lieu de {before:.1%}")
+            out.append(f"{family} : encre {now:.2%} au lieu de {before:.2%}")
         far = [
             f"{chr(65 + i // GRID)}{i % GRID + 1}"
             for i, (c, r) in enumerate(zip(cells, reference))
@@ -182,6 +183,8 @@ def main() -> int:
             if args.update:
                 expected |= {"words": pdf["words"], "ink": pdf["ink"], "cells": tif["cells"]}
             found += problems(pdf, tif, expected, number)
+            total = {k: sum(c[k] for c in tif["cells"]) / len(tif["cells"]) for k in FAMILIES}
+            print(f"{number} : {pdf['words']} mots, encre", ", ".join(f"{k} {v:.2%}" for k, v in total.items()))
         for problem in found:
             print(f"::error::{number} : {problem}")
         failed = failed or bool(found)
