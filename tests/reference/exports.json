@@ -1,0 +1,105 @@
+{
+  "sheets": {
+    "2221-3": {
+      "center": [
+        2.1667,
+        46.625
+      ],
+      "names": [
+        "Châteaumeillant",
+        "La Châtre"
+      ],
+      "words": 3329,
+      "ink": 0.724,
+      "cells": [
+        {"eau": 0.0371, "végétation": 0.3657, "brun": 0.3808, "noir": 0.0327},
+        {"eau": 0.047, "végétation": 0.3772, "brun": 0.3423, "noir": 0.0422},
+        {"eau": 0.0443, "végétation": 0.328, "brun": 0.2867, "noir": 0.0466},
+        {"eau": 0.0612, "végétation": 0.2499, "brun": 0.2759, "noir": 0.0292},
+        {"eau": 0.0379, "végétation": 0.2877, "brun": 0.3031, "noir": 0.0328},
+        {"eau": 0.0471, "végétation": 0.4117, "brun": 0.2877, "noir": 0.0341},
+        {"eau": 0.0539, "végétation": 0.3917, "brun": 0.291, "noir": 0.0368},
+        {"eau": 0.0439, "végétation": 0.322, "brun": 0.3228, "noir": 0.0404},
+        {"eau": 0.0453, "végétation": 0.3062, "brun": 0.2524, "noir": 0.044},
+        {"eau": 0.0464, "végétation": 0.2722, "brun": 0.2781, "noir": 0.0261},
+        {"eau": 0.057, "végétation": 0.2616, "brun": 0.2719, "noir": 0.0318},
+        {"eau": 0.0433, "végétation": 0.2801, "brun": 0.2736, "noir": 0.0257},
+        {"eau": 0.0555, "végétation": 0.2955, "brun": 0.3422, "noir": 0.0331},
+        {"eau": 0.0488, "végétation": 0.3412, "brun": 0.2841, "noir": 0.0386},
+        {"eau": 0.05, "végétation": 0.3374, "brun": 0.2592, "noir": 0.0404},
+        {"eau": 0.0473, "végétation": 0.286, "brun": 0.2793, "noir": 0.0387},
+        {"eau": 0.0423, "végétation": 0.318, "brun": 0.2639, "noir": 0.0299},
+        {"eau": 0.0481, "végétation": 0.2968, "brun": 0.2924, "noir": 0.0331},
+        {"eau": 0.0331, "végétation": 0.2726, "brun": 0.4207, "noir": 0.0323},
+        {"eau": 0.0355, "végétation": 0.3222, "brun": 0.4916, "noir": 0.0254},
+        {"eau": 0.0469, "végétation": 0.3074, "brun": 0.4349, "noir": 0.0292},
+        {"eau": 0.0421, "végétation": 0.2897, "brun": 0.4425, "noir": 0.0377},
+        {"eau": 0.0473, "végétation": 0.3403, "brun": 0.3353, "noir": 0.0373},
+        {"eau": 0.0564, "végétation": 0.3706, "brun": 0.318, "noir": 0.0329},
+        {"eau": 0.0449, "végétation": 0.282, "brun": 0.403, "noir": 0.0433},
+        {"eau": 0.0519, "végétation": 0.3728, "brun": 0.339, "noir": 0.0372},
+        {"eau": 0.0465, "végétation": 0.3419, "brun": 0.3544, "noir": 0.0396},
+        {"eau": 0.0607, "végétation": 0.268, "brun": 0.327, "noir": 0.0394},
+        {"eau": 0.0532, "végétation": 0.3163, "brun": 0.3116, "noir": 0.0397},
+        {"eau": 0.0484, "végétation": 0.3064, "brun": 0.3406, "noir": 0.035},
+        {"eau": 0.0615, "végétation": 0.3238, "brun": 0.3009, "noir": 0.0343},
+        {"eau": 0.0544, "végétation": 0.3674, "brun": 0.3155, "noir": 0.0419},
+        {"eau": 0.0476, "végétation": 0.3659, "brun": 0.3489, "noir": 0.0406},
+        {"eau": 0.0502, "végétation": 0.3586, "brun": 0.2263, "noir": 0.0453},
+        {"eau": 0.0585, "végétation": 0.3351, "brun": 0.2613, "noir": 0.0412},
+        {"eau": 0.0731, "végétation": 0.2976, "brun": 0.3352, "noir": 0.0371}
+      ]
+    },
+    "1625-3": {
+      "center": [
+        -1.8333,
+        48.625
+      ],
+      "names": [
+        "Dol-de-Bretagne",
+        "Cancale",
+        "Saint-Malo"
+      ],
+      "words": 2965,
+      "ink": 0.691,
+      "cells": [
+        {"eau": 0.9974, "végétation": 0.0003, "brun": 0.0, "noir": 0.0006},
+        {"eau": 0.9963, "végétation": 0.0011, "brun": 0.0, "noir": 0.001},
+        {"eau": 0.9855, "végétation": 0.0018, "brun": 0.0025, "noir": 0.0039},
+        {"eau": 0.9917, "végétation": 0.0006, "brun": 0.0, "noir": 0.0023},
+        {"eau": 1.0, "végétation": 0.0, "brun": 0.0, "noir": 0.0},
+        {"eau": 1.0, "végétation": 0.0, "brun": 0.0, "noir": 0.0},
+        {"eau": 0.6669, "végétation": 0.0692, "brun": 0.1419, "noir": 0.0302},
+        {"eau": 0.3685, "végétation": 0.1428, "brun": 0.2847, "noir": 0.0433},
+        {"eau": 0.3656, "végétation": 0.1018, "brun": 0.2958, "noir": 0.0628},
+        {"eau": 0.9917, "végétation": 0.0009, "brun": 0.0002, "noir": 0.0017},
+        {"eau": 1.0, "végétation": 0.0, "brun": 0.0, "noir": 0.0},
+        {"eau": 0.9996, "végétation": 0.0, "brun": 0.0, "noir": 0.0004},
+        {"eau": 0.053, "végétation": 0.1641, "brun": 0.5006, "noir": 0.0777},
+        {"eau": 0.0381, "végétation": 0.247, "brun": 0.4281, "noir": 0.0622},
+        {"eau": 0.5762, "végétation": 0.0954, "brun": 0.1792, "noir": 0.0495},
+        {"eau": 0.9673, "végétation": 0.0029, "brun": 0.0, "noir": 0.0184},
+        {"eau": 0.9636, "végétation": 0.0038, "brun": 0.0, "noir": 0.0178},
+        {"eau": 0.9641, "végétation": 0.0032, "brun": 0.0, "noir": 0.0187},
+        {"eau": 0.1401, "végétation": 0.1941, "brun": 0.3856, "noir": 0.0862},
+        {"eau": 0.0314, "végétation": 0.3004, "brun": 0.4341, "noir": 0.064},
+        {"eau": 0.1133, "végétation": 0.2528, "brun": 0.4508, "noir": 0.0465},
+        {"eau": 0.438, "végétation": 0.1492, "brun": 0.2738, "noir": 0.0292},
+        {"eau": 0.521, "végétation": 0.1455, "brun": 0.2282, "noir": 0.0292},
+        {"eau": 0.4691, "végétation": 0.164, "brun": 0.2657, "noir": 0.0292},
+        {"eau": 0.3894, "végétation": 0.1664, "brun": 0.2646, "noir": 0.0506},
+        {"eau": 0.0671, "végétation": 0.2543, "brun": 0.3535, "noir": 0.0565},
+        {"eau": 0.0395, "végétation": 0.3083, "brun": 0.3859, "noir": 0.0411},
+        {"eau": 0.0522, "végétation": 0.2706, "brun": 0.4015, "noir": 0.0425},
+        {"eau": 0.0601, "végétation": 0.2398, "brun": 0.4696, "noir": 0.0581},
+        {"eau": 0.0509, "végétation": 0.274, "brun": 0.4158, "noir": 0.052},
+        {"eau": 0.2268, "végétation": 0.2256, "brun": 0.3427, "noir": 0.0689},
+        {"eau": 0.0306, "végétation": 0.3032, "brun": 0.4382, "noir": 0.0562},
+        {"eau": 0.0428, "végétation": 0.2968, "brun": 0.4132, "noir": 0.0438},
+        {"eau": 0.0534, "végétation": 0.3226, "brun": 0.4001, "noir": 0.05},
+        {"eau": 0.0375, "végétation": 0.2967, "brun": 0.4527, "noir": 0.0491},
+        {"eau": 0.0456, "végétation": 0.3303, "brun": 0.4254, "noir": 0.0404}
+      ]
+    }
+  }
+}

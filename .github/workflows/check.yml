@@ -34,6 +34,8 @@ jobs:
       - run: npm run build
       - run: npm run check:bundle
       - run: npm test
+      # Les tests du retour arrière passent aussi par le vrai rclone, sur un dossier local.
+      - run: curl -fsSL https://rclone.org/install.sh | sudo bash
       - run: python3 -m unittest discover -s tests -p '*_test.py'
 
   e2e:

@@ -352,7 +352,7 @@ npm test         # tests unitaires (node:test) : coupure, projections, papier, q
 npm run test:e2e # build puis test de bout en bout (Playwright, réseau simulé)
 ```
 
-`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Les valeurs attendues viennent de références externes (proj4, arcs de l'ellipsoïde WGS 84, DPS et AC DTM50, norme Code 39), pas du code testé. `python3 -m unittest discover -s tests -p '*_test.py'` teste la mise à jour planifiée des tuiles. `npm run test:e2e` construit le site, le sert avec `vite preview` et le pilote dans Chromium : chargement, changement de série et déplacement de la feuille, export PDF (570 × 750 mm, 780 mm en bilingue), tuiles indisponibles et annulation ; aucune requête ne sort vers la Géoplateforme (`PW_CHROMIUM_PATH` pour un Chromium local). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build, tests unitaires et test de bout en bout, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi. La mise en ligne (`deploy.yml`) appelle le même workflow, sans l'audit : rien n'est publié si les types, le build, le budget de taille ou un test échouent.
+`npm run build` vérifie les types ; `npm test` lance les tests de `tests/` (Node 22 lit le TypeScript directement). Les valeurs attendues viennent de références externes (proj4, arcs de l'ellipsoïde WGS 84, DPS et AC DTM50, norme Code 39), pas du code testé. `python3 -m unittest discover -s tests -p '*_test.py'` teste la mise à jour planifiée des tuiles, le retour arrière et le contrôle des exports de référence. `npm run test:e2e` construit le site, le sert avec `vite preview` et le pilote dans Chromium : chargement, changement de série et déplacement de la feuille, export PDF (570 × 750 mm, 780 mm en bilingue), tuiles indisponibles et annulation ; aucune requête ne sort vers la Géoplateforme (`PW_CHROMIUM_PATH` pour un Chromium local). Il n'y a pas de linter séparé. Sur chaque PR, le workflow `.github/workflows/check.yml` lance build, tests unitaires et test de bout en bout, puis `npm audit --omit=dev --audit-level=high` (failles élevées des dépendances du site) ; l'audit tourne aussi chaque lundi. La mise en ligne (`deploy.yml`) appelle le même workflow, sans l'audit : rien n'est publié si les types, le build, le budget de taille ou un test échouent.
 
 Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `scripts/communes-population.py` (populations INSEE) et `scripts/agri-tiles.py` (tuiles RPG, BD HAIE et HTA), `scripts/bdtopo-tiles.py` (objets rares de la BD TOPO) et `scripts/maritime-tiles.py` (objets maritimes du Shom) demandent Python 3.
 
@@ -425,8 +425,27 @@ src/
 public/dtm50/                     Motifs du catalogue (patterns/) et obstacles du SIA (obstacles-sia.json)
 tests/                            Tests unitaires (npm test) ; tests/e2e/ : bout en bout (npm run test:e2e)
 public/sw.js                      Cache local des tuiles PMTiles (service worker)
-scripts/                          Obstacles du SIA, populations INSEE, limites ADMIN EXPRESS, tuiles RPG / BD HAIE / HTA / Plan IGN
+scripts/                          Obstacles du SIA, populations INSEE, limites ADMIN EXPRESS, tuiles RPG / BD HAIE / HTA / Plan IGN,
+                                  versions gardées (versions.py), exports de référence
 ```
+
+### Retour arrière et alertes
+
+Chaque mise en ligne garde la version qu'elle remplace, dans le même bucket, sous `tiles/versions/` ([`scripts/versions.py`](scripts/versions.py)) : les 10 dernières versions du site, 3 versions des petits fichiers de tuiles (BD TOPO, Shom, HTA) et une seule des gros (Plan IGN, RPG, haies). Le volume stocké double donc environ, avec 11,4 Go de plus.
+
+| Pour | Onglet Actions, « Run workflow » |
+| --- | --- |
+| Voir les versions gardées | « Restore tiles », jeu `liste` : tableau dans le résumé de l'exécution |
+| Revenir à la version précédente du site | « Deploy Graticule to Scaleway », version `precedente` (ou une version de la liste) |
+| Revenir à la version précédente d'un fichier de tuiles | « Restore tiles », jeu voulu (`plan-ign` remet ses deux fichiers ensemble) |
+
+Après un retour arrière, la mise à jour planifiée est suspendue, sinon elle remettrait la version écartée : le workflow planifié échoue avec un message qui le rappelle. Pour le site, elle reprend à la prochaine fusion dans `main` ou à un lancement sans version ; pour les tuiles, au prochain lancement à la main de « Build agri tiles » ou « Build Plan IGN tiles ». Le fichier de tuiles écarté est gardé à son tour : relancer « Restore tiles » défait l'opération.
+
+**Exports de référence.** Après chaque mise en ligne du site ou des tuiles, et chaque lundi, le workflow « Reference exports » ouvre le site en ligne, exporte en PDF vectoriel et en GeoTIFF deux feuilles réelles (2221-3 pour le bocage, 1625-3 pour le littoral), puis les contrôle avec des outils étrangers au site (pypdfium2, rasterio) : aucune alerte d'export, format de la feuille, noms de villes, sources datées en marge, échelle au 1:50 000 et coins de la feuille à moins de 0,5 mm, et part d'eau, de végétation, de brun et de noir dans 36 cases de la carte. Un écart de plus de 10 % sur la feuille, ou de 25 % dans une case, avec les valeurs de `tests/reference/exports.json` fait échouer le contrôle. Quand la carte change exprès, relancer le workflow avec l'option `update` et proposer en PR le fichier `exports.json` de son artefact. Ce contrôle voit une couche absente, une zone vide ou une feuille mal placée ; il ne juge ni l'exactitude de chaque objet ni la conformité complète au catalogue.
+
+**Alertes.** Quand un de ces workflows échoue, « Alert » ouvre un ticket « Échec : … » (étiquette `alerte`) avec le lien de l'exécution, le complète aux échecs suivants et le ferme au premier succès.
+
+En local : `node scripts/reference-exports.ts DOSSIER`, puis `python3 scripts/check_exports.py DOSSIER` (paquets : `scripts/check_exports.requirements.txt`).
 
 ### Principes d'architecture
 

@@ -49,23 +49,39 @@ jobs:
       code: ${{ steps.due.outputs.code }}
     steps:
       - uses: actions/checkout@v4
+      # Jeux dont une ancienne version a été remise en ligne à la main (restore-tiles.yml).
+      - id: held
+        if: ${{ github.event_name == 'schedule' }}
+        env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          held=$(python3 scripts/versions.py held rpg haies hta bdtopo maritime)
+          echo "sets=$held" >> "$GITHUB_OUTPUT"
       - id: due
         env:
           EVENT: ${{ github.event_name }}
           ONLY: ${{ inputs.only }}
           SITE_URL: ${{ vars.SITE_URL }}
+          HELD: ${{ steps.held.outputs.sets }}
         run: |
           code=0
           all=(rpg haies hta bdtopo maritime)
           if [ "$EVENT" = "schedule" ]; then
-            sets=$(python3 scripts/tiles_refresh.py due "${all[@]}") || code=$?
+            sets=$(python3 scripts/tiles_refresh.py due --held "$HELD" "${all[@]}") || code=$?
           elif [ -n "$ONLY" ]; then
             sets=$(python3 scripts/tiles_refresh.py due --force "$ONLY") || code=$?
           else
             sets=$(python3 scripts/tiles_refresh.py due --force "${all[@]}") || code=$?
           fi
-          # Code 3 : un fichier du site est illisible. Les jeux à refaire le sont quand même, et
-          # le job `unreadable` met le workflow en échec.
+          # Code 3 : un fichier du site est illisible ou suspendu. Les jeux à refaire le sont
+          # quand même, et le job `unreadable` met le workflow en échec.
           [ "$code" = 0 ] || [ "$code" = 3 ] || exit "$code"
           echo "sets=$sets" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -77,7 +93,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: |
-          echo "::error::Fichier du site illisible : voir le job « due »."
+          echo "::error::Fichier du site illisible, ou suspendu après un retour arrière : voir le job « due »."
           exit 1
 
   build:
@@ -158,12 +174,13 @@ jobs:
           RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
           RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+          RELEASE: ${{ github.event_name != 'schedule' && '1' || '' }}
         run: |
           curl -fsSL https://rclone.org/install.sh | sudo bash
-          # copy (et non sync) : seuls les fichiers fabriqués sont remplacés.
-          rclone copy "$RUNNER_TEMP/tiles" "SCW:${{ secrets.SCW_BUCKET }}/tiles" \
-            --include "*.pmtiles" --s3-chunk-size 64M \
-            --header-upload "Cache-Control: public, max-age=86400" --progress
+          # Le fichier remplacé est gardé dans le bucket (retour arrière : restore-tiles.yml). Un
+          # lancement à la main met fin à la suspension qui suit un retour arrière.
+          python3 scripts/versions.py publish-tiles "$RUNNER_TEMP/tiles" ${RELEASE:+--release}
 
       - name: Purge Scaleway Edge Services cache
         if: ${{ github.event_name == 'schedule' || inputs.upload }}
@@ -172,17 +189,7 @@ jobs:
           PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
           EDGE_SECRET_KEY: ${{ secrets.SCW_EDGE_SECRET_KEY }}
           FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
-        run: |
-          if [ -z "$PIPELINE_ID" ]; then
-            echo "::warning::SCW_EDGE_PIPELINE_ID non défini : purge du cache Edge Services ignorée."
-            exit 0
-          fi
-          TOKEN="${EDGE_SECRET_KEY:-$FALLBACK_SECRET_KEY}"
-          curl --fail-with-body -sS -X POST \
-            "https://api.scaleway.com/edge-services/v1beta1/purge-requests" \
-            -H "X-Auth-Token: ${TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d "{\"pipeline_id\": \"${PIPELINE_ID}\", \"all\": true}"
+        run: scripts/purge-cache.sh
 
       # Les PMTiles se lisent par requêtes partielles : le site doit répondre 206 à un `Range`.
       - name: Check HTTP Range requests on the site

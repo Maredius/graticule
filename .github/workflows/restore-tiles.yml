@@ -1,0 +1,66 @@
+name: Restore tiles
+
+# Retour arrière des tuiles : remet en ligne une version gardée par `scripts/versions.py` au moment
+# de son remplacement. Le fichier écarté est gardé à son tour : l'opération peut être défaite.
+# La mise à jour planifiée du jeu est ensuite suspendue (et son workflow en échec chaque semaine)
+# jusqu'à ce que « Build agri tiles » ou « Build Plan IGN tiles » soit lancé à la main.
+#
+# « liste » affiche les versions gardées, tuiles et site, dans le résumé de l'exécution. Le site se
+# remet en ligne avec le workflow « Deploy Graticule to Scaleway » et son champ `version`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      set:
+        description: "Jeu à remettre en ligne (« plan-ign » : ses deux fichiers), ou liste des versions"
+        type: choice
+        options: [liste, plan-ign, bdtopo, maritime, hta, rpg, haies]
+        default: liste
+      version:
+        description: "Version (voir la liste) ; vide : la dernière remplacée"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-tiles
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    env:
+      RCLONE_CONFIG_SCW_TYPE: s3
+      RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+      RCLONE_CONFIG_SCW_REGION: fr-par
+      RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+      RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      BUCKET: ${{ secrets.SCW_BUCKET }}
+      SET: ${{ inputs.set }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - name: Restore
+        if: ${{ inputs.set != 'liste' }}
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          names=("$SET")
+          [ "$SET" = "plan-ign" ] && names+=(plan-ign-bati)
+          python3 scripts/versions.py restore-tiles "${names[@]}" --version "$VERSION"
+
+      - name: Purge Scaleway Edge Services cache
+        if: ${{ inputs.set != 'liste' }}
+        env:
+          PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
+          EDGE_SECRET_KEY: ${{ secrets.SCW_EDGE_SECRET_KEY }}
+          FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+        run: scripts/purge-cache.sh
+
+      - name: List versions
+        if: ${{ !cancelled() }}
+        run: python3 scripts/versions.py list | tee -a "$GITHUB_STEP_SUMMARY"

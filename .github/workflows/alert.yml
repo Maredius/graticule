@@ -1,0 +1,50 @@
+name: Alert
+
+# Alerte visible quand un workflow d'exploitation échoue : un ticket (« issue ») par workflow,
+# ouvert au premier échec, complété à chaque échec suivant et fermé au premier succès. Le dépôt
+# est public : le ticket ne contient que le nom du workflow et le lien de l'exécution.
+
+on:
+  workflow_run:
+    workflows:
+      - Deploy Graticule to Scaleway
+      - Build agri tiles (RPG, BD HAIE, HTA, BD TOPO, maritime)
+      - Build Plan IGN tiles
+      - Restore tiles
+      - Reference exports
+    types: [completed]
+    branches: [main]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: alert-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    if: ${{ contains(fromJSON('["success", "failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NAME: ${{ github.event.workflow_run.name }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - run: |
+          export TITLE="Échec : $NAME"
+          number=$(gh issue list --state open --label alerte --limit 100 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ "$CONCLUSION" = "success" ]; then
+            [ -z "$number" ] || gh issue close "$number" --comment "De nouveau en succès : $RUN_URL"
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --body "Nouvel échec : $RUN_URL"
+          else
+            gh label create alerte --color B60205 --description "Échec d'un workflow d'exploitation" --force
+            gh issue create --title "$TITLE" --label alerte \
+              --body "Le workflow « $NAME » a échoué : $RUN_URL
+
+          Marche à suivre : README, « Retour arrière et alertes ». Ce ticket se ferme seul au prochain succès."
+          fi

@@ -1,0 +1,74 @@
+name: Reference exports
+
+# Exports de référence faits sur le site en ligne, avec les vraies données, puis contrôlés par des
+# outils indépendants (voir scripts/check_exports.py) : une donnée fausse, absente ou mal placée se
+# voit ici même si chaque workflow a réussi. Après chaque mise en ligne du site ou des tuiles, et
+# chaque lundi. En cas d'échec, « Alert » ouvre un ticket et les fichiers sont gardés 14 jours.
+
+on:
+  workflow_run:
+    workflows:
+      - Deploy Graticule to Scaleway
+      - Build agri tiles (RPG, BD HAIE, HTA, BD TOPO, maritime)
+      - Build Plan IGN tiles
+      - Restore tiles
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      update:
+        description: "Mesurer sans juger : la nouvelle référence est dans l'artefact, à proposer en PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Plusieurs mises en ligne rapprochées : seul le dernier état du site est contrôlé.
+concurrency:
+  group: reference-exports
+  cancel-in-progress: true
+
+jobs:
+  exports:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: pip install --quiet -r scripts/check_exports.requirements.txt
+
+      - name: Export the reference sheets
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: node scripts/reference-exports.ts "$RUNNER_TEMP/exports"
+
+      - name: Check the exports
+        shell: bash # avec pipefail : l'échec du contrôle passe à travers tee
+        env:
+          UPDATE: ${{ inputs.update && '--update' || '' }}
+        run: |
+          code=0
+          python3 scripts/check_exports.py "$RUNNER_TEMP/exports" $UPDATE | tee "$RUNNER_TEMP/exports/controle.txt" || code=$?
+          cp tests/reference/exports.json "$RUNNER_TEMP/exports/"
+          { echo '```'; cat "$RUNNER_TEMP/exports/controle.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Keep the exports
+        if: ${{ failure() || inputs.update }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: exports-de-reference
+          path: ${{ runner.temp }}/exports
+          retention-days: 14
