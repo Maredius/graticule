@@ -103,10 +103,6 @@ jobs:
           rclone copy ./dist "SCW:${BUCKET}" --checksum --no-update-modtime \
             --filter "- ${TEXT}" --filter "+ *" \
             --header-upload "Cache-Control: no-cache"
-          # Suppression des fichiers d'anciennes versions (rien n'est renvoyé). Les tuiles des
-          # cultures, des haies et des lignes HTA (tiles/, workflow agri-tiles.yml) ne sont pas
-          # dans dist : elles sont exclues de la synchro, qui les effacerait sinon.
-          rclone sync ./dist "SCW:${BUCKET}" --exclude "/tiles/**" --ignore-existing --no-update-modtime --progress
           # Contrôle : chaque fichier texte du bucket doit être servi avec Content-Encoding: gzip.
           rclone lsjson -R -M --files-only "SCW:${BUCKET}" --exclude "/tiles/**" \
             --filter "+ ${TEXT}" --filter "- *" \
@@ -139,3 +135,35 @@ jobs:
             -d "{\"pipeline_id\": \"${PIPELINE_ID}\", \"all\": true}"
           echo
           echo "Purge complète du cache Edge Services demandée."
+
+      # Les fichiers de l'ancienne version ne sont supprimés qu'une fois la nouvelle page
+      # réellement servie. Si la purge échoue ou tarde, l'ancienne page encore en cache garde
+      # ainsi ses fichiers : le site continue de marcher, et le workflow échoue.
+      - name: Check that the new version is served
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://app.graticule.fr' }}
+        run: |
+          gunzip -c < dist/index.html > "$RUNNER_TEMP/expected.html"
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 20 --compressed "$SITE_URL/" -o "$RUNNER_TEMP/served.html" \
+              && cmp -s "$RUNNER_TEMP/expected.html" "$RUNNER_TEMP/served.html"; then
+              echo "Nouvelle version servie (essai $i)."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Le site sert encore l'ancienne page : ses fichiers sont gardés. Purger le cache Edge Services, puis relancer le déploiement."
+          exit 1
+
+      # Rien n'est renvoyé. Les tuiles (tiles/, workflows agri-tiles.yml et plan-ign-tiles.yml) ne
+      # sont pas dans dist : elles sont exclues de la synchro, qui les effacerait sinon.
+      - name: Delete files of previous versions
+        env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: rclone sync ./dist "SCW:${BUCKET}" --exclude "/tiles/**" --ignore-existing --no-update-modtime --progress

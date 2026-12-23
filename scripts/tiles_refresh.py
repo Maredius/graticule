@@ -9,13 +9,16 @@ Mise à jour planifiée des tuiles PMTiles du site (workflows agri-tiles.yml et 
 - jeux publiés par éditions (RPG, BD HAIE) : dès qu'une édition plus récente couvre toutes les
   zones, et au moins une fois par an ;
 - HTA : à intervalle fixe, sa fiche n'étant plus mise à jour, elle n'annonce plus les éditions ;
-- fichier absent du site ou sans date : tout de suite.
+- fichier absent du site ou sans date : tout de suite ;
+- fichier illisible (site en panne, réponse inattendue) : pas refait, les autres jeux suivent leur
+  cours, et la commande finit avec le code `UNREADABLE_EXIT`.
 
 `check` : compare les fichiers fabriqués à ceux du site avant leur dépôt. Une source qui répond
 mal (page vide, attribut renommé) donnerait sinon une carte incomplète sans que personne le voie.
 
 Usage :
     python3 scripts/tiles_refresh.py due rpg haies hta bdtopo maritime
+    python3 scripts/tiles_refresh.py due plan-ign plan-ign-bati
     python3 scripts/tiles_refresh.py due --force rpg      # jeu demandé à la main
     python3 scripts/tiles_refresh.py check DOSSIER
 """
@@ -39,7 +42,15 @@ SITE_URL = os.environ.get("SITE_URL") or "https://app.graticule.fr"
 
 # Âge (jours) à partir duquel un fichier est refait. Multiples de 7 : la vérification est
 # hebdomadaire. Toujours sous les âges où l'export prévient (MAX_AGE_DAYS, data-sources.ts).
-REFRESH_DAYS = {"plan-ign": 84, "bdtopo": 28, "maritime": 28, "hta": 84, "rpg": 364, "haies": 364}
+REFRESH_DAYS = {
+    "plan-ign": 84,
+    "plan-ign-bati": 84,
+    "bdtopo": 28,
+    "maritime": 28,
+    "hta": 84,
+    "rpg": 364,
+    "haies": 364,
+}
 EDITIONS = ("rpg", "haies")
 
 # Contrôle avant dépôt : taille d'au moins 90 % du fichier en ligne, et aucune catégorie
@@ -49,6 +60,14 @@ MIN_COUNT_RATIO = 0.5
 MIN_COUNT = 10
 
 HEADER_BYTES = 127
+
+# Code de sortie de `due` quand un fichier du site n'a pas pu être lu : la liste imprimée reste
+# valable pour les autres jeux.
+UNREADABLE_EXIT = 3
+
+
+class Unreadable(Exception):
+    """Le fichier en ligne n'a pas pu être lu : on ne sait pas s'il est à jour."""
 
 
 def log(msg: str) -> None:
@@ -105,7 +124,7 @@ def read_served(name: str, retry_s: float = 10) -> tuple[int, dict] | None:
             log(f"  {url} : essai {attempt + 1} en échec ({err})")
             time.sleep(retry_s * (attempt + 1))
     # Ni « absent » ni « à jour » : mieux vaut un échec visible qu'une décision au hasard.
-    sys.exit(f"{url} illisible")
+    raise Unreadable(f"{url} illisible")
 
 
 def oldest_edition(name: str) -> str:
@@ -115,7 +134,7 @@ def oldest_edition(name: str) -> str:
     spec.loader.exec_module(agri)
     # Le script écrit sur la sortie standard, réservée ici à la liste JSON.
     agri.log = log
-    return min(agri.edition_date(name, entry) for entry in agri.latest_entries(name))
+    return agri.oldest_edition(name, agri.latest_entries(name))
 
 
 def due_reason(name: str, description: dict | None, today: datetime.date, edition=oldest_edition) -> str | None:
@@ -143,6 +162,23 @@ def due_reason(name: str, description: dict | None, today: datetime.date, editio
     return None
 
 
+def due_sets(names: list[str], today: datetime.date, read=read_served, edition=oldest_edition) -> tuple[list[str], list[str]]:
+    """Jeux à refaire, et jeux dont le fichier en ligne est illisible (sans effet sur les autres)."""
+    out, unreadable = [], []
+    for name in names:
+        try:
+            served = read(name)
+        except Unreadable as err:
+            log(f"::error::{name} : {err}. Jeu non vérifié.")
+            unreadable.append(name)
+            continue
+        reason = due_reason(name, served and served[1], today, edition)
+        log(f"{name} : {'à refaire, ' + reason if reason else 'à jour'}")
+        if reason:
+            out.append(name)
+    return out, unreadable
+
+
 def problems(size: int, description: dict, served_size: int, served: dict) -> list[str]:
     """Ce qui empêche de remplacer le fichier en ligne par le nouveau."""
     out = []
@@ -167,19 +203,13 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "due":
-        out = []
-        today = datetime.datetime.now(datetime.timezone.utc).date()
-        for name in args.names:
-            if args.force:
-                reason = "demandé"
-            else:
-                served = read_served(name)
-                reason = due_reason(name, served and served[1], today)
-            log(f"{name} : {'à refaire, ' + reason if reason else 'à jour'}")
-            if reason:
-                out.append(name)
+        if args.force:
+            log(f"à refaire, demandé : {', '.join(args.names)}")
+            print(json.dumps(args.names))
+            return 0
+        out, unreadable = due_sets(args.names, datetime.datetime.now(datetime.timezone.utc).date())
         print(json.dumps(out))
-        return 0
+        return UNREADABLE_EXIT if unreadable else 0
 
     files = sorted(args.dir.glob("*.pmtiles"))
     if not files:
@@ -187,7 +217,13 @@ def main() -> int:
     failed = False
     for path in files:
         size, description = read_file(path)
-        served = read_served(path.stem)
+        try:
+            served = read_served(path.stem)
+        except Unreadable as err:
+            # Sans point de comparaison, pas de dépôt.
+            log(f"::error::{path.name} : {err}. Fichier non déposé.")
+            failed = True
+            continue
         found = problems(size, description, *served) if served else []
         for problem in found:
             log(f"::error::{path.name} : {problem}. Fichier en ligne gardé.")
