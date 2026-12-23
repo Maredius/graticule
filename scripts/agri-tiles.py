@@ -131,6 +131,10 @@ def latest_entries(name: str) -> list[str]:
     return entries
 
 
+def edition_date(name: str, entry: str) -> str:
+    return DATASETS[name]["entry"].match(entry).group(5)
+
+
 def download_urls(name: str, entry: str) -> list[str]:
     """Fichiers 7z d'une édition (une archive, ou plusieurs volumes .7z.001…)."""
     resource = DATASETS[name]["resource"]
@@ -298,7 +302,7 @@ def main() -> None:
             entries = latest_entries(name)
             log("  éditions retenues : " + ", ".join(entries))
             # Édition la plus courante : une région peut en garder une plus ancienne.
-            source = Counter(DATASETS[name]["entry"].match(e).group(5) for e in entries).most_common(1)[0][0]
+            source = Counter(edition_date(name, e) for e in entries).most_common(1)[0][0]
             for entry in entries:
                 zone = DATASETS[name]["entry"].match(entry).group(4)
                 # Le filtre d'essai ne vise que les régions du RPG (la BD HAIE est d'un seul tenant).
