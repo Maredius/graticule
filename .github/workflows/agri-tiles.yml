@@ -4,11 +4,17 @@ name: Build agri tiles (RPG, BD HAIE, HTA, BD TOPO, maritime)
 # (open data Agence ORE / Enedis), des objets rares de la BD TOPO (héliports, gares de triage,
 # échangeurs, grottes… : `scripts/bdtopo-tiles.py`) et des objets maritimes du Shom (épaves,
 # mouillages, stations… : `scripts/maritime-tiles.py`) du simili DTM50, fabriquées avec tippecanoe et déposées dans le bucket du site, sous `tiles/` (préfixe que le déploiement ne
-# touche pas). À lancer à la main : le RPG paraît une fois par an, la BD HAIE plus rarement.
+# touche pas).
+#
+# Chaque dimanche, `scripts/tiles_refresh.py` choisit les jeux à refaire : BD TOPO et Shom toutes
+# les 4 semaines, HTA toutes les 12, RPG et haies à la parution d'une édition (au moins une fois
+# par an). Chaque jeu a son propre job : l'échec de l'un ne retarde pas les autres.
 # Sans ces fichiers, le site lit les mêmes données sur le WFS de la Géoplateforme
 # (sauf les lignes HTA et les objets maritimes, qui n'ont pas de repli).
 
 on:
+  schedule:
+    - cron: "41 1 * * 0"
   workflow_dispatch:
     inputs:
       only:
@@ -23,6 +29,10 @@ on:
         description: "Déposer les fichiers sur le bucket (sinon : artefact de 3 jours)"
         type: boolean
         default: true
+      force:
+        description: "Déposer même si le fichier est nettement plus petit que celui du site"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,7 +42,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  due:
+    runs-on: ubuntu-24.04
+    outputs:
+      sets: ${{ steps.due.outputs.sets }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: due
+        env:
+          EVENT: ${{ github.event_name }}
+          ONLY: ${{ inputs.only }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          all=(rpg haies hta bdtopo maritime)
+          if [ "$EVENT" = "schedule" ]; then
+            sets=$(python3 scripts/tiles_refresh.py due "${all[@]}")
+          elif [ -n "$ONLY" ]; then
+            sets=$(python3 scripts/tiles_refresh.py due --force "$ONLY")
+          else
+            sets=$(python3 scripts/tiles_refresh.py due --force "${all[@]}")
+          fi
+          echo "sets=$sets" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: due
+    if: ${{ needs.due.outputs.sets != '[]' }}
+    name: build (${{ matrix.set }})
+    strategy:
+      fail-fast: false
+      matrix:
+        set: ${{ fromJSON(needs.due.outputs.sets) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -62,35 +101,40 @@ jobs:
 
       - name: Build tiles
         env:
-          ONLY: ${{ inputs.only }}
+          SET: ${{ matrix.set }}
           ZONES: ${{ inputs.zones }}
         run: |
-          args=("$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work")
-          [ -n "$ONLY" ] && args+=(--only "$ONLY")
-          [ -n "$ZONES" ] && args+=(--zones "$ZONES")
-          if [ "$ONLY" != "bdtopo" ] && [ "$ONLY" != "maritime" ]; then
-            python3 scripts/agri-tiles.py "${args[@]}"
-          fi
-          # Objets rares de la BD TOPO (WFS de la Géoplateforme, toute la France).
-          if [ -z "$ONLY" ] || [ "$ONLY" = "bdtopo" ]; then
-            python3 scripts/bdtopo-tiles.py "$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work-bdtopo"
-          fi
-          # Objets maritimes (WFS du Shom, toute la France).
-          if [ -z "$ONLY" ] || [ "$ONLY" = "maritime" ]; then
-            python3 scripts/maritime-tiles.py "$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work-maritime"
-          fi
+          case "$SET" in
+            # Objets rares de la BD TOPO (WFS de la Géoplateforme) et objets maritimes (WFS du Shom).
+            bdtopo | maritime)
+              python3 "scripts/$SET-tiles.py" "$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work"
+              ;;
+            *)
+              args=("$RUNNER_TEMP/tiles" --work-dir "$RUNNER_TEMP/work" --only "$SET")
+              [ -n "$ZONES" ] && args+=(--zones "$ZONES")
+              python3 scripts/agri-tiles.py "${args[@]}"
+              ;;
+          esac
           ls -la "$RUNNER_TEMP/tiles"
 
       - name: Keep tiles as artifact
-        if: ${{ !inputs.upload }}
+        if: ${{ github.event_name != 'schedule' && !inputs.upload }}
         uses: actions/upload-artifact@v4
         with:
-          name: agri-tiles
+          name: agri-tiles-${{ matrix.set }}
           path: ${{ runner.temp }}/tiles/*.pmtiles
           retention-days: 3
 
+      # Un fichier nettement plus petit que celui du site, ou sans une partie de ses objets, n'est
+      # pas déposé : l'ancien reste en ligne.
+      - name: Compare with the tiles on the site
+        if: ${{ (github.event_name == 'schedule' || inputs.upload) && !inputs.force }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: python3 scripts/tiles_refresh.py check "$RUNNER_TEMP/tiles"
+
       - name: Upload tiles to Scaleway
-        if: ${{ inputs.upload }}
+        if: ${{ github.event_name == 'schedule' || inputs.upload }}
         env:
           RCLONE_CONFIG_SCW_TYPE: s3
           RCLONE_CONFIG_SCW_PROVIDER: Scaleway
@@ -106,7 +150,7 @@ jobs:
             --header-upload "Cache-Control: public, max-age=86400" --progress
 
       - name: Purge Scaleway Edge Services cache
-        if: ${{ inputs.upload }}
+        if: ${{ github.event_name == 'schedule' || inputs.upload }}
         continue-on-error: true
         env:
           PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
@@ -126,7 +170,7 @@ jobs:
 
       # Les PMTiles se lisent par requêtes partielles : le site doit répondre 206 à un `Range`.
       - name: Check HTTP Range requests on the site
-        if: ${{ inputs.upload }}
+        if: ${{ github.event_name == 'schedule' || inputs.upload }}
         env:
           SITE_URL: ${{ vars.SITE_URL || 'https://app.graticule.fr' }}
         run: |

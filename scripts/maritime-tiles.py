@@ -453,7 +453,8 @@ def main() -> None:
             write(kind, {"type": "Point", "coordinates": [round(x, 6), round(y, 6)]}, text)
         for kind, rings in areas:
             write(kind, {"type": "Polygon", "coordinates": [[[round(c[0], 6), round(c[1], 6)] for c in r] for r in rings]})
-    log("  " + ", ".join(f"{k} {v}" for k, v in sorted(Counter([p[0] for p in points] + [a[0] for a in areas]).items())))
+    counts = Counter([p[0] for p in points] + [a[0] for a in areas])
+    log("  " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     output = args.out_dir / "maritime.pmtiles"
     subprocess.run(
         [
@@ -461,7 +462,7 @@ def main() -> None:
             f"--minimum-zoom={MIN_ZOOM}", f"--maximum-zoom={MAX_ZOOM}",
             "--no-tile-size-limit", "--no-feature-limit", "--drop-rate=1", "--no-tiny-polygon-reduction",
             "--no-tile-stats", "--quiet", f"--temporary-directory={work}",
-            "--attribution=© Shom (CC BY-SA)", f"--description={description()}",
+            "--attribution=© Shom (CC BY-SA)", f"--description={description(counts=counts)}",
             "--layer=maritime", "--read-parallel", str(geojson),
         ],
         check=True,

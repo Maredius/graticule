@@ -4,9 +4,12 @@ name: Build Plan IGN tiles
 # sous `tiles/` (préfixe que le déploiement ne touche pas) : `plan-ign.pmtiles` (tuiles
 # compressées) et `plan-ign-bati.pmtiles` (bâtiments seuls). Voir scripts/plan-ign-tiles.py.
 # Hors de l'emprise fabriquée, ou sans ces fichiers, le site lit data.geopf.fr comme avant.
-# À relancer à la main pour suivre les mises à jour du Plan IGN.
+# Refait toutes les 12 semaines : `scripts/tiles_refresh.py` lit chaque samedi l'âge du fichier en
+# ligne. Peut aussi se lancer à la main.
 
 on:
+  schedule:
+    - cron: "41 1 * * 6"
   workflow_dispatch:
     inputs:
       bbox:
@@ -17,6 +20,10 @@ on:
         description: "Déposer les fichiers sur le bucket (sinon : artefact de 3 jours)"
         type: boolean
         default: true
+      force:
+        description: "Déposer même si le fichier est nettement plus petit que celui du site"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,7 +33,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  due:
+    runs-on: ubuntu-24.04
+    outputs:
+      sets: ${{ steps.due.outputs.sets }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: due
+        env:
+          FORCE: ${{ github.event_name != 'schedule' && '--force' || '' }}
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          sets=$(python3 scripts/tiles_refresh.py due plan-ign $FORCE)
+          echo "sets=$sets" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: due
+    if: ${{ needs.due.outputs.sets != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
@@ -48,7 +71,7 @@ jobs:
 
       - name: Build tiles
         env:
-          BBOX: ${{ inputs.bbox }}
+          BBOX: ${{ github.event_name == 'schedule' && 'france' || inputs.bbox }}
         run: |
           pip install --quiet pmtiles shapely
           args=("$RUNNER_TEMP/tiles" --workers 32)
@@ -58,15 +81,23 @@ jobs:
           df -h /
 
       - name: Keep tiles as artifact
-        if: ${{ !inputs.upload }}
+        if: ${{ github.event_name != 'schedule' && !inputs.upload }}
         uses: actions/upload-artifact@v4
         with:
           name: plan-ign-tiles
           path: ${{ runner.temp }}/tiles/*.pmtiles
           retention-days: 3
 
+      # Un fichier nettement plus petit que celui du site, ou sans une partie de ses objets, n'est
+      # pas déposé : l'ancien reste en ligne.
+      - name: Compare with the tiles on the site
+        if: ${{ (github.event_name == 'schedule' || inputs.upload) && !inputs.force }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: python3 scripts/tiles_refresh.py check "$RUNNER_TEMP/tiles"
+
       - name: Upload tiles to Scaleway
-        if: ${{ inputs.upload }}
+        if: ${{ github.event_name == 'schedule' || inputs.upload }}
         env:
           RCLONE_CONFIG_SCW_TYPE: s3
           RCLONE_CONFIG_SCW_PROVIDER: Scaleway
@@ -83,7 +114,7 @@ jobs:
             --header-upload "Cache-Control: public, max-age=86400" --progress
 
       - name: Purge Scaleway Edge Services cache
-        if: ${{ inputs.upload }}
+        if: ${{ github.event_name == 'schedule' || inputs.upload }}
         continue-on-error: true
         env:
           PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
@@ -103,7 +134,7 @@ jobs:
 
       # Les PMTiles se lisent par requêtes partielles : le site doit répondre 206 à un `Range`.
       - name: Check HTTP Range requests on the site
-        if: ${{ inputs.upload }}
+        if: ${{ github.event_name == 'schedule' || inputs.upload }}
         env:
           SITE_URL: ${{ vars.SITE_URL || 'https://app.graticule.fr' }}
         run: |
