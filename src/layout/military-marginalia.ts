@@ -215,6 +215,8 @@ export interface MarginaliaContext {
   /** Phase de l'animation d'actualisation (points défilants) pendant le chargement. */
   loadingPhase?: number;
   basemapCredits: string;
+  /** Années des données du fond (note d'actualité), quand l'utilisateur n'en impose pas. */
+  sourceYears: string;
   date: Date;
 }
 
@@ -1116,7 +1118,7 @@ function makeLegendBlock(
       }
       cy += 0.6 * fs;
       // Note d'actualité (annexe A « Standard Currency Note » : 7 pt gras, capitales)
-      const info = cfg.milInfoDate.trim();
+      const info = cfg.milInfoDate.trim() || ctx.sourceYears;
       if (info) {
         const curLh = S(7) * PT_TO_MM * fs + 0.5 * fs;
         for (const t of langTexts(ctx, `MAP INFORMATION AS OF ${info.toUpperCase()}`, `INFORMATIONS CARTOGRAPHIQUES À JOUR DE ${info.toUpperCase()}`)) {

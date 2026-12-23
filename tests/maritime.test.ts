@@ -64,6 +64,7 @@ test('le script et la carte connaissent les mêmes natures', () => {
 test('sélection des épaves, amincissement et écritures au pluriel (script)', () => {
   const code = `
 import importlib.util, json, sys
+sys.path.insert(0, sys.argv[1].rsplit("/", 1)[0])  # modules voisins, comme en lancement direct
 s = importlib.util.spec_from_file_location("m", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 m.log = lambda _: None
 w = lambda x, d, t=None: {"geometry": {"type": "Point", "coordinates": [x, 48]}, "properties": {"brassiage": d, "caract_obj": t}}

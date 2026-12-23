@@ -41,6 +41,8 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
+from tileset_dates import description
+
 SHOM = "https://services.data.shom.fr/INSPIRE/wfs"
 IGN = "https://data.geopf.fr/wfs/ows"
 KIND = "dtm50_maritime"
@@ -459,7 +461,7 @@ def main() -> None:
             f"--minimum-zoom={MIN_ZOOM}", f"--maximum-zoom={MAX_ZOOM}",
             "--no-tile-size-limit", "--no-feature-limit", "--drop-rate=1", "--no-tiny-polygon-reduction",
             "--no-tile-stats", "--quiet", f"--temporary-directory={work}",
-            "--attribution=© Shom (CC BY-SA)",
+            "--attribution=© Shom (CC BY-SA)", f"--description={description()}",
             "--layer=maritime", "--read-parallel", str(geojson),
         ],
         check=True,

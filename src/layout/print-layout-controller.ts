@@ -10,7 +10,9 @@ import { type MarginData, type MarginWant, ensureMarginData, getCachedMarginData
 import { loadMarginFonts } from './margin-fonts.ts';
 import { dtmSheetFrame } from './dtm-frame.ts';
 import { DTM50_PAPER_SIZE_LIMIT, DTM50_REFERENCE_SCALE } from '../map/dtm50/palette.ts';
-import { basemapCredits } from '../map/basemaps.ts';
+import { basemapCredits, basemapSourceYears } from '../map/basemaps.ts';
+import { onTilesetInfo } from '../map/dtm50/data-sources.ts';
+import { loadPlanIgnStatus } from '../map/dtm50/plan-ign-tiles.ts';
 import { largestCommuneIn, loadCommunePopulations } from '../map/dtm50/communes.ts';
 import { formatDistance } from '../map/geometry-utils.ts';
 import {
@@ -109,7 +111,7 @@ export class PrintLayoutController {
     milClassification: 'NON PROTÉGÉ',
     milContourInterval: 10,
     milVerticalDatum: 'NGF-IGN69',
-    milInfoDate: String(new Date().getFullYear()),
+    milInfoDate: '',
     milAdjoining: ['', '', '', '', '', '', '', ''],
     milNotes: '',
     milBlocks: {
@@ -201,10 +203,24 @@ export class PrintLayoutController {
       this.renderOverlayCanvas();
     });
 
+    // Dates des sources : la marge est refaite quand elles arrivent.
+    onTilesetInfo(() => {
+      this.syncInfoDatePlaceholder();
+      this.renderOverlayCanvas();
+    });
+    void loadPlanIgnStatus();
+
     this.initLayoutAccordions();
     this.bindDomControls();
     this.bindMapListeners();
     this.syncControlsFromState();
+  }
+
+  /** Années retenues d'office pour la note d'actualité, montrées dans le champ laissé vide. */
+  private syncInfoDatePlaceholder(): void {
+    const input = document.getElementById('mil-info-date') as HTMLInputElement | null;
+    const years = basemapSourceYears();
+    if (input) input.placeholder = years ? `${years} (dates des sources)` : 'Dates des sources';
   }
 
   public get isExtentLocked(): boolean {
@@ -671,6 +687,7 @@ export class PrintLayoutController {
     if (itBox) itBox.checked = c.milTranslatedItalic;
     setVal('mil-classification', c.milClassification);
     setVal('mil-info-date', c.milInfoDate);
+    this.syncInfoDatePlaceholder();
     setVal('mil-vdatum', c.milVerticalDatum);
     setVal('mil-notes', c.milNotes);
     setVal('mil-contour', c.milContourInterval > 0 ? String(c.milContourInterval) : '');
@@ -1170,6 +1187,8 @@ export class PrintLayoutController {
       // La phase de l'animation n'en fait pas partie : elle n'agit qu'à la peinture.
       this.loadingAnimTimer !== null,
       new Date().toDateString(),
+      basemapCredits(),
+      basemapSourceYears(),
     ]);
     if (this.cachedMarginalia && this.cachedMarginaliaKey === key) return this.cachedMarginalia;
 
@@ -1207,6 +1226,7 @@ export class PrintLayoutController {
       data,
       loadingPhase: this.loadingPhase,
       basemapCredits: basemapCredits(),
+      sourceYears: basemapSourceYears(),
       date: new Date(),
     });
     this.cachedMarginalia = prims;
@@ -1272,8 +1292,12 @@ export class PrintLayoutController {
         },
       });
 
-      if (result.failedTiles > 0 && warningAlert && warningText) {
-        warningText.textContent = `${result.failedTiles} tuile(s) vectorielle(s) indisponible(s) malgré les relances : zone(s) laissée(s) en blanc. Relancez l'export.`;
+      const warnings = [...result.dataWarnings];
+      if (result.failedTiles > 0) {
+        warnings.unshift(`${result.failedTiles} tuile(s) vectorielle(s) indisponible(s) malgré les relances : zone(s) laissée(s) en blanc. Relancez l'export.`);
+      }
+      if (warnings.length > 0 && warningAlert && warningText) {
+        warningText.textContent = warnings.join(' ');
         warningAlert.hidden = false;
       } else if (result.estimatedTiles > MAX_EXPORT_TILES_WARNING && warningAlert && warningText) {
         warningText.textContent =

@@ -17,6 +17,7 @@ import { createXYZ } from 'ol/tilegrid.js';
 import type OlVectorTile from 'ol/VectorTile.js';
 import type { FeatureLike } from 'ol/Feature.js';
 import type { WfsLoadStats } from './wfs.ts';
+import { parseTilesetDates, setTilesetInfo } from './data-sources.ts';
 import { reprojectTileFeatures, type TargetProjection } from './tile-projection.ts';
 
 export type AgriTileset = 'rpg' | 'haies' | 'hta' | 'bdtopo' | 'maritime';
@@ -44,6 +45,8 @@ function tilesetUrl(name: AgriTileset): string {
 const archives = new Map<AgriTileset, PMTiles>();
 const probes = new Map<AgriTileset, Promise<boolean>>();
 const known = new Map<AgriTileset, boolean>();
+/** Lecture des dates de chaque fichier (métadonnées), lancée quand il est reconnu. */
+const dates = new Map<AgriTileset, Promise<void>>();
 
 function archive(name: AgriTileset): PMTiles {
   let a = archives.get(name);
@@ -75,6 +78,17 @@ export function probeAgriTiles(name: AgriTileset): Promise<boolean> {
       }
     })().then((ok) => {
       known.set(name, ok);
+      setTilesetInfo(name, { served: ok });
+      // En parallèle : les tuiles n'attendent pas les dates, qui ne servent qu'aux mentions.
+      if (ok) {
+        dates.set(
+          name,
+          archive(name)
+            .getMetadata()
+            .then((m) => setTilesetInfo(name, { served: true, ...parseTilesetDates(m) }))
+            .catch((err) => console.info(`[SIG-Graticule] Dates de ${name}.pmtiles illisibles :`, err)),
+        );
+      }
       return ok;
     });
     probes.set(name, p);
@@ -87,9 +101,10 @@ export function agriTilesKnown(name: AgriTileset): boolean | undefined {
   return known.get(name);
 }
 
-/** Teste les fichiers (avant un export). */
-export function loadAgriTilesStatus(): Promise<unknown> {
-  return Promise.all([probeAgriTiles('rpg'), probeAgriTiles('haies'), probeAgriTiles('hta'), probeAgriTiles('bdtopo'), probeAgriTiles('maritime')]);
+/** Teste les fichiers et lit leurs dates (avant un export). */
+export async function loadAgriTilesStatus(): Promise<void> {
+  await Promise.all((Object.keys(LAYER_NAME) as AgriTileset[]).map(probeAgriTiles));
+  await Promise.race([Promise.all(dates.values()), new Promise((resolve) => window.setTimeout(resolve, 5000))]);
 }
 
 export interface AgriTileSourceOptions {
