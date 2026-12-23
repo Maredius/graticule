@@ -62,6 +62,7 @@ test('GeoTIFF : palette, tuiles 512 px, aperçus et géoréférencement', () => 
     pixelSizeY: 4.2,
     projection: geoTiffProjectionOf('DTM-TM:2.1667', '+proj=tmerc +lat_0=0 +lon_0=2.1667 +k=0.9996 +x_0=500000 +y_0=0'),
     dpi: 300,
+    description: 'Châteaumeillant — 1:50000',
   });
   assert.equal(String.fromCharCode(tif[0], tif[1]), 'II');
   const v = new DataView(tif.buffer, tif.byteOffset, tif.byteLength);
@@ -82,6 +83,10 @@ test('GeoTIFF : palette, tuiles 512 px, aperçus et géoréférencement', () => 
   assert.equal(ifd1.tags.get(256)![2], 550);
   assert.ok(ifd0.tags.has(34735) && ifd0.tags.has(33550) && ifd0.tags.has(33922));
   assert.ok(!ifd1.tags.has(34735), 'géoréférencement sur la pleine résolution seulement');
+
+  // Description : accents en UTF-8, terminée par un octet nul.
+  const [, count, at] = ifd0.tags.get(270)!;
+  assert.equal(new TextDecoder().decode(tif.subarray(at, at + count)), 'Châteaumeillant — 1:50000\0');
 
   // Point d'attache : coin haut gauche du premier pixel.
   const tie = ifd0.tags.get(33922)![2];

@@ -28,6 +28,27 @@ const IDENTITY: Mat = [1, 0, 0, 1, 0, 0];
 /** Écart minimal entre deux sommets écrits (points PDF ; 0,14 pt = 0,05 mm). */
 const MIN_STEP_PT = 0.14;
 
+/**
+ * Débord du découpage de chaque tuile (points PDF ; 0,36 pt = 0,13 mm). Des découpages exactement
+ * jointifs laissent, à l'écran, une couture claire entre deux tuiles dans les lecteurs qui les
+ * lissent (PDFium : Chrome, Android). Les tuiles voisines portent le même dessin de part et
+ * d'autre de leur bord : le recouvrement ne change pas la carte.
+ */
+const CLIP_OVERLAP_PT = 0.36;
+
+/** Rectangle droit de quatre sommets non fermé (découpage de tuile d'OpenLayers), élargi. */
+function widenTileClip(path: string[]): string[] {
+  if (path.length !== 4 || !path[0].endsWith(' m\n') || path.slice(1).some((p) => !p.endsWith(' l\n'))) return path;
+  const pts = path.map((p) => p.split(' ').slice(0, 2).map(Number));
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.02;
+  if (pts.some(([x, y]) => !(near(x, x0) || near(x, x1)) || !(near(y, y0) || near(y, y1)))) return path;
+  const d = CLIP_OVERLAP_PT;
+  return pts.map(([x, y], i) => `${num(near(x, x0) ? x0 - d : x1 + d)} ${num(near(y, y0) ? y0 - d : y1 + d)} ${i ? 'l' : 'm'}\n`);
+}
+
 /** Composition : `mul(A, B)` applique B puis A. */
 export function mul(A: Mat, B: Mat): Mat {
   return [
@@ -893,7 +914,7 @@ export class RecordingContext2D {
       level.q = true;
       level.pdfAtQ = { ...this.pdf };
     }
-    this.raw(this.path.join(''), (a ?? b) === 'evenodd' ? 'W* n\n' : 'W n\n');
+    this.raw(widenTileClip(this.path).join(''), (a ?? b) === 'evenodd' ? 'W* n\n' : 'W n\n');
   }
 
   fillRect(x: number, y: number, w: number, h: number): void {
