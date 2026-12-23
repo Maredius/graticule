@@ -9,10 +9,49 @@ on:
   schedule:
     - cron: "23 5 * * 4"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Retour arrière : « precedente », ou une version gardée (liste : workflow « Restore tiles »). Vide : mise en ligne normale"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# Jamais deux mises en ligne à la fois.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
 
 jobs:
-  # Rien n'est mis en ligne si les types, le build ou un test échouent.
+  # Après un retour arrière, la mise en ligne du jeudi remettrait la version écartée : elle est
+  # suspendue, en échec visible, jusqu'à la prochaine fusion dans `main` ou un lancement à la main.
+  held:
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          held=$(python3 scripts/versions.py held site)
+          if [ -n "$held" ]; then
+            echo "::error::Une ancienne version du site a été remise en ligne à la main : mise en ligne planifiée suspendue."
+            exit 1
+          fi
+
+  # Rien n'est mis en ligne si les types, le build ou un test échouent. Un retour arrière reprend
+  # une version déjà vérifiée à sa première mise en ligne.
   verify:
+    needs: held
+    if: ${{ !cancelled() && needs.held.result != 'failure' && !inputs.version }}
     uses: ./.github/workflows/check.yml
     with:
       deploy: true
@@ -21,6 +60,7 @@ jobs:
 
   build-and-deploy:
     needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || (inputs.version && needs.verify.result == 'skipped')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -40,6 +80,7 @@ jobs:
       # Liste des obstacles à la navigation aérienne du SIA (simili DTM50). En cas d'échec, le
       # fichier du dépôt est gardé.
       - name: Refresh SIA obstacles
+        if: ${{ !inputs.version }}
         continue-on-error: true
         run: |
           pip install --quiet openpyxl
@@ -49,6 +90,7 @@ jobs:
       # Populations des communes (INSEE, geo.api.gouv.fr) pour le rang des noms de villes du
       # simili DTM50 (catalogue § 3.6.1.1). En cas d'échec, la carte garde le classement de l'IGN.
       - name: Refresh communes population
+        if: ${{ !inputs.version }}
         continue-on-error: true
         run: |
           python3 scripts/communes-population.py public/dtm50/communes-population.json \
@@ -57,17 +99,22 @@ jobs:
       # Limites administratives (ADMIN EXPRESS COG CARTO) du schéma des limites, un fichier par
       # département : lues sur le site plutôt qu'en WFS. En cas d'échec, la carte lit le WFS.
       - name: Refresh administrative boundaries
+        if: ${{ !inputs.version }}
         continue-on-error: true
         run: |
           python3 scripts/admin-boundaries.py public/dtm50/admin \
             || echo "::warning::Limites ADMIN EXPRESS non téléchargées : lecture en WFS."
 
       - name: Install dependencies and build
+        if: ${{ !inputs.version }}
         run: |
           npm ci
           npm run build
 
-      - name: Install rclone and sync dist to Scaleway
+      # Gardée avant d'être mise en ligne : la dernière version gardée est toujours celle du site,
+      # même si la suite échoue à mi-chemin.
+      - name: Keep this version for rollback
+        if: ${{ !inputs.version }}
         env:
           RCLONE_CONFIG_SCW_TYPE: s3
           RCLONE_CONFIG_SCW_PROVIDER: Scaleway
@@ -78,6 +125,34 @@ jobs:
           BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
           curl -fsSL https://rclone.org/install.sh | sudo bash
+          python3 scripts/versions.py save-site dist --commit "$GITHUB_SHA"
+
+      - name: Fetch the version to put back
+        if: ${{ inputs.version }}
+        env:
+          VERSION: ${{ inputs.version }}
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          version=$(python3 scripts/versions.py restore-site "$VERSION" dist)
+          echo "Version remise en ligne : \`$version\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sync dist to Scaleway
+        env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: |
           # Fichiers texte compressés en gzip avant l'envoi et servis avec « Content-Encoding:
           # gzip » : environ trois fois moins de données à télécharger (le code fait 1,6 Mo
           # brut). Les fichiers de assets/ portent une empreinte dans leur nom : cache d'un an
@@ -122,19 +197,7 @@ jobs:
           PIPELINE_ID: ${{ secrets.SCW_EDGE_PIPELINE_ID }}
           EDGE_SECRET_KEY: ${{ secrets.SCW_EDGE_SECRET_KEY }}
           FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
-        run: |
-          if [ -z "$PIPELINE_ID" ]; then
-            echo "::warning::SCW_EDGE_PIPELINE_ID non défini : purge du cache Edge Services ignorée."
-            exit 0
-          fi
-          TOKEN="${EDGE_SECRET_KEY:-$FALLBACK_SECRET_KEY}"
-          curl --fail-with-body -sS -X POST \
-            "https://api.scaleway.com/edge-services/v1beta1/purge-requests" \
-            -H "X-Auth-Token: ${TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d "{\"pipeline_id\": \"${PIPELINE_ID}\", \"all\": true}"
-          echo
-          echo "Purge complète du cache Edge Services demandée."
+        run: scripts/purge-cache.sh
 
       # Les fichiers de l'ancienne version ne sont supprimés qu'une fois la nouvelle page
       # réellement servie. Si la purge échoue ou tarde, l'ancienne page encore en cache garde
@@ -167,3 +230,16 @@ jobs:
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
           BUCKET: ${{ secrets.SCW_BUCKET }}
         run: rclone sync ./dist "SCW:${BUCKET}" --exclude "/tiles/**" --ignore-existing --no-update-modtime --progress
+
+      # La mise en ligne du jeudi reprend, si un retour arrière l'avait suspendue.
+      - name: Resume scheduled deployments
+        if: ${{ !inputs.version }}
+        env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: python3 scripts/versions.py release site

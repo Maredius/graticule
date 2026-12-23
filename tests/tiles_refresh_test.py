@@ -185,5 +185,17 @@ class Check(unittest.TestCase):
             tr.parse_header(b"<html>" + bytes(200))
 
 
+class Held(unittest.TestCase):
+    def test_restored_file_is_skipped_and_reported(self):
+        served = {"hta": (1, {"generated": "2000-01-01"}), "bdtopo": (1, {"generated": "2000-01-01"})}
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["tiles_refresh.py", "due", "--held", "bdtopo", "hta", "bdtopo"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(tr.due_sets, "__defaults__", (served.get, no_feed)):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = tr.main()
+        self.assertEqual((json.loads(out.getvalue()), code), (["hta"], tr.UNREADABLE_EXIT))
+        self.assertIn("bdtopo : ancienne version", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

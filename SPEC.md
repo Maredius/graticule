@@ -41,4 +41,5 @@
 - Architecture modulaire (Vite + TypeScript strict).
 - Commits Git fréquents à chaque étape validée.
 - Types, build, budget de taille, tests unitaires et de bout en bout exigés avant toute mise en ligne (`check.yml`, appelé par `deploy.yml`).
+- Chaque mise en ligne (site ou tuiles) garde la version remplacée et peut être défaite ; des exports de référence sur données réelles sont contrôlés après chacune (`reference-exports.yml`).
 - Le détail du comportement est dans le README ; ce document en fixe le périmètre et doit suivre ses changements.

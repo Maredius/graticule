@@ -11,7 +11,9 @@ Mise à jour planifiée des tuiles PMTiles du site (workflows agri-tiles.yml et 
 - HTA : à intervalle fixe, sa fiche n'étant plus mise à jour, elle n'annonce plus les éditions ;
 - fichier absent du site ou sans date : tout de suite ;
 - fichier illisible (site en panne, réponse inattendue) : pas refait, les autres jeux suivent leur
-  cours, et la commande finit avec le code `UNREADABLE_EXIT`.
+  cours, et la commande finit avec le code `UNREADABLE_EXIT` ;
+- fichier remis en ligne à la main (`--held`, voir `scripts/versions.py`) : pas refait, même code
+  de sortie, pour que la suspension ne soit pas oubliée.
 
 `check` : compare les fichiers fabriqués à ceux du site avant leur dépôt. Une source qui répond
 mal (page vide, attribut renommé) donnerait sinon une carte incomplète sans que personne le voie.
@@ -61,8 +63,8 @@ MIN_COUNT = 10
 
 HEADER_BYTES = 127
 
-# Code de sortie de `due` quand un fichier du site n'a pas pu être lu : la liste imprimée reste
-# valable pour les autres jeux.
+# Code de sortie de `due` quand un fichier du site n'a pas pu être lu, ou est suspendu : la liste
+# imprimée reste valable pour les autres jeux.
 UNREADABLE_EXIT = 3
 
 
@@ -198,6 +200,7 @@ def main() -> int:
     due = sub.add_parser("due", help="jeux à refaire")
     due.add_argument("names", nargs="+", choices=sorted(REFRESH_DAYS))
     due.add_argument("--force", action="store_true", help="tous les jeux nommés, sans regarder le site")
+    due.add_argument("--held", default="", help="jeux remis en ligne à la main, séparés par des virgules")
     check = sub.add_parser("check", help="contrôle avant dépôt")
     check.add_argument("dir", type=Path)
     args = parser.parse_args()
@@ -207,9 +210,13 @@ def main() -> int:
             log(f"à refaire, demandé : {', '.join(args.names)}")
             print(json.dumps(args.names))
             return 0
-        out, unreadable = due_sets(args.names, datetime.datetime.now(datetime.timezone.utc).date())
+        held = [n for n in args.names if n in args.held.split(",")]
+        for name in held:
+            log(f"::error::{name} : ancienne version remise en ligne à la main, mise à jour suspendue. Lancer ce workflow à la main pour la reprendre.")
+        names = [n for n in args.names if n not in held]
+        out, unreadable = due_sets(names, datetime.datetime.now(datetime.timezone.utc).date())
         print(json.dumps(out))
-        return UNREADABLE_EXIT if unreadable else 0
+        return UNREADABLE_EXIT if unreadable or held else 0
 
     files = sorted(args.dir.glob("*.pmtiles"))
     if not files:
