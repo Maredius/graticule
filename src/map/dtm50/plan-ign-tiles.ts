@@ -10,7 +10,7 @@
  */
 
 import { PMTiles, type Header } from 'pmtiles';
-import { parseTilesetDates, setTilesetInfo } from './data-sources.ts';
+import { readTilesetDates, setTilesetInfo } from './data-sources.ts';
 
 export type PlanIgnArchive = 'plan-ign' | 'plan-ign-bati';
 
@@ -31,20 +31,10 @@ function archive(name: PlanIgnArchive): PMTiles {
   return a;
 }
 
-/** Présence et dates de la copie du Plan IGN (mention des sources) ; jamais en échec. */
+/** Présence de la copie du Plan IGN et lecture de ses dates (mention des sources). */
 export async function loadPlanIgnStatus(): Promise<void> {
-  const served = (await header('plan-ign')) !== null;
-  setTilesetInfo('plan-ign', { served });
-  if (!served) return;
-  try {
-    const metadata = await Promise.race([
-      archive('plan-ign').getMetadata(),
-      new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('délai dépassé')), 5000)),
-    ]);
-    setTilesetInfo('plan-ign', { served, ...parseTilesetDates(metadata) });
-  } catch (err) {
-    console.info('[SIG-Graticule] Dates de plan-ign.pmtiles illisibles :', err);
-  }
+  if ((await header('plan-ign')) === null) setTilesetInfo('plan-ign', { served: false });
+  else void readTilesetDates('plan-ign', () => archive('plan-ign').getMetadata());
 }
 
 /** En-tête du fichier (niveaux, emprise), `null` s'il n'est pas servi. Lu une fois. */
