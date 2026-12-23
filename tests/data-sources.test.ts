@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dataWarnings, datedCredits, parseTilesetDates, sourceYears, type DatedTileset, type TilesetInfo } from '../src/map/dtm50/data-sources.ts';
+import { dataWarnings, datedCredits, parseTilesetDates, readTilesetDates, sourceYears, tilesetInfos, type DatedTileset, type TilesetInfo } from '../src/map/dtm50/data-sources.ts';
 
 const now = new Date(2026, 11, 23, 12);
 const all = (over: Partial<Record<DatedTileset, TilesetInfo>> = {}) =>
@@ -57,4 +57,18 @@ test('avertissements : données sans repli absentes, fichiers trop anciens', () 
   assert.match(absent, /non dessinées sur la feuille : lignes électriques/);
   const [old] = dataWarnings(all({ bdtopo: { served: true, generated: '2026-03-01' } }), now);
   assert.match(old, /BD TOPO \(01\/03\/2026\)/);
+});
+
+test('lecture des dates : une seule fois, reprise après un échec, date connue jamais effacée', async () => {
+  let calls = 0;
+  const read = async () => {
+    if (++calls === 1) throw new Error('coupure');
+    return { description: '{"generated":"2026-12-23"}' };
+  };
+  await readTilesetDates('plan-ign', read, 1);
+  assert.deepEqual(tilesetInfos().get('plan-ign'), { served: true, source: undefined, generated: '2026-12-23' });
+  const again = readTilesetDates('plan-ign', read, 1);
+  assert.equal(tilesetInfos().get('plan-ign')?.generated, '2026-12-23', 'pas effacée pendant une nouvelle demande');
+  await again;
+  assert.equal(calls, 2);
 });

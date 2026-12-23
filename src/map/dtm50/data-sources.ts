@@ -49,6 +49,38 @@ export function tilesetInfos(): TilesetInfos {
   return infos;
 }
 
+const dateReads = new Map<DatedTileset, Promise<void>>();
+
+/**
+ * Lit une fois les dates d'un fichier servi, avec deux nouveaux essais ; jamais en échec. Pas de
+ * délai ici : au démarrage, la lecture peut attendre derrière des centaines de tuiles, et une
+ * date tardive vaut mieux qu'une source sans date. L'appelant borne sa propre attente.
+ */
+export function readTilesetDates(name: DatedTileset, metadata: () => Promise<unknown>, retryMs = 2000): Promise<void> {
+  let read = dateReads.get(name);
+  if (!read) {
+    setTilesetInfo(name, { served: true });
+    read = (async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          setTilesetInfo(name, { served: true, ...parseTilesetDates(await metadata()) });
+          return;
+        } catch (err) {
+          console.info(`[SIG-Graticule] Dates de ${name}.pmtiles illisibles :`, err);
+          if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, retryMs * (attempt + 1)));
+        }
+      }
+    })();
+    dateReads.set(name, read);
+  }
+  return read;
+}
+
+/** Attend les lectures de dates en cours, au plus `maxMs` (export). */
+export async function settleTilesetDates(maxMs: number): Promise<void> {
+  await Promise.race([Promise.all(dateReads.values()), new Promise((resolve) => setTimeout(resolve, maxMs))]);
+}
+
 /** Prévient quand l'état ou les dates d'un fichier sont connus. */
 export function onTilesetInfo(listener: () => void): void {
   listeners.add(listener);

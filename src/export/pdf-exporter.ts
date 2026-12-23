@@ -11,7 +11,7 @@ import { loadDtm50Assets } from '../map/dtm50/pictos.ts';
 import { loadSiaObstacles } from '../map/dtm50/obstacles.ts';
 import { loadAgriTilesStatus } from '../map/dtm50/agri-tiles.ts';
 import { loadPlanIgnStatus } from '../map/dtm50/plan-ign-tiles.ts';
-import { dataWarnings, tilesetInfos } from '../map/dtm50/data-sources.ts';
+import { dataWarnings, settleTilesetDates, tilesetInfos } from '../map/dtm50/data-sources.ts';
 import { computeSheetExtent, getGroundSizeMeters, getPrintableSheetMetricsMm } from '../layout/paper-math.ts';
 import {
   computeCoordinateGrid,
@@ -917,6 +917,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   // Police étroite de l'habillage militaire : chargée avant la mesure des textes, puis
   // incorporée au PDF pour que les largeurs calculées correspondent au rendu.
   const marginFonts = (await abortable(loadMarginFonts(), abortSignal)) ? await abortable(marginFontsForPdf(), abortSignal) : null;
+
+  // Dates des sources, normalement lues depuis longtemps : la marge les cite.
+  await abortable(settleTilesetDates(10_000), abortSignal);
 
   // Habillage hors-cadre, calculé ici (mesure des textes, WMM, MGRS)
   const marginalia = buildMilitaryMarginalia({
