@@ -46,5 +46,5 @@ jobs:
             gh issue create --title "$TITLE" --label alerte \
               --body "Le workflow « $NAME » a échoué : $RUN_URL
 
-          Marche à suivre : README, « Retour arrière et alertes ». Ce ticket se ferme seul au prochain succès."
+          La cause est dans le journal de l'exécution. Ce ticket se ferme seul au prochain succès."
           fi
