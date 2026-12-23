@@ -1,11 +1,17 @@
 name: Vérifications
 
-# Sur chaque PR : types, build, tests unitaires et test de bout en bout (Playwright), puis audit des dépendances livrées au navigateur.
+# Sur chaque PR, et avant chaque mise en ligne (appel par deploy.yml) : types, build, tests unitaires et test de bout en bout (Playwright). Sur les PR, aussi l'audit des dépendances livrées au navigateur.
 # L'audit tourne aussi chaque lundi, pour voir les failles publiées entre deux PR. Il est
 # volontairement hors du déploiement : une alerte nouvelle ne bloque pas une mise en ligne.
 
 on:
   pull_request:
+  workflow_call:
+    inputs:
+      deploy:
+        description: "Appel par la mise en ligne : tests sans audit, même un jour planifié"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -14,8 +20,9 @@ permissions:
   contents: read
 
 jobs:
+  # Dans un appel, `github.event_name` est l'évènement du déploiement (dont sa planification).
   build-test:
-    if: github.event_name != 'schedule'
+    if: inputs.deploy || github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,10 +32,11 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npm run build
+      - run: npm run check:bundle
       - run: npm test
 
   e2e:
-    if: github.event_name != 'schedule'
+    if: inputs.deploy || github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -43,6 +51,7 @@ jobs:
       - run: npm run test:e2e
 
   audit:
+    if: ${{ !inputs.deploy }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
