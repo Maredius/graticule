@@ -162,7 +162,8 @@ function wrapText(
 ): string[] {
   const lines: string[] = [];
   for (const para of s.split(/\r?\n/)) {
-    const words = para.split(/\s+/).filter(Boolean);
+    // L'espace insécable ne coupe pas la ligne.
+    const words = para.split(/[^\S\u00a0]+/).filter(Boolean);
     if (words.length === 0) {
       lines.push('');
       continue;
@@ -1140,8 +1141,8 @@ function makeLegendBlock(
       p.text(x, cy, tr(ctx, 'LEGEND', 'LÉGENDE'), S(9), { bold: true, base: 'top' });
       const legTr = trSub(ctx, 'LÉGENDE');
       // Titre traduit : à côté, ou au-dessus de la colonne du français (légende sur une ligne)
-      const legColW = tall ? (w - 4 * fs * (tall.cols - 1)) / tall.cols : w;
-      const legTrX = tall && legColW >= 50 * fs ? x + (legColW - 12 * fs - 1.5 * fs) * 0.5 : x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs;
+      const legColW = tall ? (w - 3 * fs * (tall.cols - 1)) / tall.cols : w;
+      const legTrX = tall && legColW >= 50 * fs ? x + (legColW - 12 * fs - 1.2 * fs) * 0.5 : x + p.w('LEGEND', S(9), { bold: true }) + 2 * fs;
       if (legTr) p.text(legTrX, cy, legTr, S(9), { medium: true, base: 'top', ...trIt(ctx) });
       cy += S(9) * PT_TO_MM * fs + 1.4 * fs;
 
@@ -1516,7 +1517,7 @@ const DTM50_LEGEND: LegendSection[] = [
     fr: 'ROUTES',
     items: [
       {
-        label: 'Autoroute, route à chaussées séparées',
+        label: 'Autoroute, chaussées séparées',
         en: 'Divided highway: Narrow separation',
         draw: legendRoad(1.1, 0.8, DTM50.brown, 'center'),
       },
@@ -1612,7 +1613,7 @@ const DTM50_LEGEND: LegendSection[] = [
       },
       {
         // PO_1992 (P00044 tous les 3,8 mm) ; voie de service.
-        label: 'Tramway, funiculaire ; voie de service',
+        label: 'Tramway ; voie de service',
         en: 'Carline; Sidetrack',
         maxScale: 110_000,
         draw: legendSplit(
@@ -1732,8 +1733,8 @@ const DTM50_LEGEND: LegendSection[] = [
       },
       {
         // SO_0022 (L00210) : emprise, avec sa nature écrite sur la carte.
-        label: 'Installation (école, usine, dépôt…)',
-        en: 'Facility (school, plant, depot…)',
+        label: 'Installation (école…)',
+        en: 'Facility (school, plant…)',
         maxScale: 60_000,
         draw: legendArea(DTM50.paper, { color: DTM50.black, lw: 0.1, dash: [1.0, 0.5] }),
       },
@@ -1779,7 +1780,7 @@ const DTM50_LEGEND: LegendSection[] = [
         draw: legendPictos('checkpoint', 'substation'),
       },
       {
-        label: 'Réservoir ; puits (hors eau)',
+        label: 'Réservoir ; puits hors eau',
         en: 'Storage tank; Non-water well',
         maxScale: 110_000,
         draw: legendPictos('tank', 'nonWaterWell'),
@@ -1895,7 +1896,7 @@ const DTM50_LEGEND: LegendSection[] = [
   },
   {
     en: 'VERTICAL OBSTRUCTIONS (VO) (>=46m)',
-    fr: 'OBSTACLES',
+    fr: 'OBSTACLES VERTICAUX',
     items: [
       {
         label: 'Isolé ; groupe',
@@ -1903,7 +1904,7 @@ const DTM50_LEGEND: LegendSection[] = [
         draw: legendPictos('obstruction', 'obstructionMultiple'),
       },
       {
-        label: 'Altitude du sommet ; (hauteur sur sol)',
+        label: 'Altitude du sommet ; (hauteur)',
         en: 'Top above sea level; (Above ground level)',
         draw: legendObstacleValues(),
       },
@@ -2087,7 +2088,7 @@ const DTM50_LEGEND: LegendSection[] = [
         ),
       },
       {
-        label: 'Forêt indéterminée ; arbres épars ; fourrés',
+        label: 'Indéterminée ; arbres épars ; fourrés',
         en: 'Unknown; Scattered trees; Brush/Thicket',
         maxScale: 150_000,
         draw: legendSplit(
@@ -2181,13 +2182,17 @@ const DTM50_LEGEND: LegendSection[] = [
   },
 ];
 
+/** Corps unique des entrées et des rubriques de la légende (AC annexe B.5 : 6 pt, rubriques en gras). */
+const LEGEND_PT = 6;
+
 /**
  * Entrées de la légende par section (AC annexe B.5) : libellé à gauche, symbole à droite ; en
  * habillage bilingue, la traduction française sous le libellé anglais, ou sur la même ligne
  * quand les colonnes sont assez larges (libellé anglais, traduction, symbole, reliés par des
  * filets comme sur la feuille de style AC annexe B.2). Plusieurs colonnes si la largeur le
- * permet ; les corps diminuent un peu si la hauteur manque. `colBottoms` borne chaque colonne
- * séparément (notes logées sous la première colonne).
+ * permet. Tous les textes ont le même corps, 6 pt : un libellé trop long passe à la ligne, comme
+ * à l'annexe B.5. Si la hauteur manque, les interlignes se resserrent ; en dernier recours, le
+ * corps diminue pour toute la légende à la fois. `colBottoms` borne chaque colonne séparément.
  */
 function drawLegendEntries(
   p: Painter,
@@ -2205,152 +2210,157 @@ function drawLegendEntries(
     (s) => s.items.length,
   );
   const symW = 12 * fs;
-  const colGap = 4 * fs;
+  const colGap = 3 * fs;
   const cols = Math.max(1, Math.min(o.maxCols ?? 3, Math.floor((w + colGap) / (40 * fs + colGap))));
   const colW = (w - colGap * (cols - 1)) / cols;
   const bilingual = lang === 'en-fr';
   // Anglais et français sur la même ligne quand la colonne le permet
   const inline = bilingual && colW >= 50 * fs;
   const availOf = (c: number) => (o.colBottoms?.[c] !== undefined ? Math.min(avail, o.colBottoms[c] - top) : avail);
-  // Hauteurs à l'échelle `k` (réduite si la légende ne tient pas)
-  const sizes = (k: number) =>
-    inline
-      ? { head: (6 * PT_TO_MM + 1.1) * fs * k, row: (2.3 + 0.5) * fs * k }
-      : {
-          head: (6 * PT_TO_MM + (bilingual ? 5.4 * PT_TO_MM + 0.2 : 0) + 1.4) * fs * k,
-          row: ((bilingual ? 5.6 * PT_TO_MM + 5.2 * PT_TO_MM + 0.3 : 5.6 * PT_TO_MM) + 1.3) * fs * k,
-        };
-  // Ligne serrée (même ligne) : un pictogramme plus haut que la ligne l'agrandit, sans chevaucher
-  const rowOf = (item: LegendItem, z: { row: number }) => (inline && item.draw.natH ? Math.max(z.row, (item.draw.natH + 0.7) * fs) : z.row);
-  // Simule la mise en colonnes (titres gardés avec leur première entrée) : la
-  // légende doit tenir en entier, sauts de colonne compris.
-  const fits = (k: number) => {
-    const z = sizes(k);
-    let c = 0;
-    let yy = 0;
-    for (const sec of sections) {
-      if (yy + z.head + rowOf(sec.items[0], z) > availOf(c) && c < cols - 1) {
-        c++;
-        yy = 0;
-      }
-      yy += z.head;
-      for (const item of sec.items) {
-        const r = rowOf(item, z);
-        if (yy + r > availOf(c)) {
-          if (c >= cols - 1) return false;
-          c++;
-          yy = 0;
-        }
-        yy += r;
-      }
+  const labW = colW - symW - 1.2 * fs;
+  const frO = { light: true as const, ...trIt(ctx) };
+  const textGap = 1.2 * fs;
+
+  /** Textes d'une entrée au corps `pt` : lignes des deux langues et début du français. */
+  interface EntryText {
+    main: string[];
+    fr: string[];
+    frX: number;
+  }
+  const entryText = (item: LegendItem, pt: number): EntryText => {
+    const main = lang === 'fr' ? item.label : item.en;
+    // Le deux-points et le point-virgule français restent avec le mot qui les précède.
+    const wrap = (txt: string, maxW: number, opts = {}) =>
+      wrapText(txt.replace(/ ([;:])/g, '\u00a0$1'), pt * fs, maxW, opts).map((l) => l.replace(/\u00a0/g, ' '));
+    if (!bilingual) return { main: wrap(main, labW), fr: [], frX: 0 };
+    if (!inline) return { main: wrap(main, labW), fr: wrap(item.label, labW, frO), frX: 0 };
+    // Le français commence au milieu ; il se décale quand les deux textes tiennent ainsi sur une ligne.
+    const [wEn, wFr] = [p.w(main, pt), p.w(item.label, pt, frO)];
+    if (wEn + textGap + wFr <= labW) {
+      return { main: [main], fr: [item.label], frX: Math.min(Math.max(labW / 2, wEn + textGap), labW - wFr) };
     }
-    return true;
+    // Sinon, la coupure qui demande le moins de lignes, au plus près du milieu.
+    let best: EntryText | null = null;
+    for (const shift of [0, 0.04, -0.04, 0.08, -0.08, 0.12, -0.12]) {
+      const frX = labW * (0.5 + shift);
+      const t = { main: wrap(main, frX - textGap), fr: wrap(item.label, labW - frX, frO), frX };
+      if (!best || Math.max(t.main.length, t.fr.length) < Math.max(best.main.length, best.fr.length)) best = t;
+    }
+    return best as EntryText;
   };
-  let k = 1;
-  while (k > 0.6 && !fits(k)) k -= 0.025;
-  // Corps des textes : `kt` ; en ligne serrée, la place restante aère les lignes (jusqu’à +60 %)
-  // sans grossir les textes au-delà de leur corps nominal
-  const kt = inline ? Math.min(k, 1) : k;
-  if (inline) while (k < 1.6 && fits(k + 0.025)) k += 0.025;
-  const z = sizes(k);
-  // Colonnes équilibrées : chaque colonne (sauf la dernière) s'arrête vers la hauteur moyenne
-  const total = sections.reduce((a, sec) => a + z.head + sec.items.reduce((b, it) => b + rowOf(it, z), 0), 0);
-  const target = total / cols + 2 * z.row;
-  const availFits = availOf;
-  const balancedFits = (() => {
+
+  /** Mise en page au corps `pt`, avec `gap` mm entre deux entrées. */
+  const layout = (pt: number, gap: number) => {
+    const lineH = pt * PT_TO_MM * 1.08 * fs;
+    // Blanc au-dessus du titre (sauf en tête de colonne), pour le rattacher à ses entrées
+    const headH = lineH * (bilingual && !inline ? 2 : 1) + (0.8 + gap) * fs;
+    const headTop = 0.6 * fs;
+    return {
+      pt,
+      lineH,
+      headH,
+      headTop,
+      sections: sections.map((sec) => ({
+        sec,
+        rows: sec.items.map((item) => {
+          const text = entryText(item, pt);
+          const lines = inline ? Math.max(text.main.length, text.fr.length) : text.main.length + text.fr.length;
+          return { item, text, h: Math.max(lines * lineH, (item.draw.natH ?? 0) * fs) + gap * fs };
+        }),
+      })),
+    };
+  };
+  type Layout = ReturnType<typeof layout>;
+  /**
+   * Colonne de chaque entrée si aucune colonne ne dépasse `limit` (ni la place disponible), sinon
+   * `null`. Un titre reste avec sa première entrée.
+   */
+  const pack = (l: Layout, limit: number): number[][] | null => {
     let c = 0;
     let yy = 0;
-    const lim = (cc: number) => (cc < cols - 1 ? Math.min(availFits(cc), target) : availFits(cc));
-    for (const sec of sections) {
-      if (yy + z.head + rowOf(sec.items[0], z) > lim(c) && c < cols - 1) {
-        c++;
-        yy = 0;
-      }
-      yy += z.head;
-      for (const item of sec.items) {
-        if (yy + rowOf(item, z) > lim(c)) {
-          if (c >= cols - 1) return false;
+    const out: number[][] = [];
+    for (const { rows } of l.sections) {
+      const at: number[] = [];
+      rows.forEach((row, i) => {
+        const need = (i === 0 ? l.headH : 0) + row.h;
+        if (yy > 0 && yy + need > Math.min(limit, availOf(c))) {
           c++;
           yy = 0;
         }
-        yy += rowOf(item, z);
-      }
+        yy += need;
+        at.push(c);
+      });
+      if (c >= cols || yy > availOf(c) + 1e-6) return null;
+      out.push(at);
     }
-    return true;
-  })();
-  const colLimit = (c: number) => (balancedFits && c < cols - 1 ? Math.min(availOf(c), target) : availOf(c));
-  let col = 0;
-  let cy = top;
-  const colX = () => x + col * (colW + colGap);
-  // Colonne du français en mode « même ligne » : moitié de la place laissée au texte
-  const labW = colW - symW - 1.5 * fs;
-  const frOff = labW * 0.5;
+    return out;
+  };
+  const MIN_GAP = 0.3;
+  let chosen = layout(LEGEND_PT, MIN_GAP);
+  for (let pt = LEGEND_PT - 0.1; pt >= 4 && !pack(chosen, Infinity); pt -= 0.1) chosen = layout(pt, MIN_GAP);
+  // Place restante : lignes aérées, sans grossir les textes
+  for (let gap = MIN_GAP + 0.05; gap <= 2; gap += 0.05) {
+    const airy = layout(chosen.pt, gap);
+    if (!pack(airy, Infinity)) break;
+    chosen = airy;
+  }
+  // Colonnes équilibrées : la plus petite hauteur commune où tout tient
+  const total = chosen.sections.reduce((a, s) => a + chosen.headH + s.rows.reduce((h, r) => h + r.h, 0), 0);
+  let columns: number[][] | null = null;
+  for (let limit = total / cols; !columns && limit < avail; limit += 0.5 * fs) columns = pack(chosen, limit);
+  columns ??= pack(chosen, Infinity);
+  if (!columns) return;
+
+  const { pt, lineH, headH, headTop } = chosen;
   /** Filet de rappel entre deux textes (AC annexe B.2), au pied des lettres. */
   const leader = (x0: number, x1: number, yy: number) => {
     if (x1 - x0 > 1.2 * fs) p.line([[x0 + 0.5 * fs, yy], [x1 - 0.6 * fs, yy]], 0.05, INK_SOFT);
   };
-  for (const sec of sections) {
-    // Titre gardé avec sa première entrée
-    if (cy + z.head + rowOf(sec.items[0], z) > top + colLimit(col) && col < cols - 1) {
-      col++;
-      cy = top;
-    }
-    const head = lang === 'fr' ? sec.fr : sec.en;
-    p.text(colX(), cy, head, 6 * kt, { bold: true, base: 'top' });
-    // Titre traduit dans la colonne du français, décalé si le titre anglais la déborde
-    if (inline) p.text(colX() + Math.max(frOff, p.w(head, 6 * kt, { bold: true }) + 1.5 * fs), cy, sec.fr, 6 * kt, { medium: true, base: 'top', ...trIt(ctx) });
-    else if (bilingual) p.text(colX(), cy + 6 * kt * PT_TO_MM * fs + 0.2 * fs * k, sec.fr, 5.4 * kt, { medium: true, base: 'top', ...trIt(ctx) });
-    cy += z.head;
-    for (const item of sec.items) {
-      const rowH = rowOf(item, z);
-      if (cy + rowH > top + colLimit(col)) {
-        if (col >= cols - 1) return;
-        col++;
+  let col = 0;
+  let cy = top;
+  chosen.sections.forEach(({ sec, rows }, si) => {
+    rows.forEach(({ item, text, h }, ri) => {
+      const c = (columns as number[][])[si][ri];
+      if (c !== col) {
+        col = c;
         cy = top;
       }
-      const ex = colX();
-      const main = lang === 'fr' ? item.label : item.en;
-      const sh = inline ? Math.min(rowH - 0.6 * fs, 3.2 * fs) : Math.min(z.row - 1.1 * fs, 3.2 * fs);
-      const symY = inline ? cy + (rowH - 0.3 * fs - sh) / 2 : cy + (z.row - 1.3 * fs * k - sh) / 2;
-      if (inline) {
-        // Libellés centrés sur le symbole, filets jusqu'à la traduction puis jusqu'au symbole
-        const ty = symY + sh / 2;
-        const base = ty + (5.6 * kt * PT_TO_MM * fs) * 0.36;
-        // Libellé trop long : sur deux lignes en corps un peu réduit, dans la hauteur de l'entrée
-        const label = (lx: number, txt: string, maxW: number, o: { light?: true; italic?: true }): number => {
-          // Corps réduit au besoin (jusqu'à 4,6 pt) avant de passer sur deux lignes
-          for (let pt = 5.6 * kt; pt >= 4.6 * kt - 1e-6; pt -= 0.2 * kt) {
-            if (p.w(txt, pt, o) <= maxW) {
-              p.text(lx, ty, txt, pt, { base: 'middle', ...o });
-              return p.w(txt, pt, o);
-            }
-          }
-          const pt2 = 4 * kt;
-          const lines = wrapText(txt, pt2 * fs, maxW, o);
-          const two = lines.length <= 2 ? lines : [lines[0], truncateToWidth(lines.slice(1).join(' '), pt2 * fs, maxW, o)];
-          const lh2 = pt2 * PT_TO_MM * fs + 0.05 * fs;
-          two.forEach((l, i) => p.text(lx, ty + (i - (two.length - 1) / 2) * lh2, l, pt2, { base: 'middle', ...o }));
-          return p.w(two[two.length - 1], pt2, o);
-        };
-        const frO = { light: true as const, ...trIt(ctx) };
-        const enEnd = label(ex, main, frOff - 1.5 * fs, {});
-        const frEnd = label(ex + frOff, item.label, labW - frOff, frO);
-        leader(ex + enEnd, ex + frOff, base);
-        leader(ex + frOff + frEnd, ex + colW - symW, base);
-      } else {
-        p.text(ex, cy, truncateToWidth(main, 5.6 * kt * fs, labW), 5.6 * kt, { base: 'top' });
-        if (bilingual) {
-          p.text(ex, cy + (5.6 * PT_TO_MM + 0.3) * fs * k, truncateToWidth(item.label, 5.2 * kt * fs, labW, { light: true, italic: true }), 5.2 * kt, {
-            base: 'top',
-            light: true,
-            ...trIt(ctx),
-          });
-        }
+      const ex = x + col * (colW + colGap);
+      if (ri === 0) {
+        if (cy > top) cy += headTop;
+        const head = lang === 'fr' ? sec.fr : sec.en;
+        p.text(ex, cy, head, pt, { bold: true, base: 'top' });
+        const frHead = { medium: true as const, base: 'top' as const, ...trIt(ctx) };
+        // Titre traduit dans la colonne du français, décalé si le titre anglais la déborde
+        if (inline) p.text(ex + Math.max(labW / 2, p.w(head, pt, { bold: true }) + 1.5 * fs), cy, sec.fr, pt, frHead);
+        else if (bilingual) p.text(ex, cy + lineH, sec.fr, pt, frHead);
+        cy += headH - headTop;
       }
-      item.draw(p, ex + colW - symW, symY, symW, sh, ctx);
-      cy += rowH;
-    }
-  }
+      // Libellés centrés sur le symbole ; filets depuis la dernière ligne de chaque texte
+      const mid = cy + h / 2;
+      const sh = Math.min(h - 0.3 * fs, 3.2 * fs);
+      const base = (n: number, count: number) => mid + (n - (count - 1) / 2) * lineH;
+      const foot = pt * PT_TO_MM * fs * 0.36;
+      const write = (lx: number, lines: string[], from: number, count: number, opts: { light?: true; italic?: true }) => {
+        lines.forEach((l, i) => p.text(lx, base(from + i, count), l, pt, { base: 'middle', ...opts }));
+        return lx + p.w(lines[lines.length - 1], pt, opts);
+      };
+      const symX = ex + colW - symW;
+      if (inline) {
+        const [nEn, nFr] = [text.main.length, text.fr.length];
+        const enEnd = write(ex, text.main, 0, nEn, {});
+        leader(enEnd, ex + text.frX, base(nEn - 1, nEn) + foot);
+        const frEnd = write(ex + text.frX, text.fr, 0, nFr, frO);
+        leader(frEnd, symX, base(nFr - 1, nFr) + foot);
+      } else {
+        const count = text.main.length + text.fr.length;
+        write(ex, text.main, 0, count, {});
+        if (text.fr.length) write(ex, text.fr, text.main.length, count, frO);
+      }
+      item.draw(p, symX, mid - sh / 2, symW, sh, ctx);
+      cy += h;
+    });
+  });
 }
 
 // ----- Échelles graphiques, équidistance, notes géodésiques -----------------
