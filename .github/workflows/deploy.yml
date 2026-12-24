@@ -192,17 +192,25 @@ jobs:
 
       # Les fichiers de l'ancienne version ne sont supprimés qu'une fois la nouvelle page
       # réellement servie. Si la purge échoue ou tarde, l'ancienne page encore en cache garde
-      # ainsi ses fichiers : le site continue de marcher, et le workflow échoue.
+      # ainsi ses fichiers : le site continue de marcher, et le workflow échoue. La purge n'atteint
+      # pas tous les caches au même instant : 7 bonnes réponses de suite, soit une minute.
       - name: Check that the new version is served
         env:
           SITE_URL: ${{ vars.SITE_URL || 'https://app.graticule.fr' }}
         run: |
           gunzip -c < dist/index.html > "$RUNNER_TEMP/expected.html"
+          in_a_row=0
           for i in $(seq 1 30); do
             if curl -fsS --max-time 20 --compressed "$SITE_URL/" -o "$RUNNER_TEMP/served.html" \
               && cmp -s "$RUNNER_TEMP/expected.html" "$RUNNER_TEMP/served.html"; then
-              echo "Nouvelle version servie (essai $i)."
-              exit 0
+              in_a_row=$((in_a_row + 1))
+              if [ "$in_a_row" -eq 7 ]; then
+                echo "Nouvelle version servie, $in_a_row fois de suite (essai $i)."
+                exit 0
+              fi
+            else
+              echo "Ancienne page ou erreur (essai $i)."
+              in_a_row=0
             fi
             sleep 10
           done

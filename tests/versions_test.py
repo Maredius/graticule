@@ -257,18 +257,30 @@ class Versions(unittest.TestCase):
             v.wait_unlocked("hta")
 
     def test_served(self):
-        """Le site sert d'abord l'ancien fichier, resté en cache."""
+        """Un des caches du site sert encore l'ancien fichier un moment après la purge."""
         self.publish(hta="ancien")
         self.publish(hta="récent")
-        served = [b"ancien", "récent".encode()]
+        old, new = b"ancien", "récent".encode()
 
-        def read_range(url, start, length):
-            return served[0][start : start + length], len(served[0])
+        def check(answers):
+            """Une réponse par essai, la dernière étant répétée ; rend le code et le nombre d'essais."""
+            tries = []
 
-        with mock.patch.object(v.tiles_refresh, "read_range", read_range), mock.patch.object(v.time, "sleep") as sleep:
-            self.assertEqual(v.check_served(["hta"]), 1)
-            sleep.side_effect = lambda _: served.pop(0)
-            self.assertEqual(v.check_served(["hta"]), 0)
+            def read_range(url, start, length):
+                body = answers[min(len(tries), len(answers) - 1)]
+                return body[start : start + length], len(body)
+
+            with (
+                mock.patch.object(v.tiles_refresh, "read_range", read_range),
+                mock.patch.object(v.time, "sleep", tries.append),
+            ):
+                return v.check_served(["hta"]), len(tries) + 1
+
+        self.assertEqual(check([new]), (0, v.SERVED_IN_A_ROW))
+        # Une première bonne réponse ne suffit pas.
+        self.assertEqual(check([new, new, old, new]), (0, 3 + v.SERVED_IN_A_ROW))
+        self.assertEqual(check([old]), (1, v.SERVED_TRIES))
+        self.assertEqual(check([new, old] * v.SERVED_TRIES), (1, v.SERVED_TRIES))
 
     def save_site(self, text):
         dist = Path(tempfile.mkdtemp(dir=self.tmp))
