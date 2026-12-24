@@ -69,6 +69,42 @@ class MemoryBucket:
         return b""
 
 
+class Stepped:
+    """Fonction lancée dans un fil, qui s'arrête avant chaque étape jusqu'à `step`."""
+
+    local = threading.local()
+
+    def __init__(self, function):
+        self.go, self.stopped = threading.Semaphore(0), threading.Semaphore(0)
+        self.done, self.waiting, self.result, self.error = False, False, None, None
+
+        def run():
+            Stepped.local.current = self
+            self.go.acquire()
+            try:
+                self.result = function()
+            except (Exception, SystemExit) as err:
+                self.error = err
+            self.done = True
+            self.stopped.release()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def step(self) -> bool:
+        """Avance jusqu'à l'étape suivante ; faux une fois la fonction finie."""
+        if not self.done:
+            self.go.release()
+            self.stopped.acquire()
+        return not self.done
+
+    @staticmethod
+    def pause(waiting=False):
+        if current := getattr(Stepped.local, "current", None):
+            current.waiting = waiting
+            current.stopped.release()
+            current.go.acquire()
+
+
 class Versions(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -96,6 +132,11 @@ class Versions(unittest.TestCase):
 
     def online(self, name):
         return v.rclone("cat", v.remote(f"tiles/{name}.pmtiles")).decode()
+
+    def held(self):
+        """Version de la dernière suspension de chaque jeu."""
+        names = {f.split(".")[0] for f in v.files(v.VERSIONS) if f.endswith(".hold")}
+        return {n: v.holds(n)[-1].version for n in names}
 
     def kept(self, name):
         return [v.rclone("cat", v.remote(v.version_path(name, x))).decode() for x in v.versions(name)]
@@ -126,12 +167,12 @@ class Versions(unittest.TestCase):
         self.publish(bdtopo="bon", maritime="m")
         self.publish(bdtopo="mauvais")
         v.restore_tiles(["bdtopo"], None)
-        self.assertEqual(set(v.held()), {"bdtopo"})
+        self.assertEqual(set(self.held()), {"bdtopo"})
         self.assertEqual(self.publish(bdtopo="encore mauvais"), 1)
         self.assertEqual(self.online("bdtopo"), "bon")
         self.assertEqual(self.publish(bdtopo="corrigé", resume=True), 0)
         self.assertEqual(self.online("bdtopo"), "corrigé")
-        self.assertEqual(v.held(), {})
+        self.assertEqual(self.held(), {})
 
     def test_unknown_or_mismatched_version_changes_nothing(self):
         with self.assertRaisesRegex(SystemExit, "aucune"):
@@ -140,7 +181,7 @@ class Versions(unittest.TestCase):
         self.publish(hta="b")
         with self.assertRaisesRegex(SystemExit, "20270102T000000Z"):
             v.restore_tiles(["hta"], "20200101T000000Z")
-        self.assertEqual((self.online("hta"), v.held()), ("b", {}))
+        self.assertEqual((self.online("hta"), self.held()), ("b", {}))
         # Plan IGN et ses bâtiments : jamais des versions de deux fabrications différentes.
         self.publish(plan_ign="1")
         self.publish(plan_ign="2", plan_ign_bati="2")
@@ -151,7 +192,7 @@ class Versions(unittest.TestCase):
 
     def restore_during_upload(self, **options):
         """Retour arrière demandé pendant que `publish_tiles` copie : il attend, puis s'applique."""
-        real, thread, errors = v.archive_tiles, [], []
+        real, thread, errors, before = v.archive_tiles, [], [], len(v.holds("rpg"))
 
         def restore():
             try:
@@ -164,7 +205,7 @@ class Versions(unittest.TestCase):
             if not thread:
                 thread.append(threading.Thread(target=restore))
                 thread[0].start()
-                while "rpg" not in v.held() or v.held()["rpg"] == options.get("old_hold"):
+                while len(v.holds("rpg")) == before:
                     time.sleep(0.01)
 
         self.patch(v, "SERVED_WAIT_S", 0.01)
@@ -180,16 +221,16 @@ class Versions(unittest.TestCase):
         # B était en ligne au lancement : la version précédente est A, gardée malgré la limite d'une.
         self.assertEqual(self.online("rpg"), "A" * LARGE)
         self.assertEqual(self.kept("rpg"), ["C" * LARGE])
-        self.assertIn("rpg", v.held())
+        self.assertIn("rpg", self.held())
         self.assertFalse([f for f in v.files(v.VERSIONS) if f.endswith(".lock")])
 
     def test_restore_during_manual_upload(self):
         for body in "ABX":
             self.publish(rpg=body * LARGE)
         v.restore_tiles(["rpg"], None)  # B en ligne, X gardée
-        self.restore_during_upload(resume=True, old_hold=v.held()["rpg"])
+        self.restore_during_upload(resume=True)
         self.assertEqual(self.online("rpg"), "X" * LARGE)
-        self.assertIn("rpg", v.held())
+        self.assertIn("rpg", self.held())
 
     def test_same_version_asked_again_during_manual_upload(self):
         """Un premier retour arrière a échoué après sa suspension ; il est relancé pendant un dépôt."""
@@ -197,9 +238,9 @@ class Versions(unittest.TestCase):
             self.publish(rpg=body * LARGE)
         version = v.previous_tiles(["rpg"])
         v.hold("rpg", version)
-        self.restore_during_upload(resume=True, version=version, old_hold=v.held()["rpg"])
+        self.restore_during_upload(resume=True, version=version)
         self.assertEqual(self.online("rpg"), "A" * LARGE)
-        self.assertEqual(v.held()["rpg"].version, version)
+        self.assertEqual(self.held(), {"rpg": version})
 
     def test_restore_during_manual_build(self):
         """Fabrication lancée à la main, puis retour arrière avant le dépôt : il l'emporte."""
@@ -209,14 +250,7 @@ class Versions(unittest.TestCase):
         v.restore_tiles(["hta"], None)
         self.assertEqual(self.publish(launched=launched, hta="C"), 1)
         self.assertEqual(self.online("hta"), "A")
-        self.assertIn("hta", v.held())
-
-    def test_hold_without_date(self):
-        """Suspension posée avant que son instant soit noté."""
-        v.set_marker("hta.hold", "20270101T000000Z")
-        self.assertEqual(self.publish(hta="A"), 1)
-        self.assertEqual(self.publish(resume=True, hta="A"), 0)
-        self.assertEqual(v.held(), {})
+        self.assertIn("hta", self.held())
 
     def test_interrupted_upload(self):
         self.publish(hta="A")
@@ -235,26 +269,92 @@ class Versions(unittest.TestCase):
         v.restore_tiles(["hta"], None)
         self.assertEqual(self.online("hta"), "A")
 
-    def test_marker_erased_while_read(self):
-        """Le dépôt se termine entre la liste et la lecture de son verrou."""
-        real = v.rclone
+    def test_every_crossing(self):
+        """Un dépôt et un retour arrière simultanés, arrêtés chacun à toutes leurs étapes.
 
-        def erased(command, *args, **kw):
-            if command in ("cat", "deletefile"):
-                with contextlib.suppress(subprocess.CalledProcessError):
-                    real("deletefile", args[0])
-            return real(command, *args, **kw)
+        Une étape est un appel à rclone ou une attente : `ahead` étapes du dépôt, `behind` du retour
+        arrière, puis chacun avance tant qu'il n'attend pas l'autre. Bucket en mémoire seulement.
+        """
+        launched_s = 1_000
+        for launched, held_before in itertools.product((None, launched_s), (False, True)):
+            if launched is None and held_before:
+                continue  # refusé d'emblée : test_restored_tiles_wait_for_a_manual_run
+            ahead, outcomes, more = 0, set(), True
+            while more:
+                behind, more_behind = 0, True
+                while more_behind:
+                    more, more_behind, outcome = self.cross(launched, held_before, ahead, behind)
+                    outcomes.add(outcome)
+                    behind += 1
+                ahead += 1
+            self.assertGreater(ahead, 15)
+            # Les deux ordres se produisent : dépôt refusé, ou fait puis remplacé.
+            self.assertTrue({(1, True), (0, True)} <= outcomes, outcomes)
 
-        for action in (v.wait_unlocked, lambda n: self.assertEqual(v.held(), {}), lambda n: v.clear_marker(f"{n}.lock")):
-            v.lock("hta")
-            v.hold("hta", "20270101T000000Z")
-            with mock.patch.object(v, "rclone", erased):
-                action("hta")
+    def cross(self, launched_s, held_before, ahead, behind):
+        bucket, clock = MemoryBucket(), itertools.count(1_000_000_000)
+        days = itertools.count(1)
+        with (
+            mock.patch.object(v, "rclone", bucket),
+            mock.patch.object(v.time, "time_ns", lambda: next(clock)),
+            mock.patch.object(v, "stamp", lambda: f"202701{next(days):02}T000000Z"),
+        ):
+            for body in "AB":
+                self.publish(rpg=body * LARGE)
+            if held_before:
+                v.restore_tiles(["rpg"], None)
+            old = v.holds("rpg")
+            clock = itertools.count(2_000 * 10**9)
+            launched = launched_s and datetime.datetime.fromtimestamp(launched_s, datetime.timezone.utc)
+            upload = Stepped(lambda: self.publish(launched=launched, rpg="C" * LARGE))
+            restore = Stepped(lambda: v.restore_tiles(["rpg"], None))
+
+            def rclone(*args, **kw):
+                Stepped.pause()
+                return bucket(*args, **kw)
+
+            with (
+                mock.patch.object(v, "rclone", rclone),
+                mock.patch.object(v.time, "sleep", lambda _: Stepped.pause(waiting=True)),
+            ):
+                more = all([upload.step() for _ in range(ahead)])
+                more_behind = all([restore.step() for _ in range(behind)]) and not restore.waiting
+                for _ in range(50):
+                    for each in (upload, restore):
+                        while each.step() and not each.waiting:
+                            pass
+                self.assertTrue(upload.done and restore.done, "interblocage")
+
+            where = f"dépôt {ahead}, retour arrière {behind}"
+            self.assertIsNone(upload.error, where)
+            new = [h for h in v.holds("rpg") if h not in old]
+            if restore.error is None:
+                self.assertNotEqual(self.online("rpg"), "C" * LARGE, where)
+                self.assertEqual(len(new), 1, where)
+            else:
+                # Échec visible et sans trace : la version voulue venait d'être effacée.
+                self.assertEqual(new, [], where)
+                self.assertEqual((upload.result, self.online("rpg")), (0, "C" * LARGE), where)
+            self.assertFalse([f for f in v.files(v.VERSIONS) if f.endswith(".lock")], where)
+            return more, more_behind, (upload.result, restore.error is None)
 
     def test_stale_lock(self):
-        v.set_marker("hta.lock", str(int(time.time()) - v.LOCK_S - 1))
+        v.set_marker(f"hta.{time.time_ns() - (v.LOCK_S + 1) * 10**9}.lock", "hta")
         with mock.patch.object(v.time, "sleep", side_effect=AssertionError("attente")):
             v.wait_unlocked("hta")
+
+    def test_marker_already_erased(self):
+        """Effacé par une autre exécution entre la liste et l'effacement."""
+        file, real = v.hold("hta", "20270101T000000Z"), v.rclone
+
+        def erased(command, *args, **kw):
+            if command == "deletefile":
+                real(command, *args)
+            return real(command, *args, **kw)
+
+        with mock.patch.object(v, "rclone", erased):
+            v.clear_marker(file)
+        self.assertEqual(self.held(), {})
 
     def test_served(self):
         """Un des caches du site sert encore l'ancien fichier un moment après la purge."""
@@ -262,25 +362,30 @@ class Versions(unittest.TestCase):
         self.publish(hta="récent")
         old, new = b"ancien", "récent".encode()
 
-        def check(answers):
+        def check(answers, slow_s=0):
             """Une réponse par essai, la dernière étant répétée ; rend le code et le nombre d'essais."""
             tries = []
 
-            def read_range(url, start, length):
+            def read_range(url, start, length, timeout_s):
                 body = answers[min(len(tries), len(answers) - 1)]
                 return body[start : start + length], len(body)
 
             with (
                 mock.patch.object(v.tiles_refresh, "read_range", read_range),
                 mock.patch.object(v.time, "sleep", tries.append),
+                mock.patch.object(v.time, "monotonic", lambda: sum(tries) + slow_s * len(tries)),
             ):
-                return v.check_served(["hta"]), len(tries) + 1
+                code = v.check_served(["hta"])
+                return code, len(tries) + (code == 0)
 
         self.assertEqual(check([new]), (0, v.SERVED_IN_A_ROW))
         # Une première bonne réponse ne suffit pas.
         self.assertEqual(check([new, new, old, new]), (0, 3 + v.SERVED_IN_A_ROW))
-        self.assertEqual(check([old]), (1, v.SERVED_TRIES))
-        self.assertEqual(check([new, old] * v.SERVED_TRIES), (1, v.SERVED_TRIES))
+        tries = v.SERVED_LIMIT_S // v.SERVED_WAIT_S
+        self.assertEqual(check([old]), (1, tries))
+        self.assertEqual(check([new, old] * tries), (1, tries))
+        # Réseau lent : moins d'essais, pas plus de temps.
+        self.assertEqual(check([old], slow_s=40), (1, v.SERVED_LIMIT_S // (v.SERVED_WAIT_S + 40)))
 
     def save_site(self, text):
         dist = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -300,15 +405,15 @@ class Versions(unittest.TestCase):
         self.assertEqual(saved[0], "20270101T000000Z-0123456")
         self.assertEqual(list(v.versions("site")), saved[:1:-1])
         self.assertEqual(self.restore_site("precedente"), "v11")
-        self.assertEqual({n: h.version for n, h in v.held().items()}, {"site": saved[10]})
+        self.assertEqual(self.held(), {"site": saved[10]})
         # Encore un cran en arrière, puis une version choisie.
         v.confirm_site(saved[10])
         self.assertEqual(self.restore_site("precedente"), "v10")
         self.assertEqual(self.restore_site(saved[11]), "v12")
         with self.assertRaisesRegex(SystemExit, "absente"):
             self.restore_site("../../secret")
-        v.release("site")
-        self.assertEqual(v.held(), {})
+        v.release(v.holds("site"))
+        self.assertEqual(self.held(), {})
 
     def test_failed_deployment(self):
         """Une mise en ligne interrompue n'est pas gardée ; `precedente` rend la dernière servie."""
@@ -323,7 +428,7 @@ class Versions(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "plus ancienne"):
                 self.restore_site("precedente")
             self.save_site("v1")
-        self.assertEqual(v.held(), {})
+        self.assertEqual(self.held(), {})
 
     def test_listing(self):
         self.publish(maritime="a")

@@ -101,12 +101,12 @@ def read_file(path: Path) -> tuple[int, dict]:
         return path.stat().st_size, parse_description(f.read(length), gzipped)
 
 
-def read_range(url: str, start: int, length: int) -> tuple[bytes, int]:
+def read_range(url: str, start: int, length: int, timeout_s: float = 60) -> tuple[bytes, int]:
     """Octets demandés et taille totale du fichier."""
     req = urllib.request.Request(
         url, headers={"Range": f"bytes={start}-{start + length - 1}", "User-Agent": "graticule-tiles"}
     )
-    with urllib.request.urlopen(req, timeout=60) as res:
+    with urllib.request.urlopen(req, timeout=timeout_s) as res:
         if res.status != 206:
             raise ValueError(f"HTTP {res.status} au lieu de 206")
         return res.read(), int(res.headers["Content-Range"].rsplit("/", 1)[1])
