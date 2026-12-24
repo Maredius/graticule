@@ -26,9 +26,10 @@ on:
 permissions:
   contents: read
 
-# Plusieurs mises en ligne rapprochées : seul le dernier état du site est contrôlé.
+# Plusieurs mises en ligne rapprochées : seul le dernier état du site est contrôlé. Une exécution
+# sautée, après un workflow en échec, a son propre groupe pour ne pas annuler un contrôle en cours.
 concurrency:
-  group: reference-exports
+  group: reference-exports${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:

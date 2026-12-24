@@ -68,7 +68,8 @@ LOCK_S = 45 * 60
 # Empreinte d'un fichier de tuiles : sa taille, son début (en-tête, répertoire, métadonnées dont la
 # date de fabrication) et sa fin. Lire 7 Go serait trop long.
 HEAD_BYTES, TAIL_BYTES = 65_536, 65_536
-SERVED_TRIES, SERVED_WAIT_S = 30, 10
+# Contrôle du site après une purge : 5 minutes au plus, une minute sans ancienne réponse.
+SERVED_TRIES, SERVED_WAIT_S, SERVED_IN_A_ROW = 30, 10, 7
 
 
 def log(msg: str) -> None:
@@ -311,25 +312,33 @@ def served_fingerprint(name: str, size: int) -> tuple[int, bytes, bytes]:
 
 
 def check_served(names: list[str]) -> int:
-    """Le site sert-il, par requêtes partielles, le fichier du bucket et non un ancien en cache ?"""
-    failed = False
-    for name in names:
-        size = files(TILES)[f"{name}.pmtiles"]
-        expected = fingerprint(f"{TILES}/{name}.pmtiles", size)
-        for attempt in range(SERVED_TRIES):
-            try:
-                if served_fingerprint(name, size) == expected:
-                    log(f"{name} : fichier du bucket servi (essai {attempt + 1})")
-                    break
-                reason = "ancien fichier encore servi"
-            except (OSError, ValueError, HTTPException) as err:
-                reason = str(err)
-            log(f"{name} : {reason}")
+    """Le site sert-il, par requêtes partielles, les fichiers du bucket et non d'anciens en cache ?
+
+    La purge n'atteint pas tous les caches d'Edge Services au même instant : une bonne réponse ne
+    suffit pas, il en faut `SERVED_IN_A_ROW` de suite pour tous les fichiers.
+    """
+    sizes = {n: files(TILES)[f"{n}.pmtiles"] for n in names}
+    expected = {n: fingerprint(f"{TILES}/{n}.pmtiles", size) for n, size in sizes.items()}
+    in_a_row, wrong = 0, {}
+    for attempt in range(SERVED_TRIES):
+        if attempt:
             time.sleep(SERVED_WAIT_S)
-        else:
-            log(f"::error::{name} : le site ne sert pas le fichier déposé ({reason}). Purger le cache Edge Services.")
-            failed = True
-    return 1 if failed else 0
+        wrong = {}
+        for name, size in sizes.items():
+            try:
+                if served_fingerprint(name, size) != expected[name]:
+                    wrong[name] = "ancien fichier encore servi"
+            except (OSError, ValueError, HTTPException) as err:
+                wrong[name] = str(err)
+        for name, reason in wrong.items():
+            log(f"{name} : {reason} (essai {attempt + 1})")
+        in_a_row = 0 if wrong else in_a_row + 1
+        if in_a_row == SERVED_IN_A_ROW:
+            log(f"{', '.join(names)} : fichiers du bucket servis, {in_a_row} fois de suite (essai {attempt + 1})")
+            return 0
+    reasons = ", ".join(f"{n} : {r}" for n, r in wrong.items()) or "réponses changeantes"
+    log(f"::error::Le site ne sert pas les fichiers déposés ({reasons}). Purger le cache Edge Services.")
+    return 1
 
 
 def start_site() -> None:
