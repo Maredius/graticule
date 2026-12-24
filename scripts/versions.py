@@ -7,11 +7,15 @@ rapide (workflows deploy.yml, agri-tiles.yml, plan-ign-tiles.yml et restore-tile
     tiles/versions/site/<version>.tar.gz      `dist` d'une mise en ligne, gardé une fois servi
     tiles/versions/site.online                version du site en ligne ; absent tant qu'une mise en
                                               ligne n'est pas allée au bout
-    tiles/versions/<jeu>.lock                 dépôt ou retour arrière en cours sur ce fichier
-    tiles/versions/<jeu ou site>.hold         version remise en ligne à la main : la mise à jour
+    tiles/versions/<jeu>.<instant>.lock       dépôt ou retour arrière en cours sur ce fichier
+    tiles/versions/<jeu ou site>.<instant>.<version>.hold
+                                              version remise en ligne à la main : la mise à jour
                                               planifiée est suspendue jusqu'au prochain
                                               lancement à la main (ou, pour le site, à la
                                               prochaine fusion dans `main`)
+
+Chaque opération a ses propres marqueurs `.lock` et `.hold`, jamais réécrits : elle n'efface que
+ceux qu'elle a posés ou vus, donc jamais celui d'une demande arrivée entre-temps.
 
 Tout est sous `tiles/`, que la mise en ligne n'efface jamais, même relancée depuis une exécution
 plus ancienne que ces versions.
@@ -33,6 +37,7 @@ Usage (rclone configuré par l'environnement, distant `SCW`, bucket dans `BUCKET
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -42,6 +47,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable, Iterator
 from http.client import HTTPException
 from pathlib import Path
 from typing import NamedTuple
@@ -68,8 +74,9 @@ LOCK_S = 45 * 60
 # Empreinte d'un fichier de tuiles : sa taille, son début (en-tête, répertoire, métadonnées dont la
 # date de fabrication) et sa fin. Lire 7 Go serait trop long.
 HEAD_BYTES, TAIL_BYTES = 65_536, 65_536
-# Contrôle du site après une purge : 5 minutes au plus, une minute sans ancienne réponse.
-SERVED_TRIES, SERVED_WAIT_S, SERVED_IN_A_ROW = 30, 10, 7
+# Contrôle du site après une purge : une minute sans ancienne réponse. Plus aucun essai ne commence
+# après 5 minutes, et chaque requête a son délai.
+SERVED_LIMIT_S, SERVED_WAIT_S, SERVED_IN_A_ROW, SERVED_TIMEOUT_S = 300, 10, 7, 20
 
 
 def log(msg: str) -> None:
@@ -110,10 +117,10 @@ def version_path(name: str, version: str) -> str:
 
 
 def prune(name: str, keep: int) -> None:
-    # Une version qu'un retour arrière en attente a choisie n'est jamais effacée.
-    chosen = held().get(name)
+    # Une version qu'un retour arrière en attente a choisie n'est pas effacée.
+    chosen = {h.version for h in holds(name)}
     for old in list(versions(name))[keep:]:
-        if chosen is None or old != chosen.version:
+        if old not in chosen:
             rclone("deletefile", remote(version_path(name, old)))
             log(f"{name} : version {old} effacée ({keep} gardée(s))")
 
@@ -150,41 +157,70 @@ def clear_marker(name: str) -> None:
 
 
 class Hold(NamedTuple):
-    """Retour arrière demandé à la main. L'instant distingue deux demandes de la même version."""
+    """Retour arrière demandé à la main ; tout est dans le nom de son marqueur."""
 
-    version: str
+    file: str
+    name: str
     asked_ns: int
-
-    @classmethod
-    def parse(cls, text: str) -> Hold:
-        version, _, asked = text.partition(" ")
-        return cls(version, int(asked or 0))
+    version: str
 
 
-def held() -> dict[str, Hold]:
-    """Jeux remis en ligne à la main."""
-    names = [f.removesuffix(".hold") for f in files(VERSIONS) if f.endswith(".hold")]
-    found = {n: marker(f"{n}.hold") for n in names}
-    return {n: Hold.parse(text) for n, text in found.items() if text is not None}
+def holds(name: str) -> list[Hold]:
+    """Retours arrière demandés pour ce jeu, du plus ancien au plus récent."""
+    found = []
+    for file in files(VERSIONS):
+        parts = file.split(".")
+        if len(parts) == 4 and parts[0] == name and parts[3] == "hold":
+            found.append(Hold(file, name, int(parts[1]), parts[2]))
+    return sorted(found, key=lambda h: h.asked_ns)
 
 
-def hold(name: str, version: str) -> None:
-    set_marker(f"{name}.hold", f"{version} {time.time_ns()}")
+def hold(name: str, version: str) -> str:
+    file = f"{name}.{time.time_ns()}.{version}.hold"
+    set_marker(file, version)
+    return file
 
 
-def release(name: str) -> None:
-    if marker(f"{name}.hold") is not None:
-        clear_marker(f"{name}.hold")
-        log(f"{name} : mises à jour planifiées reprises")
+def release(seen: list[Hold]) -> None:
+    """Lève ces suspensions, et aucune autre posée depuis leur lecture."""
+    for h in seen:
+        clear_marker(h.file)
+        log(f"{h.name} : suspension levée (version {h.version})")
 
 
-def lock(name: str) -> None:
-    set_marker(f"{name}.lock", str(int(time.time())))
+@contextlib.contextmanager
+def locked(names: list[str]) -> Iterator[Callable[[str], None]]:
+    """Verrouille ces fichiers ; rend de quoi renouveler le verrou de l'un d'eux."""
+    mine: dict[str, str] = {}
+
+    def renew(name: str) -> None:
+        file, old = f"{name}.{time.time_ns()}.lock", mine.get(name)
+        set_marker(file, name)
+        mine[name] = file
+        if old:
+            clear_marker(old)
+
+    try:
+        for name in names:
+            renew(name)
+        yield renew
+    finally:
+        for file in mine.values():
+            clear_marker(file)
+
+
+def is_locked(name: str) -> bool:
+    for file in files(VERSIONS):
+        parts = file.split(".")
+        if len(parts) == 3 and parts[0] == name and parts[2] == "lock":
+            if time.time_ns() - int(parts[1]) < LOCK_S * 10**9:
+                return True
+    return False
 
 
 def wait_unlocked(name: str) -> None:
     """Attend la fin d'un dépôt ou d'un retour arrière en cours sur le même fichier."""
-    while (since := marker(f"{name}.lock")) is not None and time.time() - int(since) < LOCK_S:
+    while is_locked(name):
         log(f"{name} : dépôt ou retour arrière en cours, attente")
         time.sleep(SERVED_WAIT_S)
 
@@ -225,12 +261,10 @@ def publish_tiles(folder: Path, launched: datetime.datetime | None) -> int:
         raise SystemExit(f"Aucun fichier PMTiles dans {folder}")
     for name in paths:
         wait_unlocked(name)
-    try:
-        for name in paths:
-            lock(name)
-        before = held()
+    with locked(list(paths)) as renew:
+        before = {n: holds(n) for n in paths}
         lifted_ns = 0 if launched is None else int(launched.timestamp()) * 10**9
-        if stuck := [n for n in paths if n in before and before[n].asked_ns >= lifted_ns]:
+        if stuck := [n for n, seen in before.items() if any(h.asked_ns >= lifted_ns for h in seen)]:
             log(
                 f"::error::{', '.join(stuck)} : version choisie à la main, rien n'est déposé. "
                 "Relancer ce workflow à la main pour la remplacer."
@@ -238,21 +272,16 @@ def publish_tiles(folder: Path, launched: datetime.datetime | None) -> int:
             return 1
         now = stamp()
         for name in paths:
-            lock(name)
+            renew(name)
             archive_tiles(name, now)
         for name, path in paths.items():
-            lock(name)
+            renew(name)
             target = remote(f"{TILES}/{path.name}")
             rclone("copyto", "--ignore-times", "--s3-chunk-size", "64M", "--header-upload", CACHE_HEADER, str(path), target)
             log(f"{name} : déposé")
             prune(name, tile_keep(path.stat().st_size))
-            # Pas la suspension d'un retour arrière demandé depuis et qui attend le verrou.
-            if name in before and held().get(name) == before[name]:
-                release(name)
-        return 0
-    finally:
-        for name in paths:
-            clear_marker(f"{name}.lock")
+            release(before[name])
+    return 0
 
 
 def fingerprint(path: str, size: int) -> tuple[int, bytes, bytes]:
@@ -285,30 +314,31 @@ def restore_tiles(names: list[str], version: str | None) -> None:
     for name in names:
         if wanted not in (kept := versions(name)):
             raise SystemExit(f"::error::{name} : version {wanted} absente. Gardées : {', '.join(kept) or 'aucune'}")
-    for name in names:
-        hold(name, wanted)
+    asked = [hold(name, wanted) for name in names]
     for name in names:
         wait_unlocked(name)
-    try:
+    with locked(names) as renew:
+        if gone := [n for n in names if wanted not in versions(n)]:
+            # Effacée par un dépôt juste avant que la suspension ne soit posée.
+            for file in asked:
+                clear_marker(file)
+            raise SystemExit(f"::error::{', '.join(gone)} : version {wanted} effacée par un dépôt entre-temps. Relancer.")
         now = stamp()
         for name in names:
-            lock(name)
+            renew(name)
             size = versions(name)[wanted]
             archive_tiles(name, now)
             copy(version_path(name, wanted), f"{TILES}/{name}.pmtiles", size)
             rclone("deletefile", remote(version_path(name, wanted)))
             prune(name, tile_keep(size))
             log(f"{name} : version {wanted} remise en ligne, mises à jour planifiées suspendues")
-    finally:
-        for name in names:
-            clear_marker(f"{name}.lock")
 
 
 def served_fingerprint(name: str, size: int) -> tuple[int, bytes, bytes]:
     url = f"{tiles_refresh.SITE_URL}/{TILES}/{name}.pmtiles"
-    head, total = tiles_refresh.read_range(url, 0, min(size, HEAD_BYTES))
+    head, total = tiles_refresh.read_range(url, 0, min(size, HEAD_BYTES), SERVED_TIMEOUT_S)
     start = max(0, size - TAIL_BYTES)
-    return total, head, tiles_refresh.read_range(url, start, size - start)[0]
+    return total, head, tiles_refresh.read_range(url, start, size - start, SERVED_TIMEOUT_S)[0]
 
 
 def check_served(names: list[str]) -> int:
@@ -319,10 +349,9 @@ def check_served(names: list[str]) -> int:
     """
     sizes = {n: files(TILES)[f"{n}.pmtiles"] for n in names}
     expected = {n: fingerprint(f"{TILES}/{n}.pmtiles", size) for n, size in sizes.items()}
-    in_a_row, wrong = 0, {}
-    for attempt in range(SERVED_TRIES):
-        if attempt:
-            time.sleep(SERVED_WAIT_S)
+    start, attempt, in_a_row, wrong = time.monotonic(), 0, 0, {}
+    while time.monotonic() - start < SERVED_LIMIT_S:
+        attempt += 1
         wrong = {}
         for name, size in sizes.items():
             try:
@@ -331,11 +360,12 @@ def check_served(names: list[str]) -> int:
             except (OSError, ValueError, HTTPException) as err:
                 wrong[name] = str(err)
         for name, reason in wrong.items():
-            log(f"{name} : {reason} (essai {attempt + 1})")
+            log(f"{name} : {reason} (essai {attempt})")
         in_a_row = 0 if wrong else in_a_row + 1
         if in_a_row == SERVED_IN_A_ROW:
-            log(f"{', '.join(names)} : fichiers du bucket servis, {in_a_row} fois de suite (essai {attempt + 1})")
+            log(f"{', '.join(names)} : fichiers du bucket servis, {in_a_row} fois de suite (essai {attempt})")
             return 0
+        time.sleep(SERVED_WAIT_S)
     reasons = ", ".join(f"{n} : {r}" for n, r in wrong.items()) or "réponses changeantes"
     log(f"::error::Le site ne sert pas les fichiers déposés ({reasons}). Purger le cache Edge Services.")
     return 1
@@ -405,18 +435,19 @@ def tiles_date(path: str) -> str:
 
 def listing() -> str:
     """Tableau Markdown, pour le résumé d'un workflow."""
-    stuck, online = held(), files(TILES)
+    online = files(TILES)
     out = ["| Fichier | Version | Fabriqué le | Taille |", "| --- | --- | --- | --- |"]
     for name in tiles_refresh.REFRESH_DAYS:
         if (size := online.get(f"{name}.pmtiles")) is not None:
-            state = "**en ligne**" + (f" (remise à la main : {stuck[name].version})" if name in stuck else "")
+            asked = holds(name)
+            state = "**en ligne**" + (f" (remise à la main : {asked[-1].version})" if asked else "")
             out.append(f"| {name} | {state} | {tiles_date(f'{TILES}/{name}.pmtiles')} | {size / 1e6:.1f} Mo |")
         for version, size in versions(name).items():
             out.append(f"| {name} | `{version}` | {tiles_date(version_path(name, version))} | {size / 1e6:.1f} Mo |")
     kept = versions(SITE)
-    current = marker(f"{SITE}.online")
+    current, asked = marker(f"{SITE}.online"), holds(SITE)
     for version, size in kept.items():
-        state = " (**en ligne**" + (", remise à la main)" if SITE in stuck else ")") if version == current else ""
+        state = " (**en ligne**" + (", remise à la main)" if asked else ")") if version == current else ""
         out.append(f"| site | `{version}`{state} | | {size / 1e6:.1f} Mo |")
     return "\n".join(out)
 
@@ -455,9 +486,9 @@ def main() -> int:
     if args.command == "list":
         print(listing())
     elif args.command == "held":
-        print(",".join(n for n in args.names if n in held()))
+        print(",".join(n for n in args.names if holds(n)))
     elif args.command == "release":
-        release(args.name)
+        release(holds(args.name))
     elif args.command == "publish-tiles":
         return publish_tiles(args.dir, args.launched)
     elif args.command == "restore-tiles":
