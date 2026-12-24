@@ -246,6 +246,32 @@ def copy(source: str, target: str, size: int) -> None:
         raise SystemExit(f"::error::{target} : copie incomplète")
 
 
+def replace_tiles(names: list[str], now: str, put: Callable[[str], None]) -> None:
+    """Remplace ces fichiers en ligne par `put`, tous ou aucun, l'ancien étant gardé sous `now`.
+
+    Le Plan IGN et ses bâtiments vont ensemble : si l'un échoue, ceux déjà remplacés sont remis.
+    """
+    before = {n: size for n in names if (size := files(TILES).get(f"{n}.pmtiles")) is not None}
+    touched = []
+    try:
+        for name in names:
+            archive_tiles(name, now)
+        for name in names:
+            touched.append(name)
+            put(name)
+    except BaseException:
+        log(f"::error::Échec : remise en place de {', '.join(touched) or 'rien'}")
+        for name in touched:
+            if name in before:
+                copy(version_path(name, now), f"{TILES}/{name}.pmtiles", before[name])
+        # Copies du fichier de nouveau en ligne : inutiles. Si la remise en place échoue elle
+        # aussi, elles restent, et « Restore tiles » les propose comme version précédente.
+        for name in names:
+            if now in versions(name):
+                rclone("deletefile", remote(version_path(name, now)))
+        raise
+
+
 def publish_tiles(folder: Path, launched: datetime.datetime | None) -> int:
     """Remplace les fichiers en ligne, l'ancien étant gardé.
 
@@ -270,15 +296,17 @@ def publish_tiles(folder: Path, launched: datetime.datetime | None) -> int:
                 "Relancer ce workflow à la main pour la remplacer."
             )
             return 1
-        now = stamp()
-        for name in paths:
+
+        def upload(name: str) -> None:
             renew(name)
-            archive_tiles(name, now)
-        for name, path in paths.items():
-            renew(name)
-            target = remote(f"{TILES}/{path.name}")
-            rclone("copyto", "--ignore-times", "--s3-chunk-size", "64M", "--header-upload", CACHE_HEADER, str(path), target)
+            target = remote(f"{TILES}/{name}.pmtiles")
+            rclone(
+                "copyto", "--ignore-times", "--s3-chunk-size", "64M", "--header-upload", CACHE_HEADER, str(paths[name]), target
+            )
             log(f"{name} : déposé")
+
+        replace_tiles(list(paths), stamp(), upload)
+        for name, path in paths.items():
             prune(name, tile_keep(path.stat().st_size))
             release(before[name])
     return 0
@@ -323,14 +351,16 @@ def restore_tiles(names: list[str], version: str | None) -> None:
             for file in asked:
                 clear_marker(file)
             raise SystemExit(f"::error::{', '.join(gone)} : version {wanted} effacée par un dépôt entre-temps. Relancer.")
-        now = stamp()
-        for name in names:
+        sizes = {n: versions(n)[wanted] for n in names}
+
+        def put_back(name: str) -> None:
             renew(name)
-            size = versions(name)[wanted]
-            archive_tiles(name, now)
-            copy(version_path(name, wanted), f"{TILES}/{name}.pmtiles", size)
+            copy(version_path(name, wanted), f"{TILES}/{name}.pmtiles", sizes[name])
+
+        replace_tiles(names, stamp(), put_back)
+        for name in names:
             rclone("deletefile", remote(version_path(name, wanted)))
-            prune(name, tile_keep(size))
+            prune(name, tile_keep(sizes[name]))
             log(f"{name} : version {wanted} remise en ligne, mises à jour planifiées suspendues")
 
 

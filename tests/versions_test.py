@@ -252,20 +252,58 @@ class Versions(unittest.TestCase):
         self.assertEqual(self.online("hta"), "A")
         self.assertIn("hta", self.held())
 
-    def test_interrupted_upload(self):
-        self.publish(hta="A")
-        self.publish(hta="B")
-        real = v.rclone
+    def failing(self, *calls):
+        """Fait échouer ces copies vers `tiles/` (comptées à partir de 1)."""
+        real, count = v.rclone, itertools.count(1)
 
-        def broken(command, *args, **kw):
-            if command == "copyto" and any(a.startswith("64M") for a in args):
+        def rclone(command, *args, **kw):
+            online = command == "copyto" and f"{v.TILES}/" in args[-1] and v.VERSIONS not in args[-1]
+            if online and next(count) in calls:
                 raise subprocess.CalledProcessError(1, "rclone")
             return real(command, *args, **kw)
 
-        with mock.patch.object(v, "rclone", broken), self.assertRaises(subprocess.CalledProcessError):
-            self.publish(hta="C")
+        return mock.patch.object(v, "rclone", rclone)
+
+    def test_failed_pair(self):
+        """Plan IGN et ses bâtiments restent de la même génération, quel que soit le fichier en échec."""
+        pair = ["plan-ign", "plan-ign-bati"]
+
+        def state():
+            return [(self.online(n), self.kept(n)) for n in pair]
+
+        for generation in "12":
+            self.publish(plan_ign=f"A{generation}", plan_ign_bati=f"B{generation}")
+        before, version = state(), v.previous_tiles(pair)
+        self.assertEqual(before, [("A2", ["A1"]), ("B2", ["B1"])])
+        for call in (1, 2):
+            with self.failing(call), self.assertRaises(subprocess.CalledProcessError):
+                self.publish(plan_ign="A3", plan_ign_bati="B3")
+            self.assertEqual((state(), self.held()), (before, {}), call)
+        for call in (1, 2):
+            with self.failing(call), self.assertRaises(subprocess.CalledProcessError):
+                v.restore_tiles(pair, version)
+            self.assertEqual(state(), before, call)
+        # Relancé tel quel, le retour arrière aboutit.
+        v.restore_tiles(pair, version)
+        self.assertEqual(state(), [("A1", ["A2"]), ("B1", ["B2"])])
+
+    def test_failed_pair_left_mixed(self):
+        """La remise en place échoue aussi : la version précédente rétablit le couple."""
+        pair = ["plan-ign", "plan-ign-bati"]
+        for generation in "12":
+            self.publish(plan_ign=f"A{generation}", plan_ign_bati=f"B{generation}")
+        with self.failing(2, 3), self.assertRaises(subprocess.CalledProcessError):
+            self.publish(plan_ign="A3", plan_ign_bati="B3")
+        self.assertNotEqual((self.online("plan-ign"), self.online("plan-ign-bati")), ("A2", "B2"))
+        v.restore_tiles(pair, None)
+        self.assertEqual((self.online("plan-ign"), self.online("plan-ign-bati")), ("A2", "B2"))
+
+    def test_copy_of_online_file_is_not_previous(self):
+        """Un dépôt arrêté net laisse parmi les versions une copie du fichier en ligne."""
+        self.publish(hta="A")
+        self.publish(hta="B")
+        v.archive_tiles("hta", v.stamp())
         self.assertEqual(self.kept("hta"), ["B", "A"])
-        # La copie de B, toujours en ligne, n'est pas « la version précédente ».
         v.restore_tiles(["hta"], None)
         self.assertEqual(self.online("hta"), "A")
 
