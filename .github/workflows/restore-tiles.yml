@@ -61,6 +61,15 @@ jobs:
           FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
         run: scripts/purge-cache.sh
 
+      - name: Check that the restored tiles are served
+        if: ${{ inputs.set != 'liste' }}
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          names=("$SET")
+          [ "$SET" = "plan-ign" ] && names+=(plan-ign-bati)
+          python3 scripts/versions.py check-served "${names[@]}"
+
       - name: List versions
         if: ${{ !cancelled() }}
         run: python3 scripts/versions.py list | tee -a "$GITHUB_STEP_SUMMARY"

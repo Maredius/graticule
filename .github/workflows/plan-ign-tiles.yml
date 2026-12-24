@@ -154,19 +154,20 @@ jobs:
           FALLBACK_SECRET_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
         run: scripts/purge-cache.sh
 
-      # Les PMTiles se lisent par requêtes partielles : le site doit répondre 206 à un `Range`.
-      - name: Check HTTP Range requests on the site
+      # Le site doit servir, par requêtes partielles (`Range`), le fichier déposé et non un ancien
+      # resté en cache : la purge ci-dessus peut échouer sans arrêter le workflow, pas ce contrôle.
+      - name: Check that the new tiles are served
         if: ${{ github.event_name == 'schedule' || inputs.upload }}
         env:
-          SITE_URL: ${{ vars.SITE_URL || 'https://app.graticule.fr' }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
-          for f in "$RUNNER_TEMP"/tiles/*.pmtiles; do
-            url="$SITE_URL/tiles/$(basename "$f")"
-            code=$(curl -s -o /tmp/head.bin -w '%{http_code}' -r 0-126 "$url")
-            magic=$(head -c 7 /tmp/head.bin)
-            echo "$url → HTTP $code, en-tête « $magic »"
-            if [ "$code" != "206" ] || [ "$magic" != "PMTiles" ]; then
-              echo "::error::$url ne répond pas aux requêtes partielles (attendu : 206 et en-tête PMTiles)."
-              exit 1
-            fi
-          done
+          names=()
+          for f in "$RUNNER_TEMP"/tiles/*.pmtiles; do names+=("$(basename "$f" .pmtiles)"); done
+          python3 scripts/versions.py check-served "${names[@]}"

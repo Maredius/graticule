@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -133,13 +135,85 @@ class Versions(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "20270102T000000Z"):
             v.restore_tiles(["hta"], "20200101T000000Z")
         self.assertEqual((self.online("hta"), v.held()), ("b", {}))
-        # Versions de deux fabrications différentes : jamais mélangées sans le dire.
+        # Plan IGN et ses bâtiments : jamais des versions de deux fabrications différentes.
         self.publish(plan_ign="1")
         self.publish(plan_ign="2", plan_ign_bati="2")
         self.publish(plan_ign_bati="3")
-        with self.assertRaisesRegex(SystemExit, "préciser"):
+        with self.assertRaisesRegex(SystemExit, "en commun"):
             v.restore_tiles(["plan-ign", "plan-ign-bati"], None)
         self.assertEqual((self.online("plan-ign"), self.online("plan-ign-bati")), ("2", "3"))
+
+    def restore_during_upload(self, **options):
+        """Retour arrière demandé pendant que `publish_tiles` copie : il attend, puis s'applique."""
+        real, thread = v.archive_tiles, []
+
+        def archive(name, version):
+            real(name, version)
+            if not thread:
+                thread.append(threading.Thread(target=v.restore_tiles, args=(["rpg"], None)))
+                thread[0].start()
+                while "rpg" not in v.held() or v.held()["rpg"] == options.get("old_hold"):
+                    time.sleep(0.01)
+
+        self.patch(v, "SERVED_WAIT_S", 0.01)
+        with mock.patch.object(v, "archive_tiles", archive):
+            code = self.publish(resume=options.get("resume", False), rpg="C" * LARGE)
+            thread[0].join(30)
+        self.assertEqual(code, 0)
+
+    def test_restore_during_scheduled_upload(self):
+        self.publish(rpg="A" * LARGE)
+        self.publish(rpg="B" * LARGE)
+        self.restore_during_upload()
+        # B était en ligne au lancement : la version précédente est A, gardée malgré la limite d'une.
+        self.assertEqual(self.online("rpg"), "A" * LARGE)
+        self.assertEqual(self.kept("rpg"), ["C" * LARGE])
+        self.assertIn("rpg", v.held())
+        self.assertFalse([f for f in v.files(v.VERSIONS) if f.endswith(".lock")])
+
+    def test_restore_during_manual_upload(self):
+        for body in "ABX":
+            self.publish(rpg=body * LARGE)
+        v.restore_tiles(["rpg"], None)  # B en ligne, X gardée
+        self.restore_during_upload(resume=True, old_hold=v.held()["rpg"])
+        self.assertEqual(self.online("rpg"), "X" * LARGE)
+        self.assertIn("rpg", v.held())
+
+    def test_interrupted_upload(self):
+        self.publish(hta="A")
+        self.publish(hta="B")
+        real = v.rclone
+
+        def broken(command, *args, **kw):
+            if command == "copyto" and any(a.startswith("64M") for a in args):
+                raise subprocess.CalledProcessError(1, "rclone")
+            return real(command, *args, **kw)
+
+        with mock.patch.object(v, "rclone", broken), self.assertRaises(subprocess.CalledProcessError):
+            self.publish(hta="C")
+        self.assertEqual(self.kept("hta"), ["B", "A"])
+        # La copie de B, toujours en ligne, n'est pas « la version précédente ».
+        v.restore_tiles(["hta"], None)
+        self.assertEqual(self.online("hta"), "A")
+
+    def test_stale_lock(self):
+        v.set_marker("hta.lock", str(int(time.time()) - v.LOCK_S - 1))
+        with mock.patch.object(v.time, "sleep", side_effect=AssertionError("attente")):
+            v.wait_unlocked("hta")
+
+    def test_served(self):
+        """Le site sert d'abord l'ancien fichier, resté en cache."""
+        self.publish(hta="ancien")
+        self.publish(hta="récent")
+        served = [b"ancien", "récent".encode()]
+
+        def read_range(url, start, length):
+            return served[0][start : start + length], len(served[0])
+
+        with mock.patch.object(v.tiles_refresh, "read_range", read_range), mock.patch.object(v.time, "sleep") as sleep:
+            self.assertEqual(v.check_served(["hta"]), 1)
+            sleep.side_effect = lambda _: served.pop(0)
+            self.assertEqual(v.check_served(["hta"]), 0)
 
     def save_site(self, text):
         dist = Path(tempfile.mkdtemp(dir=self.tmp))
@@ -161,12 +235,21 @@ class Versions(unittest.TestCase):
         self.assertEqual(self.restore_site("precedente"), "v11")
         self.assertEqual(v.held(), {"site": saved[10]})
         # Encore un cran en arrière, puis une version choisie.
+        v.confirm_site(saved[10])
         self.assertEqual(self.restore_site("precedente"), "v10")
         self.assertEqual(self.restore_site(saved[11]), "v12")
         with self.assertRaisesRegex(SystemExit, "absente"):
             self.restore_site("../../secret")
         v.release("site")
         self.assertEqual(v.held(), {})
+
+    def test_failed_deployment(self):
+        """Une mise en ligne interrompue n'est pas gardée ; `precedente` rend la dernière servie."""
+        self.save_site("v1")
+        self.save_site("v2")
+        v.start_site()
+        self.assertEqual(self.restore_site("precedente"), "v2")
+        self.assertNotIn("en ligne", v.listing())
 
     def test_no_older_site(self):
         for _ in range(2):
