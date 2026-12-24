@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: plan-ign-tiles
@@ -38,7 +39,17 @@ jobs:
     outputs:
       sets: ${{ steps.due.outputs.sets }}
       code: ${{ steps.due.outputs.code }}
+      launched: ${{ steps.launched.outputs.date }}
     steps:
+      # Un lancement à la main lève les suspensions posées avant lui, pas celles d'un retour
+      # arrière demandé pendant l'attente ou la fabrication.
+      - id: launched
+        if: ${{ github.event_name != 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          date=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "date=${date:?}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       # Jeux dont une ancienne version a été remise en ligne à la main (restore-tiles.yml).
       - id: held
@@ -138,12 +149,12 @@ jobs:
           RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
           BUCKET: ${{ secrets.SCW_BUCKET }}
-          RELEASE: ${{ github.event_name != 'schedule' && '1' || '' }}
+          LAUNCHED: ${{ needs.due.outputs.launched }}
         run: |
           curl -fsSL https://rclone.org/install.sh | sudo bash
           # Le fichier remplacé est gardé dans le bucket (retour arrière : restore-tiles.yml). Un
-          # lancement à la main met fin à la suspension qui suit un retour arrière.
-          python3 scripts/versions.py publish-tiles "$RUNNER_TEMP/tiles" ${RELEASE:+--release}
+          # lancement à la main met fin à la suspension d'un retour arrière plus ancien.
+          python3 scripts/versions.py publish-tiles "$RUNNER_TEMP/tiles" ${LAUNCHED:+--launched "$LAUNCHED"}
 
       - name: Purge Scaleway Edge Services cache
         if: ${{ github.event_name == 'schedule' || inputs.upload }}

@@ -21,7 +21,7 @@ plus ancienne que ces versions.
 Usage (rclone configuré par l'environnement, distant `SCW`, bucket dans `BUCKET`) :
     python3 scripts/versions.py list
     python3 scripts/versions.py held rpg haies            # jeux suspendus, séparés par des virgules
-    python3 scripts/versions.py publish-tiles DOSSIER [--release]
+    python3 scripts/versions.py publish-tiles DOSSIER [--launched DATE]
     python3 scripts/versions.py restore-tiles plan-ign plan-ign-bati [--version V]
     python3 scripts/versions.py check-served rpg haies    # le site sert-il les fichiers du bucket ?
     python3 scripts/versions.py restore-site precedente DOSSIER
@@ -44,6 +44,7 @@ import tempfile
 import time
 from http.client import HTTPException
 from pathlib import Path
+from typing import NamedTuple
 
 import tiles_refresh
 
@@ -111,7 +112,7 @@ def prune(name: str, keep: int) -> None:
     # Une version qu'un retour arrière en attente a choisie n'est jamais effacée.
     chosen = held().get(name)
     for old in list(versions(name))[keep:]:
-        if old != chosen:
+        if chosen is None or old != chosen.version:
             rclone("deletefile", remote(version_path(name, old)))
             log(f"{name} : version {old} effacée ({keep} gardée(s))")
 
@@ -147,15 +148,27 @@ def clear_marker(name: str) -> None:
                 raise
 
 
-def held() -> dict[str, str]:
-    """Jeux remis en ligne à la main, et la version choisie."""
+class Hold(NamedTuple):
+    """Retour arrière demandé à la main. L'instant distingue deux demandes de la même version."""
+
+    version: str
+    asked_ns: int
+
+    @classmethod
+    def parse(cls, text: str) -> Hold:
+        version, _, asked = text.partition(" ")
+        return cls(version, int(asked or 0))
+
+
+def held() -> dict[str, Hold]:
+    """Jeux remis en ligne à la main."""
     names = [f.removesuffix(".hold") for f in files(VERSIONS) if f.endswith(".hold")]
     found = {n: marker(f"{n}.hold") for n in names}
-    return {n: version for n, version in found.items() if version is not None}
+    return {n: Hold.parse(text) for n, text in found.items() if text is not None}
 
 
 def hold(name: str, version: str) -> None:
-    set_marker(f"{name}.hold", version)
+    set_marker(f"{name}.hold", f"{version} {time.time_ns()}")
 
 
 def release(name: str) -> None:
@@ -196,8 +209,12 @@ def copy(source: str, target: str, size: int) -> None:
         raise SystemExit(f"::error::{target} : copie incomplète")
 
 
-def publish_tiles(folder: Path, resume: bool) -> int:
+def publish_tiles(folder: Path, launched: datetime.datetime | None) -> int:
     """Remplace les fichiers en ligne, l'ancien étant gardé.
+
+    `launched` : instant du lancement à la main, qui lève les suspensions plus anciennes ; `None`
+    pour un lancement planifié, qui n'en lève aucune. Un retour arrière demandé depuis, même
+    pendant une fabrication de deux heures, l'emporte toujours.
 
     Le verrou est posé avant de lire les suspensions, et un retour arrière pose sa suspension avant
     de lire le verrou : si les deux se croisent, l'un au moins voit l'autre.
@@ -211,9 +228,12 @@ def publish_tiles(folder: Path, resume: bool) -> int:
         for name in paths:
             lock(name)
         before = held()
-        if not resume and (stuck := paths.keys() & before.keys()):
-            # Remis en ligne à la main pendant la fabrication.
-            log(f"::error::{', '.join(sorted(stuck))} : version choisie à la main, rien n'est déposé.")
+        lifted_ns = 0 if launched is None else int(launched.timestamp()) * 10**9
+        if stuck := [n for n in paths if n in before and before[n].asked_ns >= lifted_ns]:
+            log(
+                f"::error::{', '.join(stuck)} : version choisie à la main, rien n'est déposé. "
+                "Relancer ce workflow à la main pour la remplacer."
+            )
             return 1
         now = stamp()
         for name in paths:
@@ -225,8 +245,7 @@ def publish_tiles(folder: Path, resume: bool) -> int:
             rclone("copyto", "--ignore-times", "--s3-chunk-size", "64M", "--header-upload", CACHE_HEADER, str(path), target)
             log(f"{name} : déposé")
             prune(name, tile_keep(path.stat().st_size))
-            # Seule la suspension d'avant ce lancement est levée, pas celle d'un retour arrière
-            # demandé depuis et qui attend le verrou.
+            # Pas la suspension d'un retour arrière demandé depuis et qui attend le verrou.
             if name in before and held().get(name) == before[name]:
                 release(name)
         return 0
@@ -381,7 +400,7 @@ def listing() -> str:
     out = ["| Fichier | Version | Fabriqué le | Taille |", "| --- | --- | --- | --- |"]
     for name in tiles_refresh.REFRESH_DAYS:
         if (size := online.get(f"{name}.pmtiles")) is not None:
-            state = "**en ligne**" + (f" (remise à la main : {stuck[name]})" if name in stuck else "")
+            state = "**en ligne**" + (f" (remise à la main : {stuck[name].version})" if name in stuck else "")
             out.append(f"| {name} | {state} | {tiles_date(f'{TILES}/{name}.pmtiles')} | {size / 1e6:.1f} Mo |")
         for version, size in versions(name).items():
             out.append(f"| {name} | `{version}` | {tiles_date(version_path(name, version))} | {size / 1e6:.1f} Mo |")
@@ -403,7 +422,11 @@ def main() -> int:
     cmd.add_argument("name")
     cmd = sub.add_parser("publish-tiles", help="déposer des tuiles, l'ancien fichier étant gardé")
     cmd.add_argument("dir", type=Path)
-    cmd.add_argument("--release", action="store_true", help="même si une version a été remise en ligne à la main")
+    cmd.add_argument(
+        "--launched",
+        type=datetime.datetime.fromisoformat,
+        help="lancement à la main : sa date ISO 8601, qui lève les suspensions plus anciennes",
+    )
     cmd = sub.add_parser("restore-tiles", help="remettre en ligne une version des tuiles")
     cmd.add_argument("names", nargs="+", choices=sorted(tiles_refresh.REFRESH_DAYS))
     cmd.add_argument("--version")
@@ -427,7 +450,7 @@ def main() -> int:
     elif args.command == "release":
         release(args.name)
     elif args.command == "publish-tiles":
-        return publish_tiles(args.dir, args.release)
+        return publish_tiles(args.dir, args.launched)
     elif args.command == "restore-tiles":
         restore_tiles(args.names, args.version or None)
     elif args.command == "check-served":

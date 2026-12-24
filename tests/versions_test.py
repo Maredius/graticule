@@ -5,6 +5,7 @@ aussi par lui, sur un dossier local.
 """
 
 import contextlib
+import datetime
 import io
 import itertools
 import json
@@ -84,11 +85,14 @@ class Versions(unittest.TestCase):
     def connect(self):
         self.patch(v, "rclone", MemoryBucket())
 
-    def publish(self, resume=False, **bodies):
+    def publish(self, resume=False, launched=None, **bodies):
+        """`resume` : lancement à la main, après les retours arrière déjà faits."""
         folder = Path(tempfile.mkdtemp(dir=self.tmp))
         for name, body in bodies.items():
             (folder / f"{name.replace('_', '-')}.pmtiles").write_text(body)
-        return v.publish_tiles(folder, resume)
+        if resume:
+            launched = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=1)
+        return v.publish_tiles(folder, launched)
 
     def online(self, name):
         return v.rclone("cat", v.remote(f"tiles/{name}.pmtiles")).decode()
@@ -151,7 +155,7 @@ class Versions(unittest.TestCase):
 
         def restore():
             try:
-                v.restore_tiles(["rpg"], None)
+                v.restore_tiles(["rpg"], options.get("version"))
             except BaseException as err:  # sinon perdue avec le fil
                 errors.append(err)
 
@@ -186,6 +190,33 @@ class Versions(unittest.TestCase):
         self.restore_during_upload(resume=True, old_hold=v.held()["rpg"])
         self.assertEqual(self.online("rpg"), "X" * LARGE)
         self.assertIn("rpg", v.held())
+
+    def test_same_version_asked_again_during_manual_upload(self):
+        """Un premier retour arrière a échoué après sa suspension ; il est relancé pendant un dépôt."""
+        for body in "AB":
+            self.publish(rpg=body * LARGE)
+        version = v.previous_tiles(["rpg"])
+        v.hold("rpg", version)
+        self.restore_during_upload(resume=True, version=version, old_hold=v.held()["rpg"])
+        self.assertEqual(self.online("rpg"), "A" * LARGE)
+        self.assertEqual(v.held()["rpg"].version, version)
+
+    def test_restore_during_manual_build(self):
+        """Fabrication lancée à la main, puis retour arrière avant le dépôt : il l'emporte."""
+        launched = datetime.datetime.now(datetime.timezone.utc)
+        self.publish(hta="A")
+        self.publish(hta="B")
+        v.restore_tiles(["hta"], None)
+        self.assertEqual(self.publish(launched=launched, hta="C"), 1)
+        self.assertEqual(self.online("hta"), "A")
+        self.assertIn("hta", v.held())
+
+    def test_hold_without_date(self):
+        """Suspension posée avant que son instant soit noté."""
+        v.set_marker("hta.hold", "20270101T000000Z")
+        self.assertEqual(self.publish(hta="A"), 1)
+        self.assertEqual(self.publish(resume=True, hta="A"), 0)
+        self.assertEqual(v.held(), {})
 
     def test_interrupted_upload(self):
         self.publish(hta="A")
@@ -257,7 +288,7 @@ class Versions(unittest.TestCase):
         self.assertEqual(saved[0], "20270101T000000Z-0123456")
         self.assertEqual(list(v.versions("site")), saved[:1:-1])
         self.assertEqual(self.restore_site("precedente"), "v11")
-        self.assertEqual(v.held(), {"site": saved[10]})
+        self.assertEqual({n: h.version for n, h in v.held().items()}, {"site": saved[10]})
         # Encore un cran en arrière, puis une version choisie.
         v.confirm_site(saved[10])
         self.assertEqual(self.restore_site("precedente"), "v10")
