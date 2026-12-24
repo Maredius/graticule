@@ -111,23 +111,11 @@ jobs:
           npm ci
           npm run build
 
-      # Gardée avant d'être mise en ligne : la dernière version gardée est toujours celle du site,
-      # même si la suite échoue à mi-chemin.
-      - name: Keep this version for rollback
-        if: ${{ !inputs.version }}
-        env:
-          RCLONE_CONFIG_SCW_TYPE: s3
-          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
-          RCLONE_CONFIG_SCW_REGION: fr-par
-          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
-          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
-          BUCKET: ${{ secrets.SCW_BUCKET }}
-        run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
-          python3 scripts/versions.py save-site dist --commit "$GITHUB_SHA"
+      - name: Install rclone
+        run: curl -fsSL https://rclone.org/install.sh | sudo bash
 
       - name: Fetch the version to put back
+        id: restore
         if: ${{ inputs.version }}
         env:
           VERSION: ${{ inputs.version }}
@@ -139,8 +127,8 @@ jobs:
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
           BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
           version=$(python3 scripts/versions.py restore-site "$VERSION" dist)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version remise en ligne : \`$version\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sync dist to Scaleway
@@ -153,6 +141,9 @@ jobs:
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
           BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
+          cp -r dist "$RUNNER_TEMP/site" # version à garder, avant compression
+          # Jusqu'au contrôle de la page servie, aucune version n'est dite en ligne.
+          python3 scripts/versions.py start-site
           # Fichiers texte compressés en gzip avant l'envoi et servis avec « Content-Encoding:
           # gzip » : environ trois fois moins de données à télécharger (le code fait 1,6 Mo
           # brut). Les fichiers de assets/ portent une empreinte dans leur nom : cache d'un an
@@ -217,6 +208,24 @@ jobs:
           done
           echo "::error::Le site sert encore l'ancienne page : ses fichiers sont gardés. Purger le cache Edge Services, puis relancer le déploiement."
           exit 1
+
+      # Seule une version réellement servie est gardée pour un retour arrière.
+      - name: Record the version online
+        env:
+          VERSION: ${{ steps.restore.outputs.version }}
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Scaleway
+          RCLONE_CONFIG_SCW_REGION: fr-par
+          RCLONE_CONFIG_SCW_ENDPOINT: ${{ secrets.SCW_ENDPOINT }}
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+          BUCKET: ${{ secrets.SCW_BUCKET }}
+        run: |
+          if [ -n "$VERSION" ]; then
+            python3 scripts/versions.py confirm-site "$VERSION"
+          else
+            python3 scripts/versions.py save-site "$RUNNER_TEMP/site" --commit "$GITHUB_SHA"
+          fi
 
       # Rien n'est renvoyé. Les tuiles (tiles/, workflows agri-tiles.yml et plan-ign-tiles.yml) ne
       # sont pas dans dist : elles sont exclues de la synchro, qui les effacerait sinon.

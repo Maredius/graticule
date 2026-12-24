@@ -4,7 +4,10 @@ Versions précédentes du site et de ses tuiles, gardées dans le bucket pour un
 rapide (workflows deploy.yml, agri-tiles.yml, plan-ign-tiles.yml et restore-tiles.yml).
 
     tiles/versions/<jeu>/<version>.pmtiles    fichier remplacé par une mise à jour des tuiles
-    tiles/versions/site/<version>.tar.gz      `dist` d'une mise en ligne (gardé juste avant)
+    tiles/versions/site/<version>.tar.gz      `dist` d'une mise en ligne, gardé une fois servi
+    tiles/versions/site.online                version du site en ligne ; absent tant qu'une mise en
+                                              ligne n'est pas allée au bout
+    tiles/versions/<jeu>.lock                 dépôt ou retour arrière en cours sur ce fichier
     tiles/versions/<jeu ou site>.hold         version remise en ligne à la main : la mise à jour
                                               planifiée est suspendue jusqu'au prochain
                                               lancement à la main (ou, pour le site, à la
@@ -20,8 +23,11 @@ Usage (rclone configuré par l'environnement, distant `SCW`, bucket dans `BUCKET
     python3 scripts/versions.py held rpg haies            # jeux suspendus, séparés par des virgules
     python3 scripts/versions.py publish-tiles DOSSIER [--release]
     python3 scripts/versions.py restore-tiles plan-ign plan-ign-bati [--version V]
-    python3 scripts/versions.py save-site DOSSIER --commit SHA
+    python3 scripts/versions.py check-served rpg haies    # le site sert-il les fichiers du bucket ?
     python3 scripts/versions.py restore-site precedente DOSSIER
+    python3 scripts/versions.py start-site                # avant d'envoyer les fichiers du site
+    python3 scripts/versions.py save-site DOSSIER --commit SHA    # une fois la page servie
+    python3 scripts/versions.py confirm-site VERSION      # de même, après restore-site
 """
 
 from __future__ import annotations
@@ -35,6 +41,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from http.client import HTTPException
 from pathlib import Path
 
 import tiles_refresh
@@ -52,6 +60,14 @@ KEEP_SITE = 10
 VERSION = re.compile(r"\d{8}T\d{6}Z(-[0-9a-f]{7})?")
 CACHE_HEADER = "Cache-Control: public, max-age=86400"
 RCLONE_NOT_FOUND = (3, 4)
+MARKER_TRIES = 5
+
+# Un verrou plus vieux vient d'un dépôt interrompu : il est ignoré. Il est renouvelé à chaque fichier.
+LOCK_S = 45 * 60
+# Empreinte d'un fichier de tuiles : sa taille, son début (en-tête, répertoire, métadonnées dont la
+# date de fabrication) et sa fin. Lire 7 Go serait trop long.
+HEAD_BYTES, TAIL_BYTES = 65_536, 65_536
+SERVED_TRIES, SERVED_WAIT_S = 30, 10
 
 
 def log(msg: str) -> None:
@@ -92,25 +108,71 @@ def version_path(name: str, version: str) -> str:
 
 
 def prune(name: str, keep: int) -> None:
+    # Une version qu'un retour arrière en attente a choisie n'est jamais effacée.
+    chosen = held().get(name)
     for old in list(versions(name))[keep:]:
-        rclone("deletefile", remote(version_path(name, old)))
-        log(f"{name} : version {old} effacée ({keep} gardée(s))")
+        if old != chosen:
+            rclone("deletefile", remote(version_path(name, old)))
+            log(f"{name} : version {old} effacée ({keep} gardée(s))")
+
+
+def marker(name: str) -> str | None:
+    """Contenu d'un petit fichier de `tiles/versions/` ; `None` s'il n'existe pas.
+
+    Une autre exécution peut l'effacer ou le réécrire entre la liste et la lecture : la liste est
+    alors relue.
+    """
+    for _ in range(MARKER_TRIES):
+        if name not in files(VERSIONS):
+            return None
+        try:
+            if text := rclone("cat", remote(f"{VERSIONS}/{name}")).decode().strip():
+                return text
+        except subprocess.CalledProcessError as err:
+            if err.returncode not in RCLONE_NOT_FOUND:
+                raise
+    raise SystemExit(f"::error::{VERSIONS}/{name} : illisible")
+
+
+def set_marker(name: str, text: str) -> None:
+    rclone("rcat", remote(f"{VERSIONS}/{name}"), data=text.encode())
+
+
+def clear_marker(name: str) -> None:
+    if name in files(VERSIONS):
+        try:
+            rclone("deletefile", remote(f"{VERSIONS}/{name}"))
+        except subprocess.CalledProcessError as err:
+            if err.returncode not in RCLONE_NOT_FOUND:  # déjà effacé par une autre exécution
+                raise
 
 
 def held() -> dict[str, str]:
     """Jeux remis en ligne à la main, et la version choisie."""
     names = [f.removesuffix(".hold") for f in files(VERSIONS) if f.endswith(".hold")]
-    return {n: rclone("cat", remote(f"{VERSIONS}/{n}.hold")).decode().strip() for n in names}
+    found = {n: marker(f"{n}.hold") for n in names}
+    return {n: version for n, version in found.items() if version is not None}
 
 
 def hold(name: str, version: str) -> None:
-    rclone("rcat", remote(f"{VERSIONS}/{name}.hold"), data=version.encode())
+    set_marker(f"{name}.hold", version)
 
 
 def release(name: str) -> None:
-    if name in held():
-        rclone("deletefile", remote(f"{VERSIONS}/{name}.hold"))
+    if marker(f"{name}.hold") is not None:
+        clear_marker(f"{name}.hold")
         log(f"{name} : mises à jour planifiées reprises")
+
+
+def lock(name: str) -> None:
+    set_marker(f"{name}.lock", str(int(time.time())))
+
+
+def wait_unlocked(name: str) -> None:
+    """Attend la fin d'un dépôt ou d'un retour arrière en cours sur le même fichier."""
+    while (since := marker(f"{name}.lock")) is not None and time.time() - int(since) < LOCK_S:
+        log(f"{name} : dépôt ou retour arrière en cours, attente")
+        time.sleep(SERVED_WAIT_S)
 
 
 def tile_keep(size: int) -> int:
@@ -135,67 +197,153 @@ def copy(source: str, target: str, size: int) -> None:
 
 
 def publish_tiles(folder: Path, resume: bool) -> int:
-    """Remplace les fichiers en ligne, l'ancien étant gardé."""
-    paths = sorted(folder.glob("*.pmtiles"))
+    """Remplace les fichiers en ligne, l'ancien étant gardé.
+
+    Le verrou est posé avant de lire les suspensions, et un retour arrière pose sa suspension avant
+    de lire le verrou : si les deux se croisent, l'un au moins voit l'autre.
+    """
+    paths = {p.stem: p for p in sorted(folder.glob("*.pmtiles"))}
     if not paths:
         raise SystemExit(f"Aucun fichier PMTiles dans {folder}")
-    if not resume and (stuck := {p.stem for p in paths} & held().keys()):
-        # Remis en ligne à la main pendant la fabrication.
-        log(f"::error::{', '.join(sorted(stuck))} : version choisie à la main, rien n'est déposé.")
-        return 1
-    now = stamp()
-    for path in paths:
-        archive_tiles(path.stem, now)
-    for path in paths:
-        target = remote(f"{TILES}/{path.name}")
-        rclone("copyto", "--ignore-times", "--s3-chunk-size", "64M", "--header-upload", CACHE_HEADER, str(path), target)
-        log(f"{path.stem} : déposé")
-        prune(path.stem, tile_keep(path.stat().st_size))
-        release(path.stem)
-    return 0
+    for name in paths:
+        wait_unlocked(name)
+    try:
+        for name in paths:
+            lock(name)
+        before = held()
+        if not resume and (stuck := paths.keys() & before.keys()):
+            # Remis en ligne à la main pendant la fabrication.
+            log(f"::error::{', '.join(sorted(stuck))} : version choisie à la main, rien n'est déposé.")
+            return 1
+        now = stamp()
+        for name in paths:
+            lock(name)
+            archive_tiles(name, now)
+        for name, path in paths.items():
+            lock(name)
+            target = remote(f"{TILES}/{path.name}")
+            rclone("copyto", "--ignore-times", "--s3-chunk-size", "64M", "--header-upload", CACHE_HEADER, str(path), target)
+            log(f"{name} : déposé")
+            prune(name, tile_keep(path.stat().st_size))
+            # Seule la suspension d'avant ce lancement est levée, pas celle d'un retour arrière
+            # demandé depuis et qui attend le verrou.
+            if name in before and held().get(name) == before[name]:
+                release(name)
+        return 0
+    finally:
+        for name in paths:
+            clear_marker(f"{name}.lock")
+
+
+def fingerprint(path: str, size: int) -> tuple[int, bytes, bytes]:
+    head = rclone("cat", "--count", str(HEAD_BYTES), remote(path))
+    tail = rclone("cat", "--offset", str(max(0, size - TAIL_BYTES)), "--count", str(TAIL_BYTES), remote(path))
+    return size, head, tail
+
+
+def previous_tiles(names: list[str]) -> str:
+    """Dernière version gardée de tous ces fichiers qui diffère de celle en ligne.
+
+    Un dépôt interrompu laisse parmi les versions une copie du fichier encore en ligne.
+    """
+    kept = {n: versions(n) for n in names}
+    online = files(TILES)
+    for version in kept[names[0]]:
+        if not all(version in k for k in kept.values()):
+            continue
+        for n in names:
+            size = online.get(f"{n}.pmtiles")
+            if size is None or fingerprint(f"{TILES}/{n}.pmtiles", size) != fingerprint(version_path(n, version), kept[n][version]):
+                return version
+    raise SystemExit(f"::error::{', '.join(names)} : aucune version gardée en commun ne diffère de celle en ligne.")
 
 
 def restore_tiles(names: list[str], version: str | None) -> None:
     """Échange le fichier en ligne et une version gardée : l'opération peut être défaite."""
-    chosen = {}
+    # Choisie avant d'attendre : « précédente » s'entend de ce qui est en ligne au lancement.
+    wanted = version or previous_tiles(names)
     for name in names:
-        kept = versions(name)
-        if not kept or (version and version not in kept):
-            raise SystemExit(f"::error::{name} : version {version or 'précédente'} absente. Gardées : {', '.join(kept) or 'aucune'}")
-        chosen[name] = version or next(iter(kept)), kept
-    if len({v for v, _ in chosen.values()}) > 1:
-        # Plan IGN et ses bâtiments : deux fichiers d'une même fabrication.
-        raise SystemExit("::error::Les dernières versions gardées n'ont pas la même date : préciser la version.")
-    now = stamp()
-    for name, (wanted, kept) in chosen.items():
-        # Suspendu d'abord : une mise à jour qui finirait maintenant ne doit rien remplacer.
+        if wanted not in (kept := versions(name)):
+            raise SystemExit(f"::error::{name} : version {wanted} absente. Gardées : {', '.join(kept) or 'aucune'}")
+    for name in names:
         hold(name, wanted)
-        archive_tiles(name, now)
-        copy(version_path(name, wanted), f"{TILES}/{name}.pmtiles", kept[wanted])
-        rclone("deletefile", remote(version_path(name, wanted)))
-        prune(name, tile_keep(kept[wanted]))
-        log(f"{name} : version {wanted} remise en ligne, mises à jour planifiées suspendues")
+    for name in names:
+        wait_unlocked(name)
+    try:
+        now = stamp()
+        for name in names:
+            lock(name)
+            size = versions(name)[wanted]
+            archive_tiles(name, now)
+            copy(version_path(name, wanted), f"{TILES}/{name}.pmtiles", size)
+            rclone("deletefile", remote(version_path(name, wanted)))
+            prune(name, tile_keep(size))
+            log(f"{name} : version {wanted} remise en ligne, mises à jour planifiées suspendues")
+    finally:
+        for name in names:
+            clear_marker(f"{name}.lock")
+
+
+def served_fingerprint(name: str, size: int) -> tuple[int, bytes, bytes]:
+    url = f"{tiles_refresh.SITE_URL}/{TILES}/{name}.pmtiles"
+    head, total = tiles_refresh.read_range(url, 0, min(size, HEAD_BYTES))
+    start = max(0, size - TAIL_BYTES)
+    return total, head, tiles_refresh.read_range(url, start, size - start)[0]
+
+
+def check_served(names: list[str]) -> int:
+    """Le site sert-il, par requêtes partielles, le fichier du bucket et non un ancien en cache ?"""
+    failed = False
+    for name in names:
+        size = files(TILES)[f"{name}.pmtiles"]
+        expected = fingerprint(f"{TILES}/{name}.pmtiles", size)
+        for attempt in range(SERVED_TRIES):
+            try:
+                if served_fingerprint(name, size) == expected:
+                    log(f"{name} : fichier du bucket servi (essai {attempt + 1})")
+                    break
+                reason = "ancien fichier encore servi"
+            except (OSError, ValueError, HTTPException) as err:
+                reason = str(err)
+            log(f"{name} : {reason}")
+            time.sleep(SERVED_WAIT_S)
+        else:
+            log(f"::error::{name} : le site ne sert pas le fichier déposé ({reason}). Purger le cache Edge Services.")
+            failed = True
+    return 1 if failed else 0
+
+
+def start_site() -> None:
+    """Les fichiers du site vont changer : plus de version en ligne connue jusqu'au contrôle."""
+    clear_marker(f"{SITE}.online")
+
+
+def confirm_site(version: str) -> None:
+    set_marker(f"{SITE}.online", version)
 
 
 def save_site(dist: Path, commit: str) -> str:
+    """Garde une version que le site sert déjà : une mise en ligne ratée n'entre pas dans la liste."""
     version = f"{stamp()}-{commit[:7]}"
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "dist.tar.gz"
         with tarfile.open(path, "w:gz") as tar:
             tar.add(dist, arcname=".")
         rclone("copyto", str(path), remote(version_path(SITE, version)))
+    confirm_site(version)
     prune(SITE, KEEP_SITE)
     log(f"site : version {version} gardée")
     return version
 
 
 def site_version(wanted: str, kept: list[str], online: str | None) -> str:
-    """Version demandée ; `precedente` : celle d'avant la version en ligne."""
+    """Version demandée ; `precedente` : celle d'avant la version en ligne, ou la dernière qui a
+    marché si la mise en ligne n'est pas allée au bout (`online` vide)."""
     if wanted != PREVIOUS:
         if wanted in kept:
             return wanted
         raise SystemExit(f"::error::Version {wanted} absente. Gardées : {', '.join(kept) or 'aucune'}")
-    older = [v for v in kept if v < (online or max(kept, default=""))]
+    older = [v for v in kept if not online or v < online]
     if not older:
         raise SystemExit("::error::Aucune version plus ancienne que celle en ligne n'est gardée.")
     return older[0]
@@ -203,7 +351,7 @@ def site_version(wanted: str, kept: list[str], online: str | None) -> str:
 
 def restore_site(wanted: str, folder: Path) -> str:
     """Télécharge la version dans `folder` et suspend la mise en ligne planifiée."""
-    version = site_version(wanted, list(versions(SITE)), held().get(SITE))
+    version = site_version(wanted, list(versions(SITE)), marker(f"{SITE}.online"))
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "dist.tar.gz"
         rclone("copyto", remote(version_path(SITE, version)), str(path))
@@ -238,7 +386,7 @@ def listing() -> str:
         for version, size in versions(name).items():
             out.append(f"| {name} | `{version}` | {tiles_date(version_path(name, version))} | {size / 1e6:.1f} Mo |")
     kept = versions(SITE)
-    current = stuck.get(SITE) or next(iter(kept), None)
+    current = marker(f"{SITE}.online")
     for version, size in kept.items():
         state = " (**en ligne**" + (", remise à la main)" if SITE in stuck else ")") if version == current else ""
         out.append(f"| site | `{version}`{state} | | {size / 1e6:.1f} Mo |")
@@ -259,7 +407,12 @@ def main() -> int:
     cmd = sub.add_parser("restore-tiles", help="remettre en ligne une version des tuiles")
     cmd.add_argument("names", nargs="+", choices=sorted(tiles_refresh.REFRESH_DAYS))
     cmd.add_argument("--version")
-    cmd = sub.add_parser("save-site", help="garder la version mise en ligne")
+    cmd = sub.add_parser("check-served", help="comparer le site au bucket")
+    cmd.add_argument("names", nargs="+", choices=sorted(tiles_refresh.REFRESH_DAYS))
+    sub.add_parser("start-site", help="début d'une mise en ligne du site")
+    cmd = sub.add_parser("confirm-site", help="version remise en ligne et servie")
+    cmd.add_argument("version")
+    cmd = sub.add_parser("save-site", help="garder la version servie")
     cmd.add_argument("dir", type=Path)
     cmd.add_argument("--commit", required=True)
     cmd = sub.add_parser("restore-site", help="reprendre une version du site")
@@ -277,6 +430,12 @@ def main() -> int:
         return publish_tiles(args.dir, args.release)
     elif args.command == "restore-tiles":
         restore_tiles(args.names, args.version or None)
+    elif args.command == "check-served":
+        return check_served(args.names)
+    elif args.command == "start-site":
+        start_site()
+    elif args.command == "confirm-site":
+        confirm_site(args.version)
     elif args.command == "save-site":
         print(save_site(args.dir, args.commit))
     else:
