@@ -41,6 +41,8 @@ class MemoryBucket:
                 options[a] = next(rest)
             elif not a.startswith("--"):
                 paths.append(a)
+        if command in ("cat", "deletefile") and paths[0] not in self.files:
+            raise subprocess.CalledProcessError(4, "rclone")
         if command == "lsjson":
             prefix = paths[0] + "/"
             found = {k[len(prefix) :]: len(b) for k, b in self.files.items() if k.startswith(prefix)}
@@ -145,12 +147,18 @@ class Versions(unittest.TestCase):
 
     def restore_during_upload(self, **options):
         """Retour arrière demandé pendant que `publish_tiles` copie : il attend, puis s'applique."""
-        real, thread = v.archive_tiles, []
+        real, thread, errors = v.archive_tiles, [], []
+
+        def restore():
+            try:
+                v.restore_tiles(["rpg"], None)
+            except BaseException as err:  # sinon perdue avec le fil
+                errors.append(err)
 
         def archive(name, version):
             real(name, version)
             if not thread:
-                thread.append(threading.Thread(target=v.restore_tiles, args=(["rpg"], None)))
+                thread.append(threading.Thread(target=restore))
                 thread[0].start()
                 while "rpg" not in v.held() or v.held()["rpg"] == options.get("old_hold"):
                     time.sleep(0.01)
@@ -159,7 +167,7 @@ class Versions(unittest.TestCase):
         with mock.patch.object(v, "archive_tiles", archive):
             code = self.publish(resume=options.get("resume", False), rpg="C" * LARGE)
             thread[0].join(30)
-        self.assertEqual(code, 0)
+        self.assertEqual((code, errors), (0, []))
 
     def test_restore_during_scheduled_upload(self):
         self.publish(rpg="A" * LARGE)
@@ -195,6 +203,22 @@ class Versions(unittest.TestCase):
         # La copie de B, toujours en ligne, n'est pas « la version précédente ».
         v.restore_tiles(["hta"], None)
         self.assertEqual(self.online("hta"), "A")
+
+    def test_marker_erased_while_read(self):
+        """Le dépôt se termine entre la liste et la lecture de son verrou."""
+        real = v.rclone
+
+        def erased(command, *args, **kw):
+            if command in ("cat", "deletefile"):
+                with contextlib.suppress(subprocess.CalledProcessError):
+                    real("deletefile", args[0])
+            return real(command, *args, **kw)
+
+        for action in (v.wait_unlocked, lambda n: self.assertEqual(v.held(), {}), lambda n: v.clear_marker(f"{n}.lock")):
+            v.lock("hta")
+            v.hold("hta", "20270101T000000Z")
+            with mock.patch.object(v, "rclone", erased):
+                action("hta")
 
     def test_stale_lock(self):
         v.set_marker("hta.lock", str(int(time.time()) - v.LOCK_S - 1))

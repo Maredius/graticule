@@ -60,6 +60,7 @@ KEEP_SITE = 10
 VERSION = re.compile(r"\d{8}T\d{6}Z(-[0-9a-f]{7})?")
 CACHE_HEADER = "Cache-Control: public, max-age=86400"
 RCLONE_NOT_FOUND = (3, 4)
+MARKER_TRIES = 5
 
 # Un verrou plus vieux vient d'un dépôt interrompu : il est ignoré. Il est renouvelé à chaque fichier.
 LOCK_S = 45 * 60
@@ -116,8 +117,21 @@ def prune(name: str, keep: int) -> None:
 
 
 def marker(name: str) -> str | None:
-    """Contenu d'un petit fichier de `tiles/versions/` ; `None` s'il n'existe pas."""
-    return rclone("cat", remote(f"{VERSIONS}/{name}")).decode().strip() if name in files(VERSIONS) else None
+    """Contenu d'un petit fichier de `tiles/versions/` ; `None` s'il n'existe pas.
+
+    Une autre exécution peut l'effacer ou le réécrire entre la liste et la lecture : la liste est
+    alors relue.
+    """
+    for _ in range(MARKER_TRIES):
+        if name not in files(VERSIONS):
+            return None
+        try:
+            if text := rclone("cat", remote(f"{VERSIONS}/{name}")).decode().strip():
+                return text
+        except subprocess.CalledProcessError as err:
+            if err.returncode not in RCLONE_NOT_FOUND:
+                raise
+    raise SystemExit(f"::error::{VERSIONS}/{name} : illisible")
 
 
 def set_marker(name: str, text: str) -> None:
@@ -126,13 +140,18 @@ def set_marker(name: str, text: str) -> None:
 
 def clear_marker(name: str) -> None:
     if name in files(VERSIONS):
-        rclone("deletefile", remote(f"{VERSIONS}/{name}"))
+        try:
+            rclone("deletefile", remote(f"{VERSIONS}/{name}"))
+        except subprocess.CalledProcessError as err:
+            if err.returncode not in RCLONE_NOT_FOUND:  # déjà effacé par une autre exécution
+                raise
 
 
 def held() -> dict[str, str]:
     """Jeux remis en ligne à la main, et la version choisie."""
     names = [f.removesuffix(".hold") for f in files(VERSIONS) if f.endswith(".hold")]
-    return {n: rclone("cat", remote(f"{VERSIONS}/{n}.hold")).decode().strip() for n in names}
+    found = {n: marker(f"{n}.hold") for n in names}
+    return {n: version for n, version in found.items() if version is not None}
 
 
 def hold(name: str, version: str) -> None:
