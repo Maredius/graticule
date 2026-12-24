@@ -41,8 +41,8 @@ jobs:
       BUCKET: ${{ secrets.SCW_BUCKET }}
       SET: ${{ inputs.set }}
     steps:
-      - uses: actions/checkout@v4
-      - run: curl -fsSL https://rclone.org/install.sh | sudo bash
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: scripts/install-rclone.sh
 
       - name: Restore
         if: ${{ inputs.set != 'liste' }}

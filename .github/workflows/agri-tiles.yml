@@ -59,7 +59,7 @@ jobs:
         run: |
           date=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
           echo "date=${date:?}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Jeux dont une ancienne version a été remise en ligne à la main (restore-tiles.yml).
       - id: held
         if: ${{ github.event_name == 'schedule' }}
@@ -72,7 +72,7 @@ jobs:
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
           BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
+          scripts/install-rclone.sh
           held=$(python3 scripts/versions.py held rpg haies hta bdtopo maritime)
           echo "sets=$held" >> "$GITHUB_OUTPUT"
       - id: due
@@ -119,7 +119,7 @@ jobs:
     timeout-minutes: 360
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Les archives régionales du RPG décompressées pèsent plusieurs Go chacune : on libère le
       # disque du runner (outils préinstallés inutiles ici).
@@ -138,6 +138,8 @@ jobs:
       - name: Build tippecanoe
         run: |
           git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git "$RUNNER_TEMP/tippecanoe"
+          # Une étiquette peut être déplacée, pas un commit.
+          [ "$(git -C "$RUNNER_TEMP/tippecanoe" rev-parse HEAD)" = 68ab8dcc229f95b8b25877697d5e8d66783af503 ]
           make -C "$RUNNER_TEMP/tippecanoe" -j"$(nproc)"
           sudo make -C "$RUNNER_TEMP/tippecanoe" install
           tippecanoe --version
@@ -162,7 +164,7 @@ jobs:
 
       - name: Keep tiles as artifact
         if: ${{ github.event_name != 'schedule' && !inputs.upload }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agri-tiles-${{ matrix.set }}
           path: ${{ runner.temp }}/tiles/*.pmtiles
@@ -188,7 +190,7 @@ jobs:
           BUCKET: ${{ secrets.SCW_BUCKET }}
           LAUNCHED: ${{ needs.due.outputs.launched }}
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
+          scripts/install-rclone.sh
           # Le fichier remplacé est gardé dans le bucket (retour arrière : restore-tiles.yml). Un
           # lancement à la main met fin à la suspension d'un retour arrière plus ancien.
           python3 scripts/versions.py publish-tiles "$RUNNER_TEMP/tiles" ${LAUNCHED:+--launched "$LAUNCHED"}

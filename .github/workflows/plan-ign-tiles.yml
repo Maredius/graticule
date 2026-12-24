@@ -50,7 +50,7 @@ jobs:
         run: |
           date=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
           echo "date=${date:?}" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Jeux dont une ancienne version a été remise en ligne à la main (restore-tiles.yml).
       - id: held
         if: ${{ github.event_name == 'schedule' }}
@@ -63,7 +63,7 @@ jobs:
           RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
           BUCKET: ${{ secrets.SCW_BUCKET }}
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
+          scripts/install-rclone.sh
           held=$(python3 scripts/versions.py held plan-ign plan-ign-bati)
           echo "sets=$held" >> "$GITHUB_OUTPUT"
       - id: due
@@ -97,10 +97,10 @@ jobs:
     timeout-minutes: 355
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -116,7 +116,7 @@ jobs:
         env:
           BBOX: ${{ github.event_name == 'schedule' && 'france' || inputs.bbox }}
         run: |
-          pip install --quiet pmtiles shapely
+          pip install --quiet --require-hashes -r scripts/plan-ign-tiles.requirements.txt
           args=("$RUNNER_TEMP/tiles" --workers 32)
           if [ "$BBOX" = "france" ]; then args+=(--france); elif [ -n "$BBOX" ]; then args+=(--bbox "$BBOX"); fi
           python3 scripts/plan-ign-tiles.py "${args[@]}"
@@ -125,7 +125,7 @@ jobs:
 
       - name: Keep tiles as artifact
         if: ${{ github.event_name != 'schedule' && !inputs.upload }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: plan-ign-tiles
           path: ${{ runner.temp }}/tiles/*.pmtiles
@@ -151,7 +151,7 @@ jobs:
           BUCKET: ${{ secrets.SCW_BUCKET }}
           LAUNCHED: ${{ needs.due.outputs.launched }}
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
+          scripts/install-rclone.sh
           # Le fichier remplacé est gardé dans le bucket (retour arrière : restore-tiles.yml). Un
           # lancement à la main met fin à la suspension d'un retour arrière plus ancien.
           python3 scripts/versions.py publish-tiles "$RUNNER_TEMP/tiles" ${LAUNCHED:+--launched "$LAUNCHED"}
