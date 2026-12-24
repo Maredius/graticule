@@ -4,7 +4,7 @@
 set -euo pipefail
 
 VERSION=1.76.1
-SHA256=a_completer
+SHA256=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
 
 name="rclone-v${VERSION}-linux-amd64"
 folder=$(mktemp -d)

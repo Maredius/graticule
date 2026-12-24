@@ -35,12 +35,6 @@ jobs:
       - run: npm run check:bundle
       - run: npm test
       # Les tests du retour arrière passent aussi par le vrai rclone, sur un dossier local.
-      - run: |
-          cd "$RUNNER_TEMP"; curl -fsSLO https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.zip
-          echo "CALCULE $(sha256sum rclone-v1.76.1-linux-amd64.zip)"
-          echo "PUBLIE $(curl -fsSL https://downloads.rclone.org/v1.76.1/SHA256SUMS | grep linux-amd64.zip)"
-          echo "GITHUB $(curl -fsSL https://github.com/rclone/rclone/releases/download/v1.76.1/SHA256SUMS | grep linux-amd64.zip)"
-          echo "TIPPECANOE $(git ls-remote https://github.com/felt/tippecanoe.git 'refs/tags/2.79.0*')"
       - run: scripts/install-rclone.sh
       - run: python3 -m unittest discover -s tests -p '*_test.py'
 

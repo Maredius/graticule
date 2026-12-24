@@ -138,6 +138,8 @@ jobs:
       - name: Build tippecanoe
         run: |
           git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git "$RUNNER_TEMP/tippecanoe"
+          # Une étiquette peut être déplacée, pas un commit.
+          [ "$(git -C "$RUNNER_TEMP/tippecanoe" rev-parse HEAD)" = 68ab8dcc229f95b8b25877697d5e8d66783af503 ]
           make -C "$RUNNER_TEMP/tippecanoe" -j"$(nproc)"
           sudo make -C "$RUNNER_TEMP/tippecanoe" install
           tippecanoe --version
