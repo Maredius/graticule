@@ -194,6 +194,18 @@ function crescentStaff(ctx: Ctx, foot: number): void {
   ctx.fillRect(0.35, 0.4, 0.2, foot - 0.4);
 }
 
+/** Queue ondulée des sources (P00026, P00032), de 1,9 mm vers le bas depuis (x, y). */
+function poolTail(ctx: Ctx, x: number, y: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.bezierCurveTo(x + 0.05, y + 0.45, x - 0.35, y + 0.6, x - 0.2, y + 1);
+  ctx.bezierCurveTo(x - 0.1, y + 1.3, x + 0.05, y + 1.45, x, y + 1.9);
+  ctx.strokeStyle = C;
+  ctx.lineWidth = 0.2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+}
+
 function circle(ctx: Ctx, x: number, y: number, r: number, fill?: string, stroke?: string, lw = 0.1): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -690,36 +702,49 @@ export const PICTOS = {
       c.strokeRect(0.05, 0.05, 0.6, 0.6);
     },
   },
-  /** P00041 puits : rond plein cyan de 0,8 mm. */
-  well: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => circle(c, 0.4, 0.4, 0.4, C) },
+  /** P00040 puits de permanence inconnue (PO_1592) : cercle ouvert cyan de 1 mm, trait de 0,15 mm. */
+  well: { w: 1, h: 1, anchor: [0.5, 0.5], draw: (c) => circle(c, 0.5, 0.5, 0.425, undefined, C, 0.15) },
   /** P00007 citerne : carré plein cyan de 0,8 mm. */
   cistern: { w: 0.8, h: 0.8, anchor: [0.4, 0.4], draw: (c) => ((c.fillStyle = C), c.fillRect(0, 0, 0.8, 0.8)) },
-  /** P00026 point d'eau permanent, source : rond plein cyan de 0,8 mm et queue ondulée (2,7 mm). */
+  /** P00026 source permanente (PO_7077) : rond plein cyan de 0,8 mm et queue ondulée (2,7 mm). */
   pool: {
-    w: 0.8,
+    w: 1,
     h: 2.7,
-    anchor: [0.4, 0.4],
+    anchor: [0.5, 0.4],
     draw: (c) => {
-      circle(c, 0.4, 0.4, 0.4, C);
-      c.beginPath();
-      c.moveTo(0.4, 0.75);
-      c.bezierCurveTo(0.45, 1.2, 0.05, 1.35, 0.2, 1.75);
-      c.bezierCurveTo(0.3, 2.05, 0.45, 2.2, 0.4, 2.65);
-      c.strokeStyle = C;
-      c.lineWidth = 0.2;
-      c.lineCap = 'round';
-      c.stroke();
+      circle(c, 0.5, 0.4, 0.4, C);
+      poolTail(c, 0.5, 0.75);
     },
   },
-  /** Fontaine : anneau cyan et point central. */
-  fountain: {
-    w: 1.1,
-    h: 1.1,
-    anchor: [0.55, 0.55],
+  /** P00032 source temporaire ou de permanence inconnue (PO_7080) : cercle ouvert de 1 mm (2,9 mm). */
+  poolOpen: {
+    w: 1,
+    h: 2.9,
+    anchor: [0.5, 0.5],
     draw: (c) => {
-      circle(c, 0.55, 0.55, 0.45, undefined, C, 0.15);
-      circle(c, 0.55, 0.55, 0.15, C);
+      circle(c, 0.5, 0.5, 0.425, undefined, C, 0.15);
+      poolTail(c, 0.5, 0.95);
     },
+  },
+  /**
+   * P00251 fontaine (PO_0976) : anneau cyan à fond blanc (§ 4.4.1) et point central. L'annexe H n'en
+   * cote pas le dessin : proportions de l'image de l'annexe A, trait de 0,15 mm.
+   */
+  fountain: {
+    w: 1.25,
+    h: 1.25,
+    anchor: [0.625, 0.625],
+    draw: (c) => {
+      circle(c, 0.625, 0.625, 0.55, WHITE, C, 0.15);
+      circle(c, 0.625, 0.625, 0.15, C);
+    },
+  },
+  /** P00261 petit plan d'eau (PO_1552) : cercle cyan de 1 mm, trait de 0,15 mm, fond cyan à 31 %. */
+  pond: {
+    w: 1,
+    h: 1,
+    anchor: [0.5, 0.5],
+    draw: (c) => circle(c, 0.5, 0.5, 0.425, DTM50.cyan31, C, 0.15),
   },
   /** P00061 cascade (PO_1597) : trait cyan de 1,5 mm, épais de 0,2 mm. */
   waterfall: { w: 1.5, h: 0.2, anchor: [0.75, 0.1], draw: (c) => seg(c, 0, 0.1, 1.5, 0.1, C, 0.2) },
