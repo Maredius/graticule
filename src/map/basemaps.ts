@@ -22,7 +22,7 @@ import {
   splitStyleFunction,
 } from './dtm50/style.ts';
 import { prepareTidalWater } from './dtm50/tidal.ts';
-import { placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
+import { orientWaterPoints, markWaterPoints, placeLocalityLabels, placeWaterNames, thinLocalityNames, thinSpotHeights } from './dtm50/labels.ts';
 import { loadDtm50Assets } from './dtm50/pictos.ts';
 import { BDTOPO_EXTRA_MAX_SCALE, BDTOPO_QUERY_COUNT, createBdtopoSources, createBdtopoStyleFunction } from './dtm50/bdtopo.ts';
 import { DITCH_CUT_MIN_ZOOM, cutDitches, loadBdtopoOverlay, markDepots, matchMarinePoints } from './dtm50/bdtopo-overlay.ts';
@@ -359,6 +359,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       annotateStreets(features);
       annotateCemeteries(features);
       thinSpotHeights(features);
+      orientWaterPoints(features);
       placeWaterNames(features, extent, waterNameSize);
       // Noms des hameaux posés à côté de leurs bâtiments : ceux du niveau détaillé (les tuiles
       // de ce niveau-ci n'ont que les gros bâtiments), lus une seule fois pour les deux sources.
@@ -378,6 +379,7 @@ export function createDtm50Basemap(options: Dtm50LayerOptions = {}): LayerGroup 
       markSiaDuplicates(features, projection);
       annotatePopulationRanks(features, projection);
       // Les petites zones bâties (hameaux) ne sont que dans les tuiles du niveau détaillé.
+      markWaterPoints(features, detailed.zones);
       thinLocalityNames(features, detailed.zones);
       placeLocalityLabels(features, extent, localityLabelSize, detailed.buildings, detailed.zones);
     },

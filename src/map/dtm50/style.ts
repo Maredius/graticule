@@ -16,7 +16,7 @@ import Fill from 'ol/style/Fill.js';
 import Icon from 'ol/style/Icon.js';
 import Stroke from 'ol/style/Stroke.js';
 import Style, { type RenderFunction, type StyleFunction } from 'ol/style/Style.js';
-import Text from 'ol/style/Text.js';
+import Text, { type Options as TextOptions } from 'ol/style/Text.js';
 import Point from 'ol/geom/Point.js';
 import MultiPoint from 'ol/geom/MultiPoint.js';
 import LineString from 'ol/geom/LineString.js';
@@ -48,10 +48,18 @@ import {
   SPOT_SPACING_MM,
   SPOT_THINNED,
   LOCALITY_THINNED,
+  SMALL_POND,
+  mainWaterName,
+  WATER_DOWNSTREAM,
+  SPRING_PERENNIAL,
+  WATER_AREA_CUT,
   WATER_AREA_NAME_LAYER,
+  WATER_AREA_SIZE,
   WATER_LINE_NAME_LAYER,
   WATER_MAJOR,
   WATER_NAME_REPLACED,
+  WATER_POINT_BUILT_UP,
+  WATER_SURFACE_WIDTH,
   spotValue,
   type LabelAnchor,
 } from './labels.ts';
@@ -165,13 +173,14 @@ const LINEAR_NAME_SPACING_MM = 150;
 /**
  * Choisit les morceaux d'un objet linéaire qui portent son écriture : géométrie à écrire,
  * `null` si aucun (trop près d'une écriture identique, ou trop court), `undefined` si l'objet
- * n'est pas linéaire.
+ * n'est pas linéaire. `abovePx` : écart au-dessus de la ligne (noms seulement).
  */
 type LinearPlacer = (
   text: string,
   feature: FeatureLike,
   kind: 'marker' | 'line' | 'contour' | 'cable',
   textWidthPx: number,
+  abovePx?: number,
 ) => SimpleGeometry | null | undefined;
 
 /** Point situé à la distance `d` le long d'une ligne (coordonnées à plat, de `start` à `end`). */
@@ -226,6 +235,65 @@ function windowAt(flat: number[], start: number, end: number, from: number, wind
 }
 
 /**
+ * Ligne parallèle à `offset` au-dessus d'un tronçon. L'écriture suit cette ligne : décalée lettre à
+ * lettre du tronçon lui-même, elle se resserrerait dans les creux et s'étirerait sur les bosses.
+ */
+function parallelAbove(flat: number[], offset: number): number[] {
+  if (offset <= 0) return flat;
+  const n = flat.length;
+  // Au-dessus : à gauche d'un tronçon qui va vers l'est, à droite de celui qui va vers l'ouest.
+  const side = flat[n - 2] >= flat[0] ? offset : -offset;
+  const out: number[] = [];
+  for (let i = 0; i < n; i += 2) {
+    let nx = 0;
+    let ny = 0;
+    for (const j of [i, i + 2]) {
+      if (j < 2 || j >= n) continue;
+      const dx = flat[j] - flat[j - 2];
+      const dy = flat[j + 1] - flat[j - 1];
+      const d = Math.hypot(dx, dy) || 1;
+      nx -= dy / d;
+      ny += dx / d;
+    }
+    const len = Math.hypot(nx, ny) || 1;
+    out.push(flat[i] + (nx / len) * side, flat[i + 1] + (ny / len) * side);
+  }
+  return out;
+}
+
+function lengthOf(flat: number[]): number {
+  let length = 0;
+  for (let i = 2; i < flat.length; i += 2) length += Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
+  return length;
+}
+
+/**
+ * Courbe douce qui suit un tronçon : points tous les `step`, chacun remplacé (deux fois) par la
+ * moyenne de ses voisins à quatre pas au plus. Un coude se répartit ainsi sur plusieurs lettres, qui
+ * gardent leur espacement. Les extrémités ne bougent pas.
+ */
+function smoothed(flat: number[], step: number): number[] {
+  const length = lengthOf(flat);
+  const n = Math.min(400, Math.round(length / step));
+  if (flat.length <= 4 || n < 3) return flat;
+  let points: { x: number; y: number }[] = [];
+  for (let i = 0; i <= n; i++) points.push(pointAt(flat, 0, flat.length, (length * i) / n));
+  for (let pass = 0; pass < 2; pass++) {
+    points = points.map((_, i) => {
+      const half = Math.min(4, i, n - i);
+      let x = 0;
+      let y = 0;
+      for (let j = i - half; j <= i + half; j++) {
+        x += points[j].x;
+        y += points[j].y;
+      }
+      return { x: x / (2 * half + 1), y: y / (2 * half + 1) };
+    });
+  }
+  return points.flatMap(({ x, y }) => [x, y]);
+}
+
+/**
  * Positions de repli d'une écriture sur une ligne, si la meilleure est prise par une autre
  * écriture au dégroupage : tronçons décalés de 0,3 et 0,6 fois la longueur de l'écriture.
  * Tous chevauchent la position retenue et se chevauchent entre eux : OpenLayers en écrit au
@@ -242,6 +310,9 @@ function alternateWindows(flat: number[], start: number, end: number, from: numb
   }
   return out;
 }
+
+/** Distance minimale entre deux noms d'un même lac, que chaque tuile traversée pourrait écrire (mm). */
+const CUT_LAKE_SPACING_MM = 300;
 
 /** Distance minimale entre deux cotes d'une même courbe (séries tous les 100 à 150 mm, § 3.11.3). */
 const CONTOUR_LABEL_SPACING_MM = 120;
@@ -1021,6 +1092,9 @@ const FOREST_SYMBOS = new Set([
   'ZONE_PEUPLERAIE',
 ]);
 
+/** Échelle jusqu'à laquelle sources, fontaines et petites mares sont dessinées et nommées. */
+const WATER_POINT_MAX_SCALE = 60_000;
+
 const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   ABRI: { picto: 'hut', maxScale: 110_000 },
   REFUGE: { picto: 'hut', maxScale: 110_000 },
@@ -1056,13 +1130,16 @@ const POINT_PICTOS: Record<string, { picto: PictoName; maxScale: number }> = {
   RESERVOIR_PONC: { picto: 'tank', maxScale: 110_000 },
   TRANSFORMATEUR: { picto: 'substation', maxScale: 60_000 },
   // hydro_ponc
-  // Source : Natural Pool (PO_7077), que le catalogue nomme « natural pools (springs) ».
-  SOURCE: { picto: 'pool', maxScale: 60_000 },
-  SOURCE_CAPTEE: { picto: 'pool', maxScale: 60_000 },
-  RESURGENCE: { picto: 'pool', maxScale: 60_000 },
-  POINT_D_EAU: { picto: 'pool', maxScale: 60_000 },
+  // Source : Natural Pool, que le catalogue nomme « natural pools (springs) » : cercle ouvert si la
+  // permanence est inconnue (PO_7080) ; voir `orientedWaterPoint` pour les autres.
+  SOURCE: { picto: 'poolOpen', maxScale: WATER_POINT_MAX_SCALE },
+  SOURCE_CAPTEE: { picto: 'poolOpen', maxScale: WATER_POINT_MAX_SCALE },
+  RESURGENCE: { picto: 'poolOpen', maxScale: WATER_POINT_MAX_SCALE },
+  POINT_D_EAU: { picto: 'poolOpen', maxScale: WATER_POINT_MAX_SCALE },
   CASCADE: { picto: 'waterfall', maxScale: 110_000 },
-  FONTAINE: { picto: 'fountain', maxScale: 40_000 },
+  FONTAINE: { picto: 'fountain', maxScale: WATER_POINT_MAX_SCALE },
+  // Mare nommée plus petite que ce symbole (Inland Waterbody en point, PO_1552).
+  [SMALL_POND]: { picto: 'pond', maxScale: WATER_POINT_MAX_SCALE },
   PERTE: { picto: 'sink', maxScale: 60_000 },
   // routier_ponc
   BARRIERE: { picto: 'gate', maxScale: 40_000 },
@@ -1787,7 +1864,33 @@ defHp(['TYPO_D_3', 'TYPO_D_4'], { size: 9, color: WATER, italic: true, upper: tr
 defHp(['HYD_SURF_3', 'TYPO_D_5', 'TYPO_D_6', 'TYPO_D_7'], { size: 8, color: WATER, italic: true, upper: true, maxScale: 250_000 });
 defHp(['HYD_SURF_4', 'HYD_SURF_4_T', 'HYD_SURF_5', 'HYD_SURF_5_T', 'SOURCE', 'TYPO_D_8'], { size: 7, color: WATER, italic: true, maxScale: 110_000 });
 defHp(['TYPO_D_9', 'TYPO_D_10', 'TYPO_E_1_cyan'], { size: 6, color: WATER, italic: true, maxScale: 60_000 });
+/** Canal en ligne : caractéristique 16 (6 pt, casse normale). */
+const CANAL_NAME: LabelDef = { size: 6, color: WATER, italic: true, maxScale: 150_000, placement: 'line' };
 defHp(['ORO_GLACIER_2'], { size: 8, color: WATER, italic: true, maxScale: 400_000 });
+
+/**
+ * Noms des objets d'eau ponctuels (sources, fontaines, cascades, petites mares), par `symbo` : 6 pt,
+ * casse normale (caractéristique 16, italique ; fontaine : caractéristique 1, noir et romain),
+ * à 0,5 mm à droite du symbole, pied de l'écriture sur son axe horizontal (LPO_036). Un nom n'est
+ * écrit que si son symbole est dessiné. `half` : demi-largeur du symbole, en mm.
+ */
+const WATER_POINT_NAMES: Record<string, { def: LabelDef; half: number }> = {};
+for (const [symbo, half] of [
+  ['SOURCE', 0.4],
+  ['SOURCE_CAPTEE', 0.4],
+  ['RESURGENCE', 0.4],
+  ['POINT_D_EAU', 0.4],
+  ['CASCADE', 0.75],
+  ['FONTAINE', 0.625],
+  [SMALL_POND, 0.5],
+] as const) {
+  const style = symbo === 'FONTAINE' ? { color: DTM50.black } : { color: WATER, italic: true };
+  WATER_POINT_NAMES[symbo] = { def: { size: 6, ...style, maxScale: POINT_PICTOS[symbo].maxScale }, half };
+}
+
+/** Noms du Plan IGN qui désignent une surface d'eau douce ou de marais, et une eau de marée. */
+const WETLAND_NAMES = new Set(['MARAIS', 'TOURBIERE', 'PLAN_D_EAU']);
+const TIDAL_NAMES = new Set(['BAIE', 'EMBOUCHURE', 'ESPACE_MARITIME']);
 
 const ORO: Record<string, LabelDef> = {};
 const defOro = (keys: string[], def: LabelDef) => keys.forEach((k) => (ORO[k] = def));
@@ -1826,7 +1929,7 @@ for (const k of ['Basin', 'Depression', 'Desert', 'Geoarea', 'Gorge', 'Island', 
 
 /**
  * Échelle au-delà de laquelle (en zoomant) reviennent les noms écartés à l'échelle de la feuille :
- * hameaux et fermes trop serrés, lieux-dits non habités.
+ * hameaux et fermes trop serrés, lieux-dits non habités, sources et fontaines en zone bâtie.
  */
 const THINNED_NAMES_MAX_SCALE = 40_000;
 
@@ -1858,11 +1961,21 @@ function labelDef(layer: string, typo: string, symbo: string): LabelDef | null {
     case 'toponyme_hydro_lin':
       return HYDRO_LINE[typo] ?? null;
     case WATER_LINE_NAME_LAYER:
-      return HYDRO_LINE[typo] ?? HYDRO_LINE.TYPO_D_8;
+      return symbo === 'CANAL' ? CANAL_NAME : (HYDRO_LINE[typo] ?? HYDRO_LINE.TYPO_D_8);
     case WATER_AREA_NAME_LAYER:
       return waterAreaDef(typo);
-    case 'toponyme_hydro_ponc':
-      return HYDRO_POINT[typo] ?? null;
+    case 'toponyme_hydro_ponc': {
+      // Point d'eau nommé : son symbole est dessiné, son nom aussi, quelle que soit sa classe IGN.
+      const point = WATER_POINT_NAMES[symbo]?.def;
+      if (point) return point;
+      const def = HYDRO_POINT[typo];
+      if (!def) return null;
+      // Marais (PO_2429) et plan d'eau : caractéristique 37 (capitales, 7 pt au moins) ; eau de marée
+      // (PO_1711) : caractéristique 59 (capitales, 8 pt au moins).
+      if (WETLAND_NAMES.has(symbo)) return { ...def, size: Math.max(7, def.size), upper: true };
+      if (TIDAL_NAMES.has(symbo)) return { ...def, size: Math.max(8, def.size), upper: true };
+      return def;
+    }
     case 'toponyme_oro_ponc':
       return ORO[typo] ?? null;
     case 'toponyme_oro_lin': {
@@ -1985,20 +2098,32 @@ function labelStyle(
   layer: string,
   feature: FeatureLike,
   placeLinear: LinearPlacer,
+  reservePoint: (text: string, feature: FeatureLike) => boolean,
   role: Dtm50StyleRole,
-): Style | null {
+): Style | Style[] | null {
   const typo = String(feature.get('txt_typo') ?? '');
   const symbo = String(feature.get('symbo') ?? '');
   const locality = layer === 'toponyme_localite_ponc';
-  const def = locality ? localityDef(feature) : labelDef(layer, typo, symbo);
+  const base = locality ? localityDef(feature) : labelDef(layer, typo, symbo);
+  const waterPoint =
+    base && (layer === 'toponyme_hydro_ponc' || layer === WATER_AREA_NAME_LAYER) ? WATER_POINT_NAMES[symbo] : undefined;
+  let def = waterPoint?.def ?? base;
   if (!def || ctx.s > def.maxScale || (def.minScale && ctx.s < def.minScale)) return null;
+  // Cours d'eau dessiné en surface : capitales de 7 pt au moins (caractéristique 37, LPO_001).
+  const surfaceWidth = layer === WATER_LINE_NAME_LAYER ? Number(feature.get(WATER_SURFACE_WIDTH) ?? NaN) : NaN;
+  if (surfaceWidth >= 0) def = { ...def, size: Math.max(7, def.size), upper: true };
+  // Plan d'eau : corps selon son étendue (LPO_032), calculée au 1:50 000.
+  const areaSize = Number(feature.get(WATER_AREA_SIZE));
+  if (areaSize > 0 && !waterPoint && ctx.s <= 75_000) def = { ...def, size: areaSize };
   // Hameau ou ferme écarté par l'espacement des noms (`labels.ts`), à l'échelle de la feuille.
   if (locality && ctx.s > THINNED_NAMES_MAX_SCALE && feature.get(LOCALITY_THINNED) === true) return null;
+  // Objet d'eau ponctuel dont le symbole est supprimé en zone bâtie (SPO_052) : pas de nom non plus.
+  if (waterPoint && hiddenInBuiltUp(ctx, feature)) return null;
   // Nom d'eau du Plan IGN repris sur le tracé du cours d'eau ou dans le plan d'eau.
   if (feature.get(WATER_NAME_REPLACED) === true) return null;
   // Noms des villes et villages : sur leur couche à part quand le fond en a une.
   if (role === 'townLabels' ? !isTownLabel(def) : role === 'mainSymbols' && isTownLabel(def)) return null;
-  let text = textOf(feature);
+  let text = layer === 'toponyme_hydro_lin' || layer === 'toponyme_hydro_ponc' ? mainWaterName(feature.get('texte')) : textOf(feature);
   if (!text) return null;
   // « Commune de Caumont-sur-Aure » : nom administratif d'une commune nouvelle, posé au milieu
   // de son territoire. Ce n'est pas un lieu habité (§ 3.6) : seuls les noms de bourgs sont écrits.
@@ -2011,13 +2136,25 @@ function labelStyle(
   // Objets linéaires : écriture sur les seuls morceaux retenus (cartouches tous les 80 mm,
   // noms tous les 150 mm au moins, catalogue § 3.8.1).
   let geometry: SimpleGeometry | undefined;
+  // Cours d'eau : nom à 0,5 mm au-dessus du trait et parallèle à lui (LPO_007, LPO_039). En surface,
+  // il est entre les rives s'il y tient, sinon à 0,5 mm au-dessus de la rive (LPO_001).
+  let aboveMm = 0;
+  if (layer === WATER_LINE_NAME_LAYER || layer === 'toponyme_hydro_lin') {
+    const widthMm = surfaceWidth >= 0 ? (surfaceWidth * 1000) / ctx.s : 0;
+    const heightMm = (def.size * CAP_HEIGHT * 25.4) / 72;
+    // Écart jusqu'au milieu des lettres : posées sur la ligne par leur pied, elles se toucheraient en
+    // haut dans les creux.
+    if (widthMm < heightMm + 2 * BANK_GAP_MM) aboveMm = LABEL_GAP_MM + (widthMm + heightMm) / 2;
+  }
   if (def.marker || def.placement === 'line') {
     const fontPx = pt(def.size) * ctx.k;
-    const widthPx = def.marker ? 0 : text.length * fontPx * 0.45;
-    const g = placeLinear(text, feature, def.marker ? 'marker' : 'line', widthPx);
+    const widthPx = def.marker ? 0 : text.length * fontPx * (def.upper ? 0.5 : 0.45);
+    const g = placeLinear(text, feature, def.marker ? 'marker' : 'line', widthPx, mm(aboveMm) * ctx.k);
     if (g === null) return null;
     geometry = g;
   }
+  // Lac à cheval sur plusieurs tuiles : un seul nom.
+  if (feature.get(WATER_AREA_CUT) === true && !reservePoint(text, feature)) return null;
   const halo = new Stroke({ color: DTM50.paper, width: mm(def.wideHalo ? 1.0 : 0.4) * ctx.k });
   const rotation = Number(feature.get('rotation'));
   if (def.marker) {
@@ -2044,10 +2181,11 @@ function labelStyle(
     textBaseline = 'bottom';
     offsetX = mm(LABEL_GAP_MM) * ctx.k;
     offsetY = -offsetX;
-  } else if (anchor === 'e') {
+  }
+  if (waterPoint) {
     textAlign = 'left';
-    textBaseline = 'middle';
-    offsetX = mm(2 * LABEL_GAP_MM) * ctx.k;
+    textBaseline = 'bottom';
+    offsetX = mm(waterPoint.half + LABEL_GAP_MM) * ctx.k;
   }
   // Col (PO_1751) : symbole P00029 sur le point, nom à droite (LPO_036). Les tuiles ne donnent
   // pas l'axe de la route : le symbole reste droit, ouvertures vers le haut et le bas.
@@ -2068,7 +2206,7 @@ function labelStyle(
   // Noms d'eau importants (voir `WATER_MAJOR`) devant les hameaux, les autres devant les fermes.
   const majorWater = def.size >= 8 || feature.get(WATER_MAJOR) === true;
   const zIndex = def.z ?? (isWaterLayer(layer) ? (majorWater ? LABEL_Z.majorWater : LABEL_Z.water) : LABEL_Z.other);
-  return new Style({
+  const styleAt = (at: Pick<TextOptions, 'textAlign' | 'textBaseline' | 'offsetX' | 'offsetY'>) => new Style({
     zIndex,
     geometry,
     image,
@@ -2077,10 +2215,7 @@ function labelStyle(
       font: fontFor(def, ctx),
       fill: new Fill({ color: def.color }),
       stroke: halo,
-      textAlign,
-      textBaseline,
-      offsetX,
-      offsetY,
+      ...at,
       placement: def.placement ?? 'point',
       overflow: def.placement !== 'line',
       // Noms d'eau : le texte peut suivre une courbe (§ 3.8), un peu plus que les autres.
@@ -2089,6 +2224,37 @@ function labelStyle(
       padding: [1, 1, 1, 1],
     }),
   });
+  const preferred = styleAt({ textAlign, textBaseline, offsetX, offsetY });
+  if (!locality || anchor !== 'ne' || isTownLabel(def)) return preferred;
+  // Hameaux et fermes : positions de repli (§ 3.5.4, LPO_005) quand la première est occupée. Elles
+  // se recouvrent toutes au-dessus à droite du point : le dégroupage, qui les essaie dans l'ordre,
+  // n'en garde donc jamais qu'une.
+  return [
+    preferred,
+    styleAt({ textAlign: 'left', textBaseline: 'middle', offsetX, offsetY: 0 }),
+    styleAt({ textAlign: 'center', textBaseline: 'bottom', offsetX: 0, offsetY }),
+    styleAt({ textAlign: 'right', textBaseline: 'bottom', offsetX: 3 * offsetX, offsetY }),
+  ];
+}
+
+/** Objet d'eau ponctuel en zone bâtie, supprimé à l'échelle de la feuille (il revient en zoomant). */
+const hiddenInBuiltUp = (ctx: Ctx, feature: FeatureLike): boolean =>
+  ctx.s > THINNED_NAMES_MAX_SCALE && feature.get(WATER_POINT_BUILT_UP) === true;
+
+/** Hauteur d'une capitale de Roboto Condensed, en fraction du corps, et marge laissée à chaque rive. */
+const CAP_HEIGHT = 0.71;
+const BANK_GAP_MM = 0.15;
+
+/**
+ * Source ou cascade rattachée à un cours d'eau (voir `orientWaterPoints`). Source : rond plein si le
+ * cours d'eau est permanent (PO_7077, P00026), cercle ouvert s'il est temporaire (PO_7080, P00032),
+ * queue tournée vers l'aval. Cascade : trait en travers du cours d'eau (PO_1597).
+ */
+function orientedWaterPoint(ctx: Ctx, name: 'pool' | 'poolOpen' | 'waterfall', downstream: number): Style {
+  const style = picto(ctx, name);
+  // La source est dessinée queue vers le bas (sud), la cascade à l'horizontale (cours d'eau nord-sud).
+  style.getImage()?.setRotation(name === 'waterfall' ? downstream : downstream - Math.PI);
+  return style;
 }
 
 /** Écart entre un nom et l'objet (zone bâtie, bâtiments, plan d'eau) qu'il désigne (mm papier). */
@@ -2272,7 +2438,12 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
   // Points cotés : espacement minimal aussi entre tuiles voisines (le tri dans la tuile est fait
   // au chargement, voir `labels.ts`).
   const reserveSpot = (x: number, y: number) => reserve('spot', x, y, mm(SPOT_SPACING_MM) * currentK * currentResolution);
-  const placeLinear: LinearPlacer = (text, feature, kind, textWidthPx) => {
+  // Nom d'un lac coupé par les tuiles : une seule fois, même si le lac traverse la moitié de la feuille.
+  const reservePoint = (text: string, feature: FeatureLike) => {
+    const [x, y] = (feature as RenderFeature).getFlatCoordinates();
+    return reserve(`point|${text}`, x, y, mm(CUT_LAKE_SPACING_MM) * currentK * currentResolution);
+  };
+  const placeLinear: LinearPlacer = (text, feature, kind, textWidthPx, abovePx = 0) => {
     const rf = feature as RenderFeature;
     const type = rf.getType();
     if (type !== 'LineString' && type !== 'MultiLineString') return undefined;
@@ -2311,17 +2482,27 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     const parts: { coords: number[]; length: number; mid: [number, number]; alternates: number[][] }[] = [];
     let offset = 0;
     for (const end of ends) {
-      const window = kind === 'marker' ? 0 : need * 1.5;
+      // Noms : fenêtre plus courte, pour laisser de la place aux positions de repli.
+      const window = kind === 'marker' ? 0 : need * (kind === 'line' ? 1.3 : 1.5);
       const piece = end - offset >= 4 ? bestWindow(flat, offset, end, window) : null;
       if (piece && piece.partLength >= need) {
         const alternates =
           kind === 'line' && piece.partLength > window ? alternateWindows(flat, offset, end, piece.from, window, need, piece.partLength) : [];
-        parts.push({ coords: piece.coords, length: piece.partLength, mid: piece.mid, alternates });
+        const step = mm(0.5) * currentK * currentResolution;
+        const shape = (c: number[]) => (kind === 'line' ? parallelAbove(smoothed(c, step), abovePx * currentResolution) : c);
+        const coords = shape(piece.coords);
+        // La courbe adoucie est plus courte que le tracé : trop courte pour le nom, elle ne doit pas
+        // non plus empêcher de l'écrire sur la tuile voisine.
+        if (kind === 'line' && lengthOf(coords) < need * 1.05) {
+          offset = end;
+          continue;
+        }
+        parts.push({ coords, length: piece.partLength, mid: piece.mid, alternates: alternates.map(shape) });
       }
       offset = end;
     }
     parts.sort((a, b) => b.length - a.length);
-    const kept = parts.filter((p) => reserve(`${kind}|${text}`, p.mid[0], p.mid[1], min));
+    const kept = parts.filter((p) => reserve(`${kind}|${text.toLocaleLowerCase('fr-FR')}`, p.mid[0], p.mid[1], min));
     if (!kept.length) return null;
     if (kind === 'marker') {
       return kept.length === 1 ? new Point(kept[0].mid) : new MultiPoint(kept.map((p) => p.mid));
@@ -2365,11 +2546,23 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     // Rôles sans symbole ni écriture : tracés et surfaces seulement.
     const linework = role === 'mainSurfaces' || role === 'mainBelow' || role === 'mainAbove';
     if (layer.startsWith('toponyme_')) {
-      return linework ? undefined : (labelStyle(ctx, layer, feature, placeLinear, role) ?? undefined);
+      return linework ? undefined : (labelStyle(ctx, layer, feature, placeLinear, reservePoint, role) ?? undefined);
     }
     if (role === 'townLabels') return undefined;
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return linework ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
+    if ((layer === 'hydro_ponc' || layer === 'bati_ponc') && hiddenInBuiltUp(ctx, feature)) return undefined;
+    if (layer === 'hydro_ponc' && !linework && ctx.s <= POINT_PICTOS[symbo].maxScale && feature.get(WATER_DOWNSTREAM) !== undefined) {
+      const downstream = Math.round((Number(feature.get(WATER_DOWNSTREAM)) * 180) / Math.PI / 5) * 5;
+      const name = symbo === 'CASCADE' ? 'waterfall' : feature.get(SPRING_PERENNIAL) === true ? 'pool' : 'poolOpen';
+      const springKey = `${name}|${downstream}`;
+      let spring = cache.get(springKey);
+      if (!spring) {
+        spring = [orientedWaterPoint(ctx, name, (downstream * Math.PI) / 180)];
+        cache.set(springKey, spring);
+      }
+      return spring;
+    }
     let nature = layer === 'bati_zai' ? String(feature.get('nature') ?? '') : '';
     if (nature === 'Espace public Vert') nature += `#${parkSize(feature)}`;
     // Entrepôt ou dépôt d'hydrocarbures selon la BD TOPO (voir `bdtopo-overlay.ts`).
