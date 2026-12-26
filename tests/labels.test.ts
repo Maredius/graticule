@@ -292,8 +292,10 @@ test('fontaine, source et puits : marqués en zone bâtie (SPO_052)', () => {
   const inTown = [point({ layer: 'hydro_ponc', symbo: 'FONTAINE' }, 5000, Y0), point({ layer: 'bati_ponc', symbo: 'PUITS' }, 5010, Y0)];
   const outside = point({ layer: 'hydro_ponc', symbo: 'FONTAINE' }, 6000, Y0);
   const church = point({ layer: 'bati_ponc', symbo: 'EGLISE' }, 5000, Y0);
-  markWaterPoints([...inTown, outside, church], [zone]);
+  const fall = point({ layer: 'hydro_ponc', symbo: 'CASCADE' }, 5000, Y0);
+  markWaterPoints([...inTown, outside, church, fall], [zone]);
   for (const f of inTown) assert.equal(f.get(WATER_POINT_BUILT_UP), true);
   assert.equal(outside.get(WATER_POINT_BUILT_UP), undefined);
   assert.equal(church.get(WATER_POINT_BUILT_UP), undefined);
+  assert.equal(fall.get(WATER_POINT_BUILT_UP), undefined);
 });

@@ -371,6 +371,9 @@ export function thinLocalityNames(features: FeatureLike[], detailedZones: Featur
   }
 }
 
+/** Cascades et pertes : SPO_052 ne les concerne pas (PO_1597, PO_1577). */
+const KEPT_IN_BUILT_UP = new Set(['CASCADE', 'PERTE']);
+
 /** Puits et citernes, que le Plan IGN range avec les bâtiments ponctuels. */
 const BUILT_WATER_POINTS = new Set(['PUITS', 'CITERNE', 'RESERVOIR_EAU_PONC']);
 
@@ -386,7 +389,7 @@ export function markWaterPoints(features: FeatureLike[], detailedZones: FeatureL
     const rf = f as RenderFeature;
     const layer = rf.get('layer');
     const water = layer === 'hydro_ponc' || (layer === 'bati_ponc' && BUILT_WATER_POINTS.has(String(rf.get('symbo')))) || layer === 'toponyme_hydro_ponc' || (layer === WATER_AREA_NAME_LAYER && rf.get('symbo') === SMALL_POND);
-    if (!water || rf.getType() !== 'Point') continue;
+    if (!water || KEPT_IN_BUILT_UP.has(String(rf.get('symbo'))) || rf.getType() !== 'Point') continue;
     const [x, y] = rf.getFlatCoordinates();
     if (zones.some((z) => zoneContains(z, x, y))) rf.getProperties()[WATER_POINT_BUILT_UP] = true;
   }
