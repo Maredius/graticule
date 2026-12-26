@@ -117,7 +117,22 @@ test('export PDF : 570 × 780 mm en bilingue (AC annexe B.2), 570 × 750 mm en a
 
 test('export PDF vectoriel : fond dans le flux de la page (affichage progressif), sans bloc raster', { timeout: 240_000 }, async () => {
   const page = await openApp('ok');
+  // Avancement affiché pendant l'export.
+  await page.evaluate(() => {
+    const seen: [number, string][] = [];
+    (window as unknown as { progressSeen: [number, string][] }).progressSeen = seen;
+    new MutationObserver(() =>
+      seen.push([
+        parseInt(document.getElementById('pdf-export-progress-pct')?.textContent ?? '', 10),
+        document.getElementById('pdf-export-progress-label')?.textContent ?? '',
+      ]),
+    ).observe(document.getElementById('pdf-export-progress')!, { subtree: true, childList: true, characterData: true });
+  });
   const pdf = await exportPdf(page, 'vector');
+  const progress = await page.evaluate(() => (window as unknown as { progressSeen: [number, string][] }).progressSeen);
+  assert.ok(progress.every(([pct], i) => i === 0 || pct >= progress[i - 1][0]), 'la barre d’avancement recule');
+  const tilesPct = Math.max(...progress.filter(([, label]) => label.startsWith('Tuiles')).map(([pct]) => pct));
+  assert.ok(tilesPct >= 60, `la barre n’avance que jusqu’à ${tilesPct} % pendant le chargement des tuiles`);
   // Fichiers de tuiles absents du site de test : ce qui manque sur la feuille est signalé.
   await page.waitForSelector('#pdf-export-warning:not([hidden])');
   assert.match((await page.locator('#pdf-export-warning-text').textContent()) ?? '', /non dessinées sur la feuille : lignes électriques .*objets maritimes/);

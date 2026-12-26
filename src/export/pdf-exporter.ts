@@ -1,5 +1,7 @@
+import type { FrameState } from 'ol/Map.js';
 import OlMap from 'ol/Map.js';
 import View from 'ol/View.js';
+import { RASTER_STAGES, VECTOR_STAGES, createTilePassProgress, mapProgressPct, neverBackwards } from './export-progress.ts';
 import { createGridGaps } from './grid-gaps.ts';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
 import { getPointResolution, toLonLat, transform } from 'ol/proj.js';
@@ -104,9 +106,13 @@ function formatDateIso(d: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function nextAnimationFrame(): Promise<void> {
+/**
+ * Laisse le navigateur afficher la page (barre d'avancement) avant un calcul bloquant. Le rappel
+ * de `requestAnimationFrame` s'exécute avant l'affichage : on reprend dans la tâche suivante.
+ */
+function nextPaint(): Promise<void> {
   return new Promise((resolve) => {
-    requestAnimationFrame(() => resolve());
+    requestAnimationFrame(() => window.setTimeout(resolve, 0));
   });
 }
 
@@ -425,8 +431,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     projection: projectionOverride,
     sheetCenter3857,
     abortSignal,
-    onProgress,
   } = options;
+  const onProgress = options.onProgress && neverBackwards(options.onProgress);
 
   const dpi = config.dpi;
   const dpiLabel = `${dpi} DPI`;
@@ -436,7 +442,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
 
   await (document.fonts?.ready ?? Promise.resolve());
   throwIfAborted(abortSignal);
-  await nextAnimationFrame();
+  await nextPaint();
 
   const template: SheetGeometry = geometry;
   const { widthMm, heightMm, marginMm, mapTopMm, mapWidthMm, mapHeightMm, formatScale } =
@@ -486,6 +492,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   // le PDF image puis géoréférencé.
   const geotiffMode = config.exportFormat === 'geotiff';
   const renderPixelRatio = vectorMode ? 1 : detailFactor;
+  const stages = vectorMode ? VECTOR_STAGES : RASTER_STAGES;
 
   const longSideMeters = Math.max(groundWidthM, groundHeightM);
   const computedGrid =
@@ -570,18 +577,20 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   document.body.appendChild(hostEl);
 
   let currentBlockIdx = 0;
-  let inWarmup = true;
+  // Passe de rendu en cours (aucune pendant le préchargement et entre deux blocs).
+  let tilePass: ((pending: number) => number) | null = null;
+  let tileQueue: FrameState['tileQueue'] | null = null;
   let latestStats: ExportTileStats = { requested: 0, settled: 0, failed: 0 };
   let lastTileActivity = performance.now();
 
   const onExportTileProgress = (tileStats: ExportTileStats): void => {
     latestStats = tileStats;
     lastTileActivity = performance.now();
-    if (inWarmup || tileStats.requested <= 0) return;
-    const blockBasePct = 8 + (currentBlockIdx / totalBlocks) * 78;
-    const blockSpanPct = 78 / totalBlocks;
-    const tileRatio = Math.min(1, tileStats.settled / Math.max(1, tileStats.requested));
-    const pct = Math.min(86, Math.round(blockBasePct + tileRatio * blockSpanPct * 0.85));
+    if (!tilePass || !tileQueue || tileStats.requested <= 0) return;
+    const tileRatio = tilePass(tileQueue.getCount() + tileQueue.getTilesLoading());
+    const pct = vectorMode
+      ? mapProgressPct(stages, 0, 1, tileRatio)
+      : mapProgressPct(stages, currentBlockIdx, totalBlocks, tileRatio * 0.85);
     onProgress?.(
       pct,
       vectorMode
@@ -653,6 +662,9 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     layers: [exportBasemapLayer],
     view: exportView,
   });
+  exportMap.on('postrender', (evt) => {
+    tileQueue = evt.frameState?.tileQueue ?? tileQueue;
+  });
 
   const blockCanvas = document.createElement('canvas');
   const blockCtx = blockCanvas.getContext('2d');
@@ -702,7 +714,6 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     exportView.setCenter(centerActive);
     exportView.setResolution(Math.max(spanX / warmupW, unitsPerDevicePx * 4));
     await waitForMapRenderComplete(exportMap, abortSignal, 4000);
-    inWarmup = false;
     // Les polices des toponymes sont chargées à la volée : on attend qu'elles soient prêtes
     // pour ne pas figer une police de repli dans le PDF.
     await abortable(
@@ -716,16 +727,18 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       // Feuille entière en une seule image, enregistrée en objets PDF.
       const { hostW, hostH, rec } = vectorRecorders;
       currentBlockIdx = 0;
-      onProgress?.(8, 'Chargement des tuiles du fond vectoriel…');
+      onProgress?.(stages.mapStart, 'Chargement des tuiles du fond vectoriel…');
       hostEl.style.width = `${hostW}px`;
       hostEl.style.height = `${hostH}px`;
       exportMap.setSize([hostW, hostH]);
       exportView.setResolution(tileUnitsPerPx);
       exportView.setCenter(centerActive);
+      tilePass = createTilePassProgress();
       await waitForTilesSettled(exportMap, abortSignal, () => lastTileActivity, 30000, 300000);
+      tilePass = null;
       throwIfAborted(abortSignal);
-      onProgress?.(84, 'Conversion du fond en objets PDF…');
-      await nextAnimationFrame();
+      onProgress?.(stages.mapEnd, 'Conversion du fond en objets PDF…');
+      await nextPaint();
       rec.record(exportMap);
       vectorMap = rec.collect(hostEl);
       console.log('[SIG-Graticule] Fond vectoriel :', JSON.stringify(vectorMap.stats));
@@ -735,9 +748,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
       for (let col = 0; col < cols; col++) {
         throwIfAborted(abortSignal);
         currentBlockIdx = row * cols + col;
-        const pctStart = Math.round(8 + (currentBlockIdx / totalBlocks) * 78);
         onProgress?.(
-          pctStart,
+          mapProgressPct(stages, currentBlockIdx, totalBlocks, 0),
           `Rendu du fond ${dpiLabel} — bloc ${currentBlockIdx + 1} sur ${totalBlocks}…`,
         );
 
@@ -772,11 +784,15 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
         // Attente de TOUTES les tuiles du bloc : sans quoi des zones restent sur le fond de
         // secours d'un autre niveau de zoom (mosaïque de niveaux dans le PDF). L'attente ne
         // s'arrête que si plus aucune tuile n'arrive pendant 30 s (serveur muet), 3 min au plus.
+        tilePass = createTilePassProgress();
         await waitForTilesSettled(exportMap, abortSignal, () => lastTileActivity, 30000, 180000);
+        tilePass = null;
         throwIfAborted(abortSignal);
-        const pctDone = Math.round(8 + ((currentBlockIdx + 0.9) / totalBlocks) * 78);
-        onProgress?.(pctDone, `Composition et compression du bloc ${currentBlockIdx + 1} sur ${totalBlocks}…`);
-        await nextAnimationFrame();
+        onProgress?.(
+          mapProgressPct(stages, currentBlockIdx, totalBlocks, 0.9),
+          `Composition et compression du bloc ${currentBlockIdx + 1} sur ${totalBlocks}…`,
+        );
+        await nextPaint();
 
         blockCanvas.width = blockPxW;
         blockCanvas.height = blockPxH;
@@ -801,7 +817,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
               geoRgb[o + 2] = data[i + 2];
             }
           }
-          await nextAnimationFrame();
+          await nextPaint();
           continue;
         }
         const bytes = encodeBlock(blockCanvas, blockCtx);
@@ -826,7 +842,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
           hMm: ((py1 - py0) / totalPxH) * mapHeightMm,
         });
 
-        await nextAnimationFrame();
+        await nextPaint();
       }
     }
 
@@ -888,8 +904,8 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     };
   }
 
-  onProgress?.(90, 'Assemblage vectoriel hors-thread (carroyage, habillage)…');
-  await nextAnimationFrame();
+  onProgress?.(stages.assembly, 'Préparation du carroyage et de l’habillage…');
+  await nextPaint();
 
 
 
@@ -897,7 +913,7 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
   // fond), attendues ici. Au-delà du délai, ce qui est arrivé est utilisé (relief seul, par ex.).
   let marginData: MarginData = { elevation: null, boundaries: null };
   if (marginDataJob) {
-    onProgress?.(91, 'Chargement des altitudes et des limites administratives…');
+    onProgress?.(stages.marginData, 'Chargement des altitudes et des limites administratives…');
     const remaining = Math.max(2000, MARGIN_DATA_EXPORT_TIMEOUT_MS - (performance.now() - marginDataStart));
     let dataTimer = 0;
     const timeout = new Promise<null>((resolve) => {
@@ -988,11 +1004,12 @@ export async function exportMapToPdf(options: PdfExportOptions): Promise<PdfExpo
     },
   };
 
+  onProgress?.(stages.writing, 'Écriture du fichier PDF…');
   const pdfBuffer = await assemblePdfInWorker(workerPayload, abortSignal);
   throwIfAborted(abortSignal);
 
   onProgress?.(98, 'Préparation du téléchargement PDF…');
-  await nextAnimationFrame();
+  await nextPaint();
 
   const fileName = `${baseName}.pdf`;
   const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' });
