@@ -24,12 +24,10 @@ import { DTM50_REFERENCE_SCALE } from './palette.ts';
 /** Position d'une écriture par rapport à son point d'ancrage (attribut des objets). */
 export const LABEL_ANCHOR = 'dtm50_ancrage';
 /**
- * - `ne` : écriture au nord-est du point (en haut à droite, position préférée des figures 18
- *   et 21) ;
- * - `e` : à droite du point, centrée en hauteur (nom d'un plan d'eau trop petit pour le porter).
+ * `ne` : écriture au nord-est du point (en haut à droite, position préférée des figures 18 et 21).
  * Sans attribut : centrée sur le point.
  */
-export type LabelAnchor = 'ne' | 'e';
+export type LabelAnchor = 'ne';
 
 /** Point coté écarté par l'espacement minimal (attribut des objets `oro_ponc`). */
 export const SPOT_THINNED = 'dtm50_cote_ecartee';
@@ -63,6 +61,50 @@ const LOCALITY_ORDER: Record<string, number> = {
   TYPO_A_10: 3,
   TYPO_E_GE: 3,
 };
+
+/**
+ * Écart minimal (mm) d'un lieu qui donne son nom à une zone bâtie encore sans nom : il échappe à
+ * l'espacement ci-dessus (§ 3.6.2 : le nom d'un petit lieu habité est écrit à côté de lui), sauf
+ * tout contre un nom déjà retenu, où les deux se chevaucheraient.
+ */
+const ZONE_NAME_SPACING_MM = 5;
+
+/** Source, fontaine… située dans une zone bâtie, où son symbole est supprimé (SPO_052) (attribut). */
+export const WATER_POINT_BUILT_UP = 'dtm50_eau_en_zone_batie';
+
+/**
+ * Plan d'eau nommé plus petit que le symbole ponctuel du catalogue (Inland Waterbody en point,
+ * PO_1552, P00261 de 1 mm) : `symbo` du point ajouté et de son nom.
+ */
+export const SMALL_POND = 'PETIT_PLAN_D_EAU';
+const SMALL_POND_MM = 1;
+
+/**
+ * Source d'où part un cours d'eau du réseau, ou cascade sur ce cours d'eau : direction de l'aval
+ * (radians, sens horaire depuis le nord). Pour une source, permanence du cours d'eau ; sans ces
+ * attributs, elle est inconnue.
+ */
+export const WATER_DOWNSTREAM = 'dtm50_aval';
+export const SPRING_PERENNIAL = 'dtm50_source_permanente';
+/** Distance de rattachement d'une source au départ d'un cours d'eau, et longueur de sa queue (m). */
+const SPRING_SNAP_M = 45;
+const SPRING_TAIL_M = 100;
+const ORIENTED = new Set(['SOURCE', 'SOURCE_CAPTEE', 'RESURGENCE', 'CASCADE']);
+
+/**
+ * Nom d'un cours d'eau dessiné en surface : largeur moyenne de la surface (m au sol). Il s'écrit en
+ * capitales, dans les rives s'il y tient (LPO_001). Sans attribut : cours d'eau en ligne.
+ */
+export const WATER_SURFACE_WIDTH = 'dtm50_largeur_eau';
+/** Largeur à partir de laquelle un cours d'eau est une surface (annexe B.5 de l'AC : 25 m). */
+const SURFACE_RIVER_MIN_WIDTH_M = 25;
+/** Longueur (m) en dessous de laquelle un élargissement ou un étranglement ne coupe pas le nom. */
+const SURFACE_RIVER_MIN_RUN_M = 500;
+
+/** Plan d'eau coupé par le bord de la tuile : son nom peut aussi venir de la tuile voisine (attribut). */
+export const WATER_AREA_CUT = 'dtm50_plan_eau_coupe';
+/** Corps (points) du nom d'un plan d'eau selon son étendue au 1:50 000 (attribut, LPO_032). */
+export const WATER_AREA_SIZE = 'dtm50_corps_plan_eau';
 
 /** Nom d'eau du Plan IGN déjà porté par le tracé du réseau ou le plan d'eau (attribut). */
 export const WATER_NAME_REPLACED = 'dtm50_nom_eau_remplace';
@@ -300,10 +342,13 @@ export function thinSpotHeights(features: FeatureLike[]): void {
  * villes et villages servent de points fixes. Viennent ensuite les lieux qui ont une zone bâtie
  * (`zones` : celles du niveau détaillé, seules à porter les petits hameaux), puis les autres ;
  * dans chaque groupe, la plus forte classe IGN d'abord, puis les plus au nord-ouest.
+ *
+ * Une zone bâtie dessinée ne reste pas sans nom : le premier lieu de la zone est gardé même si
+ * l'espacement l'écarterait (`ZONE_NAME_SPACING_MM`).
  */
 export function thinLocalityNames(features: FeatureLike[], detailedZones: FeatureLike[] = []): void {
   const zones = [...polygonsOf(features, 'bati_zone_surf'), ...polygonsOf(detailedZones, 'bati_zone_surf')].map((p) => p.zone);
-  const names: { rf: RenderFeature; order: number; spacing: number; x: number; y: number }[] = [];
+  const names: { rf: RenderFeature; own: Zone[]; order: number; spacing: number; x: number; y: number }[] = [];
   for (const f of features) {
     const rf = f as RenderFeature;
     if (rf.get('layer') !== 'toponyme_localite_ponc' || rf.getType() !== 'Point') continue;
@@ -311,16 +356,99 @@ export function thinLocalityNames(features: FeatureLike[], detailedZones: Featur
     if (flat.length < 2) continue;
     const typo = String(rf.get('txt_typo') ?? '');
     const cls = LOCALITY_ORDER[typo] ?? 0;
-    const built = cls > 0 && zones.some((z) => zoneContains(z, flat[0], flat[1]));
-    names.push({ rf, order: cls === 0 ? 0 : built ? cls : cls + 10, spacing: LOCALITY_SPACING_MM[typo] ?? 0, x: flat[0], y: flat[1] });
+    const own = cls > 0 ? zones.filter((z) => zoneContains(z, flat[0], flat[1])) : [];
+    const built = own.length > 0;
+    names.push({ rf, own, order: cls === 0 ? 0 : built ? cls : cls + 10, spacing: LOCALITY_SPACING_MM[typo] ?? 0, x: flat[0], y: flat[1] });
   }
   names.sort((a, b) => a.order - b.order || b.y - a.y || a.x - b.x);
   const kept: { x: number; y: number }[] = [];
   for (const n of names) {
-    const min = (n.spacing * GROUND_M_PER_MM) / groundPerUnit(n.y);
+    const unnamedZone = n.own.length > 0 && !kept.some((p) => n.own.some((z) => zoneContains(z, p.x, p.y)));
+    const spacing = unnamedZone ? Math.min(n.spacing, ZONE_NAME_SPACING_MM) : n.spacing;
+    const min = (spacing * GROUND_M_PER_MM) / groundPerUnit(n.y);
     if (min > 0 && kept.some((p) => Math.hypot(p.x - n.x, p.y - n.y) < min)) n.rf.getProperties()[LOCALITY_THINNED] = true;
     else kept.push(n);
   }
+}
+
+/** Puits et citernes, que le Plan IGN range avec les bâtiments ponctuels. */
+const BUILT_WATER_POINTS = new Set(['PUITS', 'CITERNE', 'RESERVOIR_EAU_PONC']);
+
+/**
+ * Sources, fontaines, puits, citernes, petites mares et leurs noms : marqués quand ils sont dans une
+ * zone bâtie (`detailedZones` : celles qui sont dessinées ; à défaut, celles de la tuile), où le
+ * catalogue supprime leur symbole (SPO_052). Le nom, qui ne désignerait plus rien, le suit.
+ */
+export function markWaterPoints(features: FeatureLike[], detailedZones: FeatureLike[] = []): void {
+  const zones = polygonsOf(detailedZones.length ? detailedZones : features, 'bati_zone_surf').map((p) => p.zone);
+  if (!zones.length) return;
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    const layer = rf.get('layer');
+    const water = layer === 'hydro_ponc' || (layer === 'bati_ponc' && BUILT_WATER_POINTS.has(String(rf.get('symbo')))) || layer === 'toponyme_hydro_ponc' || (layer === WATER_AREA_NAME_LAYER && rf.get('symbo') === SMALL_POND);
+    if (!water || rf.getType() !== 'Point') continue;
+    const [x, y] = rf.getFlatCoordinates();
+    if (zones.some((z) => zoneContains(z, x, y))) rf.getProperties()[WATER_POINT_BUILT_UP] = true;
+  }
+}
+
+/**
+ * Sources : le Plan IGN n'en dit pas la permanence. Une source d'où part un cours d'eau prend la
+ * sienne, et la direction de l'aval, vers laquelle le catalogue tourne la queue du symbole (PO_7077).
+ * Une cascade prend la direction du cours d'eau, que son trait coupe à angle droit (PO_1597).
+ * À appeler avant tout retrait de tronçons du réseau.
+ */
+export function orientWaterPoints(features: FeatureLike[]): void {
+  const springs: { rf: RenderFeature; x: number; y: number; best: number; fall: boolean }[] = [];
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    if (rf.get('layer') !== 'hydro_ponc' || rf.getType() !== 'Point' || !ORIENTED.has(String(rf.get('symbo') ?? ''))) continue;
+    const [x, y] = rf.getFlatCoordinates();
+    springs.push({ rf, x, y, best: SPRING_SNAP_M / groundPerUnit(y), fall: rf.get('symbo') === 'CASCADE' });
+  }
+  if (!springs.length) return;
+  for (const f of features) {
+    const rf = f as RenderFeature;
+    if (rf.get('layer') !== 'hydro_reseau') continue;
+    // L'IGN numérise les tronçons vers l'aval : la source est au départ de la ligne.
+    for (const line of partsOf(rf)) {
+      for (const s of springs) {
+        if (s.fall) {
+          for (let i = 2; i < line.length; i += 2) {
+            const d = segmentDistance(s.x, s.y, line[i - 2], line[i - 1], line[i], line[i + 1]);
+            if (d >= s.best) continue;
+            s.best = d;
+            s.rf.getProperties()[WATER_DOWNSTREAM] = Math.atan2(line[i] - line[i - 2], line[i + 1] - line[i - 1]);
+          }
+          continue;
+        }
+        const d = Math.hypot(line[0] - s.x, line[1] - s.y);
+        if (d >= s.best) continue;
+        s.best = d;
+        const tail = SPRING_TAIL_M / groundPerUnit(s.y);
+        let i = 2;
+        while (i < line.length - 2 && Math.hypot(line[i] - line[0], line[i + 1] - line[1]) < tail) i += 2;
+        const props = s.rf.getProperties();
+        props[WATER_DOWNSTREAM] = Math.atan2(line[i] - line[0], line[i + 1] - line[1]);
+        props[SPRING_PERENNIAL] = !String(rf.get('symbo') ?? '').includes('_TEMP');
+      }
+    }
+  }
+}
+
+/** Morceaux d'un objet linéaire (aucun pour un autre type de géométrie). */
+function partsOf(rf: RenderFeature): number[][] {
+  const type = rf.getType();
+  if (type !== 'LineString' && type !== 'MultiLineString') return [];
+  const flat = rf.getFlatCoordinates();
+  if (type === 'LineString') return flat.length >= 4 ? [flat] : [];
+  const out: number[][] = [];
+  let offset = 0;
+  for (const end of rf.getEnds() as number[]) {
+    if (end - offset >= 4) out.push(flat.slice(offset, end));
+    offset = end;
+  }
+  return out;
 }
 
 /** Raccorde bout à bout les lignes qui se touchent (tronçons d'un même cours d'eau). */
@@ -419,6 +547,97 @@ function polygonArea(flat: number[], ends: number[]): number {
   return Math.abs(area);
 }
 
+function perimeter(flat: number[], ends: number[]): number {
+  let start = 0;
+  let sum = 0;
+  for (const end of ends) {
+    sum += lineLength(flat.slice(start, end));
+    start = end;
+  }
+  return sum;
+}
+
+/** Corps (points) d'un nom de plan d'eau selon son étendue sur la carte, en mm² (LPO_032, annexe J). */
+export function waterAreaSize(areaMm2: number): number {
+  const steps: [number, number][] = [[2300, 7], [3600, 8], [5200, 9], [9800, 10], [16_650, 12], [25_000, 14]];
+  // La règle descend à 6 pt, mais la caractéristique 37 de l'annexe D va de 7 à 16 pt.
+  return steps.find(([max]) => areaMm2 <= max)?.[1] ?? 16;
+}
+
+/**
+ * Nom d'eau à écrire : le nom principal seul. Le Plan IGN joint les variantes par une barre
+ * (« la Pierre Bure/Ruisseau de la Pierre Bure »), que la carte ne doit pas donner (§ 3.3.4), et
+ * ajoute à des homonymes la nature de l'objet (« Marchais Noir (Mare) »), que le symbole dit déjà.
+ */
+export function mainWaterName(raw: unknown): string {
+  return String(raw ?? '')
+    .split('/')[0]
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .trim();
+}
+
+/** Surface en eau que traverse un cours d'eau : `width` en unités de tuile, `name` si c'est un lac. */
+interface WaterSurface {
+  zone: Zone;
+  width: number;
+  name: string;
+}
+
+const RIVER_SURFACES = new Set(['SURFACE_D_EAU', 'SURFACE_D_EAU_TEMP', 'BASSIN', 'ZONE_D_ESTRAN', 'ZONE_MARINE']);
+
+/**
+ * Découpe le tracé d'un cours d'eau selon ce qui le figure : `line` (trait, ou surface trop étroite),
+ * `surface` (surface en eau d'au moins 25 m) ou `lake` (plan d'eau d'un autre nom, qui a le sien).
+ * Un morceau de moins de `minRun` suit son voisin : un étang de moulin ne change pas la casse du nom.
+ */
+function splitBySurface(
+  flat: number[],
+  name: string,
+  surfaces: WaterSurface[],
+  minWidth: number,
+  minRun: number,
+): { kind: 'line' | 'surface' | 'lake'; flat: number[]; width: number }[] {
+  type Run = { kind: 'line' | 'surface' | 'lake'; from: number; to: number; length: number; width: number };
+  const runs: Run[] = [];
+  for (let i = 2; i < flat.length; i += 2) {
+    const mx = (flat[i - 2] + flat[i]) / 2;
+    const my = (flat[i - 1] + flat[i + 1]) / 2;
+    const length = Math.hypot(flat[i] - flat[i - 2], flat[i + 1] - flat[i - 1]);
+    const s = surfaces.find((w) => zoneContains(w.zone, mx, my));
+    const lake = s !== undefined && s.name !== '' && s.name !== name;
+    const kind = lake ? 'lake' : s && s.width >= minWidth ? 'surface' : 'line';
+    const last = runs[runs.length - 1];
+    const width = kind === 'surface' && s ? s.width * length : 0;
+    if (last?.kind === kind) {
+      last.to = i;
+      last.length += length;
+      last.width += width;
+    } else runs.push({ kind, from: i - 2, to: i, length, width });
+  }
+  while (runs.length > 1) {
+    let k = 0;
+    runs.forEach((r, i) => {
+      if (r.length < runs[k].length) k = i;
+    });
+    if (runs[k].length >= minRun) break;
+    // Le plus court rejoint le plus long de ses voisins, puis les voisins de même nature se joignent.
+    const into = k === 0 ? 1 : k === runs.length - 1 ? k - 1 : runs[k - 1].length >= runs[k + 1].length ? k - 1 : k + 1;
+    const joined: Run = { ...runs[into], from: Math.min(runs[k].from, runs[into].from), to: Math.max(runs[k].to, runs[into].to) };
+    // Largeur : moyenne pondérée, étendue à la longueur ajoutée.
+    joined.width = (joined.width / joined.length) * (joined.length + runs[k].length);
+    joined.length += runs[k].length;
+    const at = Math.min(k, into);
+    runs.splice(at, 2, joined);
+    for (const i of [at + 1, at]) {
+      if (i > 0 && runs[i]?.kind === runs[i - 1].kind) {
+        const [a, b] = [runs[i - 1], runs[i]];
+        runs.splice(i - 1, 2, { kind: a.kind, from: a.from, to: b.to, length: a.length + b.length, width: a.width + b.width });
+      }
+    }
+  }
+  return runs.map((r) => ({ kind: r.kind, flat: flat.slice(r.from, r.to + 2), width: r.length > 0 ? r.width / r.length : 0 }));
+}
+
 /** Classe IGN d'un nom d'eau (`txt_typo`), relevée sur les écritures du Plan IGN de la tuile. */
 type TypoByName = Map<string, string>;
 
@@ -432,9 +651,12 @@ type TypoByName = Map<string, string>;
  * sont raccordés et le nom est écrit sur ce tracé (couche `toponyme_dtm50_eau_lin`), répété
  * par le style tous les 150 mm au moins (§ 3.8.1).
  *
+ * Un cours d'eau large y est dessiné en surface : son nom passe en capitales sur cette partie, dans
+ * les rives s'il y tient (LPO_001), et ne s'écrit pas dans un lac qui a le sien.
+ *
  * De même, les lacs et étangs nommés (`hydro_surf` avec `toponyme`) reçoivent leur nom dans
  * l'eau, au point intérieur du plus grand morceau de la tuile (couche `toponyme_dtm50_eau_surf`),
- * ou à droite du plan d'eau s'il est trop petit pour le porter (§ 3.8.3, figure 18).
+ * ou au nord-est du plan d'eau s'il est trop petit pour le porter (LPO_006, LPO_005).
  *
  * Les écritures du Plan IGN de même nom sont alors écartées.
  */
@@ -450,36 +672,40 @@ export function placeWaterNames(
   const unnamed: number[][] = [];
   const ignLines = new Map<string, number[][]>();
   const areas = new Map<string, { rf: RenderFeature; area: number }>();
+  const surfaces: WaterSurface[] = [];
+  const canals = new Set<string>();
   for (const f of features) {
     const rf = f as RenderFeature;
     const layer = rf.get('layer');
     if (layer === 'toponyme_hydro_lin') {
-      const name = String(rf.get('texte') ?? '').trim();
+      const name = mainWaterName(rf.get('texte'));
       if (!name) continue;
       if (!lineTypo.has(name)) lineTypo.set(name, String(rf.get('txt_typo') ?? ''));
       const list = ignLines.get(name) ?? [];
       list.push(rf.getFlatCoordinates());
       ignLines.set(name, list);
     } else if (layer === 'toponyme_hydro_ponc') {
-      const name = String(rf.get('texte') ?? '').trim();
+      const name = mainWaterName(rf.get('texte'));
       if (name && !pointTypo.has(name)) pointTypo.set(name, String(rf.get('txt_typo') ?? ''));
     } else if (layer === 'hydro_reseau') {
-      const name = String(rf.get('toponyme') ?? '').trim();
-      const type = rf.getType();
-      if (type !== 'LineString' && type !== 'MultiLineString') continue;
-      const flat = rf.getFlatCoordinates();
-      const ends = type === 'MultiLineString' ? (rf.getEnds() as number[]) : [flat.length];
+      const name = mainWaterName(rf.get('toponyme'));
+      const parts = partsOf(rf);
+      if (!parts.length) continue;
       const list = name ? (lines.get(name) ?? []) : unnamed;
-      let offset = 0;
-      for (const end of ends) {
-        list.push(flat.slice(offset, end));
-        offset = end;
-      }
+      list.push(...parts);
       if (name) lines.set(name, list);
+      if (name && rf.get('symbo') === 'CANAL') canals.add(name);
     } else if (layer === 'hydro_surf' && rf.getType() === 'Polygon') {
-      const name = String(rf.get('toponyme') ?? '').trim();
+      const name = mainWaterName(rf.get('toponyme'));
+      const flat = rf.getFlatCoordinates();
+      const ringEnds = rf.getEnds() as number[];
+      const area = polygonArea(flat, ringEnds);
+      if (RIVER_SURFACES.has(String(rf.get('symbo') ?? ''))) {
+        const zone: Zone = { flat, endss: inflateEnds(flat, ringEnds), extent: rf.getExtent() };
+        // Largeur moyenne d'une surface allongée : deux fois son aire sur son pourtour.
+        surfaces.push({ zone, width: (2 * area) / Math.max(perimeter(flat, ringEnds), 1), name });
+      }
       if (!name) continue;
-      const area = polygonArea(rf.getFlatCoordinates(), rf.getEnds() as number[]);
       const prev = areas.get(name);
       // Point intérieur hors de la tuile (morceau dans la marge) : la tuile voisine l'écrit.
       const ip = rf.getFlatInteriorPoint();
@@ -506,40 +732,48 @@ export function placeWaterNames(
     // n'écrit pas un texte hors de sa tuile) et empêcherait celle de la tuile voisine.
     const merged = mergeLines(list).flatMap((l) => clipToExtent(l, tileExtent));
     if (!merged.length) continue;
-    const flat: number[] = [];
-    const ends: number[] = [];
-    for (const l of merged) {
-      flat.push(...l);
-      ends.push(flat.length);
-    }
     const typo = lineTypo.get(name) ?? '';
     const k = groundPerUnit((tileExtent[1] + tileExtent[3]) / 2);
     const lengthM = merged.reduce((sum, l) => sum + lineLength(l), 0) * k;
-    features.push(
-      new RenderFeature(
-        merged.length === 1 ? 'LineString' : 'MultiLineString',
-        flat,
-        ends,
-        2,
-        {
-          layer: WATER_LINE_NAME_LAYER,
-          texte: name,
-          txt_typo: typo,
-          [WATER_MAJOR]: lengthM >= MAJOR_RIVER_LENGTH_M || sizeOf(typo, false) >= 8,
-        },
-        undefined,
-      ),
-    );
+    const pieces = merged.flatMap((l) => splitBySurface(l, name, surfaces, SURFACE_RIVER_MIN_WIDTH_M / k, SURFACE_RIVER_MIN_RUN_M / k));
+    for (const kind of ['line', 'surface'] as const) {
+      const kept = pieces.filter((p) => p.kind === kind);
+      if (!kept.length) continue;
+      const flat: number[] = [];
+      const ends: number[] = [];
+      let widthSum = 0;
+      let lengthSum = 0;
+      for (const p of kept) {
+        flat.push(...p.flat);
+        ends.push(flat.length);
+        const length = lineLength(p.flat);
+        widthSum += p.width * length;
+        lengthSum += length;
+      }
+      const props: Record<string, unknown> = {
+        layer: WATER_LINE_NAME_LAYER,
+        texte: name,
+        txt_typo: typo,
+        [WATER_MAJOR]: lengthM >= MAJOR_RIVER_LENGTH_M || sizeOf(typo, false) >= 8,
+      };
+      if (canals.has(name)) props.symbo = 'CANAL';
+      if (kind === 'surface') props[WATER_SURFACE_WIDTH] = lengthSum > 0 ? (widthSum / lengthSum) * k : 0;
+      features.push(new RenderFeature(kept.length === 1 ? 'LineString' : 'MultiLineString', flat, ends, 2, props, undefined));
+    }
     replaced.add(name);
   }
   for (const [name, { rf, area }] of areas) {
     // Un plan d'eau nommé comme un cours d'eau de la tuile (rivière large) : nom déjà sur le tracé.
     if (lines.has(name)) continue;
     const typo = pointTypo.get(name) ?? lineTypo.get(name) ?? '';
-    const size = sizeOf(typo, true);
     const e = rf.getExtent();
     const k = groundPerUnit((e[1] + e[3]) / 2);
     const mmToUnits = GROUND_M_PER_MM / k;
+    // Corps selon l'étendue (LPO_032) ; celle d'un lac coupé par la tuile est inconnue : au moins le
+    // corps de sa classe IGN.
+    const whole = e[0] > tileExtent[0] && e[1] > tileExtent[1] && e[2] < tileExtent[2] && e[3] < tileExtent[3];
+    const byArea = waterAreaSize(area / mmToUnits ** 2);
+    const size = whole ? byArea : Math.max(byArea, sizeOf(typo, true));
     const textW = (name.length * size * PT_MM * CONDENSED_CHAR_WIDTH + 1) * mmToUnits;
     const textH = (size * PT_MM + 0.5) * mmToUnits;
     const ip = rf.getFlatInteriorPoint();
@@ -547,24 +781,39 @@ export function placeWaterNames(
     const endss = inflateEnds(flat, rf.getEnds() as number[]);
     const zone: Zone = { flat, endss, extent: e };
     const [x, y] = ip;
-    const fits = [
-      [x - textW / 2, y],
-      [x + textW / 2, y],
-      [x, y - textH / 2],
-      [x, y + textH / 2],
-    ].every(([px, py]) => zoneContains(zone, px, py));
+    // Mare plus petite que son symbole ponctuel, entière dans la tuile : point et nom de point.
+    const pondMax = SMALL_POND_MM * mmToUnits;
+    if (whole && e[2] - e[0] < pondMax && e[3] - e[1] < pondMax) {
+      features.push(
+        new RenderFeature('Point', [x, y], [], 2, { layer: 'hydro_ponc', symbo: SMALL_POND }, undefined),
+        new RenderFeature('Point', [x, y], [], 2, { layer: WATER_AREA_NAME_LAYER, symbo: SMALL_POND, texte: name, txt_typo: typo }, undefined),
+      );
+      replaced.add(name);
+      continue;
+    }
+    const fitsAt = (cx: number, cy: number) =>
+      inside(tileExtent, cx, cy) &&
+      [-0.5, -0.25, 0, 0.25, 0.5].every((dx) => [-0.5, 0.5].every((dy) => zoneContains(zone, cx + dx * textW, cy + dy * textH)));
+    // Dans l'eau, à la place la plus proche du point intérieur où le nom tient en entier.
+    const spot = fitsAt(x, y) ? [0, 0] : fitCandidates(mmToUnits).find(([dx, dy]) => fitsAt(x + dx, y + dy));
     const props: Record<string, unknown> = {
       layer: WATER_AREA_NAME_LAYER,
       texte: name,
       txt_typo: typo,
+      [WATER_AREA_SIZE]: size,
       [WATER_MAJOR]: area * k * k >= MAJOR_LAKE_AREA_M2 || size >= 8,
     };
-    if (fits) features.push(new RenderFeature('Point', [x, y], [], 2, props, undefined));
+    if (!whole) props[WATER_AREA_CUT] = true;
+    if (spot) features.push(new RenderFeature('Point', [x + spot[0], y + spot[1]], [], 2, props, undefined));
     else {
-      // À droite du plan d'eau, à la hauteur de son point intérieur.
-      props[LABEL_ANCHOR] = 'e';
+      // Hors du plan d'eau, au nord-est : point de la rive le plus au nord-est.
+      props[LABEL_ANCHOR] = 'ne';
+      let at = 0;
+      for (let i = 2; i < endss[0][0]; i += 2) if (flat[i] + flat[i + 1] > flat[at] + flat[at + 1]) at = i;
       const margin = (tileExtent[2] - tileExtent[0]) * 0.002;
-      features.push(new RenderFeature('Point', [Math.min(e[2], tileExtent[2] - margin), y], [], 2, props, undefined));
+      const px = Math.min(Math.max(flat[at], tileExtent[0] + margin), tileExtent[2] - margin);
+      const py = Math.min(Math.max(flat[at + 1], tileExtent[1] + margin), tileExtent[3] - margin);
+      features.push(new RenderFeature('Point', [px, py], [], 2, props, undefined));
     }
     replaced.add(name);
   }
@@ -572,7 +821,7 @@ export function placeWaterNames(
   for (const f of features) {
     const rf = f as RenderFeature;
     const layer = rf.get('layer');
-    if ((layer === 'toponyme_hydro_lin' || layer === 'toponyme_hydro_ponc') && replaced.has(String(rf.get('texte') ?? '').trim())) {
+    if ((layer === 'toponyme_hydro_lin' || layer === 'toponyme_hydro_ponc') && replaced.has(mainWaterName(rf.get('texte')))) {
       rf.getProperties()[WATER_NAME_REPLACED] = true;
     }
   }

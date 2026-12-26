@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type LineString from 'ol/geom/LineString.js';
 import RenderFeature from 'ol/render/Feature.js';
 import Style from 'ol/style/Style.js';
 import { BUILDING_LABELS, FACILITY_LABELS, POINT_FACILITIES, RACETRACK_LABELS, SECOND_ORDER_BOUNDARY, createDtm50StyleFunction, splitStyleFunction } from '../src/map/dtm50/style.ts';
-import { DTM50, mm } from '../src/map/dtm50/palette.ts';
+import { WATER_DOWNSTREAM, SPRING_PERENNIAL, WATER_LINE_NAME_LAYER, WATER_POINT_BUILT_UP, WATER_SURFACE_WIDTH } from '../src/map/dtm50/labels.ts';
+import { DTM50, mm, pt } from '../src/map/dtm50/palette.ts';
 import { routeMarkerShape } from '../src/map/dtm50/pictos.ts';
 
 const boundary = (symbo: string) =>
@@ -252,3 +254,65 @@ test('cartouches de route : tailles du catalogue, élargis pour un long numéro 
   const long = routeMarkerShape('local', 5);
   assert.ok(long.w > 5.3 && long.h === 3.8);
 });
+
+/** Canevas factice, le temps d'un test : les symboles sont dessinés par le navigateur. */
+function withCanvas(run: () => void): void {
+  const context = new Proxy({}, { get: () => () => undefined, set: () => true });
+  const globals = globalThis as { document?: unknown };
+  const before = globals.document;
+  globals.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context }) };
+  try {
+    run();
+  } finally {
+    globals.document = before;
+  }
+}
+
+const hydroName = (symbo: string, texte: string, txt_typo = '') =>
+  new RenderFeature('Point', [0, 0], [], 2, { layer: 'toponyme_hydro_ponc', symbo, texte, txt_typo }, undefined);
+
+test('fontaine au 1:50 000 : symbole P00251 et nom noir en 6 pt à sa droite (PO_0976, LPO_036)', () => withCanvas(() => {
+  const symbol = (props = {}) => new RenderFeature('Point', [0, 0], [], 2, { layer: 'hydro_ponc', symbo: 'FONTAINE', ...props }, undefined);
+  assert.equal(styled(symbol()).filter((st) => st.getImage()).length, 1);
+  assert.equal(styled(symbol({ [WATER_POINT_BUILT_UP]: true })).length, 0, 'supprimée en zone bâtie (SPO_052)');
+  const [name] = styled(hydroName('FONTAINE', 'Fontaine de Tiers', 'TYPO_D_8'));
+  const text = name.getText()!;
+  assert.equal(text.getText(), 'Fontaine de Tiers');
+  assert.equal(text.getFill()!.getColor(), DTM50.black);
+  assert.equal(text.getTextAlign(), 'left');
+  assert.ok(text.getOffsetX() > mm(0.5));
+}));
+
+test('noms d’eau : capitales pour les surfaces, casse normale pour les points', () => {
+  assert.deepEqual(texts(styled(hydroName('MARAIS', 'Marais de Poisy', 'TYPO_D_8'))), ['MARAIS DE POISY']);
+  assert.deepEqual(texts(styled(hydroName('ESPACE_MARITIME', 'Chenal du Teychan', 'TYPO_D_8'))), ['CHENAL DU TEYCHAN']);
+  // Sans classe IGN, le nom d'une source est écrit quand même.
+  assert.deepEqual(texts(styled(hydroName('RESURGENCE', 'la Doue'))), ['la Doue']);
+});
+
+test('nom de cours d’eau : au-dessus du trait, ou en capitales entre les rives (LPO_039, LPO_001)', () => {
+  const river = (props = {}) => {
+    const flat = [0, 0, 5000, 0];
+    const [style] = styled(new RenderFeature('LineString', flat, [4], 2, { layer: WATER_LINE_NAME_LAYER, texte: 'la Creuse', txt_typo: 'TYPO_D_4', ...props }, undefined));
+    return { text: style.getText()!, above: (style.getGeometry() as LineString).getFlatCoordinates()[1] };
+  };
+  // L'ancrage est au milieu des lettres (capitale : 0,71 du corps).
+  const middle = (size: number) => (pt(size) * 0.71) / 2;
+  const lineName = river();
+  assert.equal(lineName.text.getText(), 'la Creuse');
+  assert.ok(Math.abs(lineName.above - mm(0.5) - middle(8)) < 1e-6);
+  const wide = river({ [WATER_SURFACE_WIDTH]: 200 });
+  assert.equal(wide.text.getText(), 'LA CREUSE');
+  assert.equal(wide.above, 0);
+  const narrow = river({ [WATER_SURFACE_WIDTH]: 50 });
+  assert.equal(narrow.text.getText(), 'LA CREUSE');
+  assert.ok(Math.abs(narrow.above - mm(1) - middle(8)) < 1e-6, '0,5 mm au-dessus de la rive');
+  assert.ok(river({ symbo: 'CANAL' }).text.getFont()!.includes(` ${pt(6).toFixed(2)}px `), 'canal en ligne : 6 pt');
+});
+
+test('source : queue vers l’aval, cercle ouvert si la permanence est inconnue (PO_7077, PO_7080)', () => withCanvas(() => {
+  const spring = (props = {}) => styled(new RenderFeature('Point', [0, 0], [], 2, { layer: 'hydro_ponc', symbo: 'SOURCE', ...props }, undefined))[0].getImage()!;
+  assert.equal(spring().getRotation(), 0);
+  const east = spring({ [WATER_DOWNSTREAM]: Math.PI / 2, [SPRING_PERENNIAL]: true });
+  assert.ok(Math.abs(east.getRotation() + Math.PI / 2) < 1e-9);
+}));

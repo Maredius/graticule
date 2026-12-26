@@ -2008,10 +2008,17 @@ const DTM50_LEGEND: LegendSection[] = [
         draw: legendPictos('sink', 'waterfall'),
       },
       {
-        label: 'Source ; puits ; citerne',
-        en: 'Natural pool; Water well; Cistern',
+        // P00026 (PO_7077) ; P00032 (PO_7080) si elle est temporaire ou si sa permanence est inconnue.
+        label: 'Source : permanente ; autre',
+        en: 'Natural pool: Perennial; Other',
         maxScale: 60_000,
-        draw: legendPictos('pool', 'well', 'cistern'),
+        draw: legendPictos('pool', 'poolOpen'),
+      },
+      {
+        label: 'Fontaine ; puits ; citerne',
+        en: 'Fountain; Water well; Cistern',
+        maxScale: 60_000,
+        draw: legendPictos('fountain', 'well', 'cistern'),
       },
       {
         // L00009 (PO_1884).
