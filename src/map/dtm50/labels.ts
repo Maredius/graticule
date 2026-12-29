@@ -236,18 +236,40 @@ export function placeLocalityLabels(
     const rf = f as RenderFeature;
     if (rf.get('layer') === 'bati_surf') extents.push(rf.getExtent());
   }
+  // Lieux rangés par cases du rayon : seuls ceux des 9 cases voisines peuvent être assez près
+  // (même résultat qu'en les parcourant tous, à égalité le premier dans l'ordre l'emporte).
+  const cellOf = (v: number) => Math.floor(v / radius);
+  const cells = new Map<string, number[]>();
+  labels.forEach((l, i) => {
+    const key = `${cellOf(l.x)}|${cellOf(l.y)}`;
+    const list = cells.get(key);
+    if (list) list.push(i);
+    else cells.set(key, [i]);
+  });
+  const near: number[] = [];
   for (const e of extents) {
     const cx = (e[0] + e[2]) / 2;
     const cy = (e[1] + e[3]) / 2;
     let best = -1;
     let bestD = radius;
-    labels.forEach((l, i) => {
+    near.length = 0;
+    const ci = cellOf(cx);
+    const cj = cellOf(cy);
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        const list = cells.get(`${ci + di}|${cj + dj}`);
+        if (list) near.push(...list);
+      }
+    }
+    near.sort((a, b) => a - b);
+    for (const i of near) {
+      const l = labels[i];
       const d = Math.hypot(l.x - cx, l.y - cy);
       if (d < bestD) {
         bestD = d;
         best = i;
       }
-    });
+    }
     if (best < 0) continue;
     const g = groups.get(best);
     if (g) {
@@ -494,6 +516,21 @@ function lineLength(flat: number[]): number {
   return len;
 }
 
+/** Emprise [minx, miny, maxx, maxy] d'une suite de coordonnées x, y. */
+function flatExtent(flat: number[]): [number, number, number, number] {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (let i = 0; i < flat.length; i += 2) {
+    if (flat[i] < x0) x0 = flat[i];
+    if (flat[i] > x1) x1 = flat[i];
+    if (flat[i + 1] < y0) y0 = flat[i + 1];
+    if (flat[i + 1] > y1) y1 = flat[i + 1];
+  }
+  return [x0, y0, x1, y1];
+}
+
 /** Distance d'un point à un segment. */
 function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax;
@@ -505,6 +542,11 @@ function segmentDistance(px: number, py: number, ax: number, ay: number, bx: num
 
 /** Un sommet de l'une des deux lignes est-il à moins de `tol` de l'autre ? */
 function nearLine(line: number[], ref: number[], tol: number): boolean {
+  // Emprises écartées de plus de `tol` : aucun sommet ne peut être assez près (même résultat,
+  // sans le calcul de toutes les distances).
+  const a = flatExtent(line);
+  const b = flatExtent(ref);
+  if (a[0] - tol > b[2] || b[0] - tol > a[2] || a[1] - tol > b[3] || b[1] - tol > a[3]) return false;
   const vertexNear = (a: number[], b: number[]) => {
     for (let i = 0; i < a.length; i += 2) {
       for (let j = 0; j + 3 < b.length; j += 2) {
