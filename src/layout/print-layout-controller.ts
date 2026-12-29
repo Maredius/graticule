@@ -1,7 +1,9 @@
 import OlMap from 'ol/Map.js';
 import View from 'ol/View.js';
 import type { Extent } from 'ol/extent.js';
-import { labelCanvases } from '../map/basemaps.ts';
+import Layer from 'ol/layer/Layer.js';
+import LayerGroup from 'ol/layer/Group.js';
+import { insertBelowLabels } from '../map/basemaps.ts';
 import { fromLonLat, getPointResolution, toLonLat, transform as transformCoords } from 'ol/proj.js';
 
 import type { ExportFormat, MapScale, PdfExportDpi, PrintLayoutConfig, SheetGeometry } from '../types.ts';
@@ -165,6 +167,26 @@ export class PrintLayoutController {
   private savedViewBeforeLock: { lonLat: [number, number]; metersPerPixel: number } | null = null;
 
   private overlayCanvas: HTMLCanvasElement;
+  /**
+   * Quadrillage de l'écran, dessiné dans une couche de la carte placée juste sous les symboles
+   * et écritures : ceux-ci l'interrompent d'eux-mêmes (catalogue § 4.5). Il était auparavant
+   * peint au-dessus de tout puis effacé sous chaque écriture, ce qui recopiait à chaque image le
+   * canevas entier des écritures et ralentissait déplacements et zooms.
+   */
+  private readonly gridCanvas: HTMLCanvasElement = document.createElement('canvas');
+  private readonly gridLayer = new Layer({
+    className: 'ol-layer graticule-grid',
+    render: () => {
+      this.renderGridCanvas();
+      return this.gridContainer;
+    },
+  });
+  /**
+   * Conteneur du canevas : OpenLayers dessinerait la couche suivante (les écritures) directement
+   * dans un canevas rendu par la couche précédente, et le quadrillage, redessiné hors du rendu de
+   * la carte, les effacerait.
+   */
+  private readonly gridContainer: HTMLDivElement = createGridContainer(this.gridCanvas);
   private floatingBar: HTMLElement;
   private isExportingPdf = false;
   private exportAbortController: AbortController | null = null;
@@ -187,6 +209,9 @@ export class PrintLayoutController {
     });
 
     this.overlayCanvas = document.getElementById('print-layout-canvas') as HTMLCanvasElement;
+    const basemap = this.map.getLayers().getArray().find((l) => l instanceof LayerGroup);
+    if (basemap instanceof LayerGroup) insertBelowLabels(basemap, this.gridLayer);
+    else this.map.addLayer(this.gridLayer);
     this.floatingBar = document.getElementById('layout-floating-bar') as HTMLElement;
     // Repositionne la barre flottante quand la carte ou le panneau change de taille
     if (typeof ResizeObserver !== 'undefined') {
@@ -513,7 +538,7 @@ export class PrintLayoutController {
   private bindMapListeners(): void {
     this.map.on('postrender', () => {
       if (!this.started) return;
-      this.renderOverlayCanvas();
+      this.renderOverlayCanvas(true);
       if (!this.config.extentLocked) {
         this.syncDtmInfo();
       }
@@ -870,8 +895,14 @@ export class PrintLayoutController {
     this.renderOverlayCanvas();
   }
 
-  private renderOverlayCanvas(): void {
+  /**
+   * Calque au-dessus de la carte : masque, cadre, tableau d'assemblage et habillage. Le
+   * quadrillage, lui, est dans sa couche de la carte ; hors du rendu de la carte (`postrender`),
+   * il est redessiné ici aussi, pour suivre un changement de réglage.
+   */
+  private renderOverlayCanvas(fromMapRender = false): void {
     if (!this.started) return;
+    if (!fromMapRender) this.renderGridCanvas();
     const canvas = this.overlayCanvas;
     const parent = canvas.parentElement;
     if (!parent) return;
@@ -903,29 +934,7 @@ export class PrintLayoutController {
     const metrics = getPrintableSheetMetricsMm(this.config.format, this.config.orientation, this.getSheetGeometry());
     const screenPxPerMm = sheetBox.width / Math.max(1, metrics.mapWidthMm);
 
-    // 1. Quadrillage kilométrique, interrompu par les écritures de la carte (§ 4.5) : effacé sous
-    // elles avant de dessiner le reste
-    drawCoordinateGridOnCanvas(
-      ctx,
-      this.getOrComputeGrid(sheetExtent),
-      sheetBox,
-      (coord) => {
-        const px = this.map.getPixelFromCoordinate(coord);
-        return px ? [px[0], px[1]] : null;
-      },
-      {
-        color: this.config.gridColor,
-        opacity: this.config.gridOpacity,
-        lineStyle: this.config.gridLineStyle,
-        haloEnabled: this.config.gridHaloEnabled,
-        labelsEnabled: false,
-        font: this.config.gridFont,
-        labelSize: this.config.gridLabelSize,
-        pixelScale: (screenPxPerMm / (96 / 25.4)) * metrics.formatScale,
-        rotateSideLabels: true,
-      },
-    );
-    this.eraseUnderLabels(ctx, dpr, sheetBox);
+    // 1. Quadrillage kilométrique : dans sa couche de la carte, sous les écritures (§ 4.5)
 
     // 2. Masque extérieur et marges blanches
     drawSheetMaskAndFrame(ctx, w, h, sheetBox, {
@@ -959,27 +968,57 @@ export class PrintLayoutController {
     );
   }
 
-  /** Efface du calque ce que recouvrent les écritures et symboles de la carte (halo compris). */
-  private eraseUnderLabels(ctx: CanvasRenderingContext2D, dpr: number, box: { left: number; top: number; width: number; height: number }): void {
-    const viewport = this.map.getViewport();
-    if (!viewport) return;
-    ctx.save();
-    // Seul le quadrillage, dans le cadre de la feuille, est à effacer : la copie des canevas
-    // d'écritures (à chaque image) est limitée à ce cadre.
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.beginPath();
-    ctx.rect(box.left, box.top, box.width, box.height);
-    ctx.clip();
-    ctx.globalCompositeOperation = 'destination-out';
-    for (const canvas of labelCanvases(viewport)) {
-      if (canvas.width === 0 || canvas.height === 0) continue;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // OpenLayers place son canevas par une transformation CSS (pixels du canevas → pixels CSS).
-      const m = new DOMMatrix(canvas.style.transform || undefined);
-      ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
-      ctx.drawImage(canvas, 0, 0);
+  /**
+   * Quadrillage kilométrique de la feuille, dans sa couche de la carte (sous les symboles et
+   * écritures, qui l'interrompent : catalogue § 4.5). Appelé au rendu de la carte, dont il suit
+   * donc chaque image.
+   */
+  private renderGridCanvas(): void {
+    const canvas = this.gridCanvas;
+    const size = this.map.getSize();
+    const w = Math.round(size?.[0] ?? 0);
+    const h = Math.round(size?.[1] ?? 0);
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
     }
-    ctx.restore();
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!this.started || w < 10 || h < 10) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const sheetExtent = this.getSheetExtentActive();
+    const sheetBox = extentToScreenBox(this.map, sheetExtent);
+    if (!sheetBox || sheetBox.width < 12 || sheetBox.height < 12) return;
+    const metrics = getPrintableSheetMetricsMm(this.config.format, this.config.orientation, this.getSheetGeometry());
+    const screenPxPerMm = sheetBox.width / Math.max(1, metrics.mapWidthMm);
+    drawCoordinateGridOnCanvas(
+      ctx,
+      this.getOrComputeGrid(sheetExtent),
+      sheetBox,
+      (coord) => {
+        const px = this.map.getPixelFromCoordinate(coord);
+        return px ? [px[0], px[1]] : null;
+      },
+      {
+        color: this.config.gridColor,
+        opacity: this.config.gridOpacity,
+        lineStyle: this.config.gridLineStyle,
+        haloEnabled: this.config.gridHaloEnabled,
+        labelsEnabled: false,
+        font: this.config.gridFont,
+        labelSize: this.config.gridLabelSize,
+        pixelScale: (screenPxPerMm / (96 / 25.4)) * metrics.formatScale,
+        rotateSideLabels: true,
+      },
+    );
   }
 
   /**
@@ -1366,4 +1405,18 @@ export class PrintLayoutController {
       if (btnCancel) btnCancel.hidden = true;
     }
   }
+}
+
+/** Conteneur de la couche du quadrillage, posé sur la carte comme ceux d'OpenLayers. */
+function createGridContainer(canvas: HTMLCanvasElement): HTMLDivElement {
+  const container = document.createElement('div');
+  container.className = 'graticule-grid';
+  container.style.position = 'absolute';
+  container.style.inset = '0';
+  container.style.pointerEvents = 'none';
+  canvas.style.position = 'absolute';
+  canvas.style.left = '0';
+  canvas.style.top = '0';
+  container.appendChild(canvas);
+  return container;
 }

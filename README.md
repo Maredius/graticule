@@ -374,7 +374,7 @@ Les scripts `scripts/sia-obstacles.py` (obstacles du SIA, paquet `openpyxl`), `s
 ### Stack technique
 
 - **TypeScript** strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`) et **Vite**.
-- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures, des haies, des lignes HTA et la copie du Plan IGN ; **fflate** pour la compression des fonds en palette.
+- **OpenLayers** : carte, rendu des tuiles vectorielles et reprojection ; **pmtiles** pour les tuiles des cultures, des haies, des lignes HTA et la copie du Plan IGN ; **fflate** pour la compression des fonds en palette. À l'écran, les marques répétées le long des lignes (haies, murs, clôtures, voies ferrées) sont dessinées avec les lignes dans l'image de chaque tuile, une seule fois, au lieu d'être redessinées à chaque image de la carte (correctif appliqué à OpenLayers à la construction, dans `vite.config.ts`). Le quadrillage de l'écran est une couche de la carte, sous les écritures.
 - **proj4** (projections UTM et Mercator transverses locales), **mgrs** (quadrillage militaire), **geomagnetism** (déclinaison WMM). Les tuiles vectorielles sont reprojetées une fois au chargement, par interpolation dans une grille de 33 × 33 points calculés par proj4 (`src/map/dtm50/tile-projection.ts`) : l'écart avec un calcul point par point est d'au plus 1 mm sur le terrain aux niveaux de tuiles de l'export (contrôlé à chaque tuile et par `tests/tile-projection.test.ts`).
 - **jsPDF** : assemblage des PDF dans un module Worker.
 - Charte graphique autonome : jetons CSS (`src/theme.css`) et pictogrammes SVG en masque CSS (`src/icons.css`), sans framework d'interface.

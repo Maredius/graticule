@@ -742,6 +742,16 @@ export function labelCanvases(root: HTMLElement): HTMLCanvasElement[] {
   return [...root.querySelectorAll<HTMLCanvasElement>(`.${LABELS_CLASS} canvas, canvas.${LABELS_CLASS}`)];
 }
 
+/**
+ * Insère une couche dans le fond, juste sous ses symboles et écritures : c'est la place du
+ * quadrillage de l'écran, que les écritures et leur halo recouvrent (catalogue § 4.5).
+ */
+export function insertBelowLabels(group: LayerGroup, layer: BaseLayer): void {
+  const layers = group.getLayers();
+  const index = layers.getArray().findIndex((l) => l.getClassName() === LABELS_CLASSNAME);
+  layers.insertAt(index < 0 ? layers.getLength() : index, layer);
+}
+
 /** Rang des symboles et écritures de la BD TOPO et du Shom (tracés et contours au rang 1). */
 const OVERLAY_SYMBOL_Z = 2;
 
