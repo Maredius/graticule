@@ -2552,7 +2552,7 @@ export function createDtm50StyleFunction(options: Dtm50StyleOptions): StyleFunct
     const symbo = String(feature.get('symbo') ?? '');
     if (layer === 'oro_ponc') return linework ? undefined : (spotStyle(ctx, feature, symbo, reserveSpot) ?? undefined);
     if ((layer === 'hydro_ponc' || layer === 'bati_ponc') && hiddenInBuiltUp(ctx, feature)) return undefined;
-    if (layer === 'hydro_ponc' && !linework && ctx.s <= POINT_PICTOS[symbo].maxScale && feature.get(WATER_DOWNSTREAM) !== undefined) {
+    if (layer === 'hydro_ponc' && !linework && ctx.s <= (POINT_PICTOS[symbo]?.maxScale ?? 0) && feature.get(WATER_DOWNSTREAM) !== undefined) {
       const downstream = Math.round((Number(feature.get(WATER_DOWNSTREAM)) * 180) / Math.PI / 5) * 5;
       const name = symbo === 'CASCADE' ? 'waterfall' : feature.get(SPRING_PERENNIAL) === true ? 'pool' : 'poolOpen';
       const springKey = `${name}|${downstream}`;

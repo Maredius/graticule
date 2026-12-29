@@ -316,3 +316,10 @@ test('source : queue vers l’aval, cercle ouvert si la permanence est inconnue 
   const east = spring({ [WATER_DOWNSTREAM]: Math.PI / 2, [SPRING_PERENNIAL]: true });
   assert.ok(Math.abs(east.getRotation() + Math.PI / 2) < 1e-9);
 }));
+
+test("point d'eau sans pictogramme connu (symbo inconnu ou absent) : pas d'exception au dessin", () => {
+  for (const symbo of ['', 'LAVOIR', 'SYMBOLE_INCONNU']) {
+    const f = new RenderFeature('Point', [0, 0], [], 2, { layer: 'hydro_ponc', symbo }, undefined);
+    assert.doesNotThrow(() => styled(f), `hydro_ponc « ${symbo} »`);
+  }
+});
