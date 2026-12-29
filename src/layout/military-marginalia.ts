@@ -17,7 +17,7 @@ import { PICTOS, type PictoName, type PatternName, type RouteMarkerKind, getPatt
 import { DTM_FORMAT_SCALE, formatScaleDenominator } from './paper-math.ts';
 import type { DtmSheet } from './sheet-index.ts';
 import type { MarginData } from './margin-data.ts';
-import { MARGIN_FONT_FAMILY } from './margin-fonts.ts';
+import { MARGIN_FONT_FAMILY, loadMarginFonts } from './margin-fonts.ts';
 import { code39Bars } from './barcode39.ts';
 import { type NetworkLine, type Objective, computeObjectives, formatObjectiveKm } from './objectives.ts';
 import { communesIn } from '../map/dtm50/communes.ts';
@@ -128,6 +128,20 @@ export function cssFontFor(t: Pick<MgText, 'font' | 'bold' | 'italic' | 'medium'
   return `${t.italic ? 'italic ' : ''}${t.bold ? '700' : t.medium ? '500' : t.light ? '300' : '400'} ${px}px ${family}`;
 }
 
+/**
+ * Largeurs déjà mesurées (police à 100 px), par police et texte : l'habillage remesure les mêmes
+ * milliers de textes à chaque reconstruction (changement de feuille, données reçues). Vidé
+ * quand une police finit de charger, la largeur changeant alors.
+ */
+const textWidths = new Map<string, number>();
+const TEXT_WIDTHS_MAX = 50_000;
+if (typeof document !== 'undefined') {
+  document.fonts?.addEventListener?.('loadingdone', () => textWidths.clear());
+  // Police de l'habillage ajoutée par l'API FontFace (sans « loadingdone ») : vidé dès son
+  // arrivée, avant que l'aperçu ne reconstruise l'habillage avec elle.
+  void loadMarginFonts().then(() => textWidths.clear());
+}
+
 export function measureTextMm(
   s: string,
   pt: number,
@@ -136,8 +150,16 @@ export function measureTextMm(
   const ctx = getMeasureCtx();
   const sizeMm = pt * PT_TO_MM;
   if (!ctx) return s.length * sizeMm * 0.55;
-  ctx.font = cssFontFor(opts, 100);
-  return (ctx.measureText(s).width / 100) * sizeMm;
+  const font = cssFontFor(opts, 100);
+  const key = `${font}|${s}`;
+  let w = textWidths.get(key);
+  if (w === undefined) {
+    ctx.font = font;
+    w = ctx.measureText(s).width;
+    if (textWidths.size >= TEXT_WIDTHS_MAX) textWidths.clear();
+    textWidths.set(key, w);
+  }
+  return (w / 100) * sizeMm;
 }
 
 function truncateToWidth(

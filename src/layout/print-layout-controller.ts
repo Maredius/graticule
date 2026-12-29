@@ -144,6 +144,8 @@ export class PrintLayoutController {
   private loadingAnimTimer: number | null = null;
   private cachedMarginalia: MgPrim[] | null = null;
   private cachedMarginaliaKey = '';
+  private marginaliaRefreshTimer: number | null = null;
+  private marginaliaRefreshAfterMove = false;
   /**
    * Habillage déjà peint, à l'échelle de l'écran : réutilisé tel quel tant que ni l'habillage,
    * ni l'échelle d'affichage, ni la phase de l'indicateur de chargement ne changent (pendant un
@@ -528,6 +530,35 @@ export class PrintLayoutController {
     });
   }
 
+  /**
+   * Habillage à reconstruire parce que ses données (relief, limites, noms, réseau) sont
+   * arrivées. Les arrivées successives sont regroupées (une reconstruction au plus toutes les
+   * 200 ms), et aucune n'a lieu pendant un déplacement ou un zoom : elle attend sa fin. Chaque
+   * reconstruction remesure et replace des milliers de textes ; faite pendant le geste, elle
+   * figeait la carte (saccades).
+   */
+  private requestMarginaliaRefresh(): void {
+    if (this.marginaliaRefreshTimer !== null || this.marginaliaRefreshAfterMove) return;
+    this.marginaliaRefreshTimer = window.setTimeout(() => {
+      this.marginaliaRefreshTimer = null;
+      const view = this.map.getView();
+      if (view.getInteracting() || view.getAnimating()) {
+        this.marginaliaRefreshAfterMove = true;
+        const resume = () => {
+          if (!this.marginaliaRefreshAfterMove) return;
+          this.marginaliaRefreshAfterMove = false;
+          this.requestMarginaliaRefresh();
+        };
+        this.map.once('moveend', resume);
+        // Geste sans déplacement (pas de « moveend ») : nouvel essai un peu plus tard.
+        window.setTimeout(resume, 1500);
+        return;
+      }
+      this.cachedMarginaliaKey = '';
+      this.renderOverlayCanvas();
+    }, 200);
+  }
+
   /** La feuille change de taille ou de position (échelle, origine) : on recadre la vue. */
   private refreshDtm(): void {
     this.cachedDtmKey = '';
@@ -894,7 +925,7 @@ export class PrintLayoutController {
         rotateSideLabels: true,
       },
     );
-    this.eraseUnderLabels(ctx, dpr);
+    this.eraseUnderLabels(ctx, dpr, sheetBox);
 
     // 2. Masque extérieur et marges blanches
     drawSheetMaskAndFrame(ctx, w, h, sheetBox, {
@@ -929,10 +960,16 @@ export class PrintLayoutController {
   }
 
   /** Efface du calque ce que recouvrent les écritures et symboles de la carte (halo compris). */
-  private eraseUnderLabels(ctx: CanvasRenderingContext2D, dpr: number): void {
+  private eraseUnderLabels(ctx: CanvasRenderingContext2D, dpr: number, box: { left: number; top: number; width: number; height: number }): void {
     const viewport = this.map.getViewport();
     if (!viewport) return;
     ctx.save();
+    // Seul le quadrillage, dans le cadre de la feuille, est à effacer : la copie des canevas
+    // d'écritures (à chaque image) est limitée à ce cadre.
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath();
+    ctx.rect(box.left, box.top, box.width, box.height);
+    ctx.clip();
     ctx.globalCompositeOperation = 'destination-out';
     for (const canvas of labelCanvases(viewport)) {
       if (canvas.width === 0 || canvas.height === 0) continue;
@@ -1149,23 +1186,18 @@ export class PrintLayoutController {
         // Affichage progressif : le relief, puis les tracés des limites, puis les noms des zones.
         () => {
           if (this.pendingMarginDataKey !== dataKey) return;
-          this.cachedMarginaliaKey = '';
-          this.renderOverlayCanvas();
+          this.requestMarginaliaRefresh();
         },
       ).then(() => {
         // Seule la dernière emprise demandée met à jour l'affichage.
         if (this.pendingMarginDataKey !== dataKey) return;
         this.pendingMarginDataKey = '';
         this.stopLoadingAnimation();
-        this.cachedMarginaliaKey = '';
-        this.renderOverlayCanvas();
+        this.requestMarginaliaRefresh();
         // Échec partiel (serveur saturé) : nouvel essai automatique, même feuille fixée.
         const retryIn = marginDataRetryIn(dataKey);
         if (retryIn !== null) {
-          window.setTimeout(() => {
-            this.cachedMarginaliaKey = '';
-            this.renderOverlayCanvas();
-          }, retryIn + 100);
+          window.setTimeout(() => this.requestMarginaliaRefresh(), retryIn + 100);
         }
       });
     }, 350);
@@ -1191,6 +1223,14 @@ export class PrintLayoutController {
       basemapSourceYears(),
     ]);
     if (this.cachedMarginalia && this.cachedMarginaliaKey === key) return this.cachedMarginalia;
+    // Pendant un déplacement ou un zoom, la feuille calée change souvent : l'habillage précédent
+    // reste affiché et n'est reconstruit qu'à la fin du geste (une reconstruction fige la carte
+    // une à plusieurs centaines de millisecondes).
+    const view = this.map.getView();
+    if (this.cachedMarginalia && (view.getInteracting() || view.getAnimating())) {
+      this.requestMarginaliaRefresh();
+      return this.cachedMarginalia;
+    }
 
     const transforms = createSheetTransforms(sheetExtent, metrics, projection.code, projection.gridCode);
     const want: MarginWant = {
