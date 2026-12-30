@@ -427,6 +427,27 @@ export function picto(
 }
 
 /**
+ * Pictogramme dessiné dans l'image de la tuile, avec les surfaces et les lignes de la couche, au
+ * lieu d'être redessiné à chaque image de la carte comme une icône : pour les symboles très
+ * nombreux et hors du tri des écritures (petits bâtiments, PO_7188). Même image, même ancre et
+ * même taille que `picto`. Voir le correctif d'OpenLayers dans `vite.config.ts`.
+ */
+function pictoInTile(ctx: Ctx, name: PictoName, zIndex: number): Style {
+  const { canvas, anchor } = getPicto(name, ctx.pr, ctx.k);
+  return new Style({
+    zIndex,
+    geometry: interiorPoint,
+    renderer: (coords, state) => {
+      const [x, y] = coords as number[];
+      const scale = state.pixelRatio / ctx.pr;
+      const w = canvas.width * scale;
+      const h = canvas.height * scale;
+      state.context.drawImage(canvas, x - anchor[0] * w, y - anchor[1] * h, w, h);
+    },
+  });
+}
+
+/**
  * Bâtiments (couche détaillée) selon le catalogue : hors zone bâtie, carré de 0,5 mm (PO_7188)
  * ou forme réelle s'il est plus grand (PO_7173) ; dans la zone bâtie, seulement les bâtiments
  * remarquables et les très grands (§ 2.2.1.1). Retourne `undefined` pour les objets de
@@ -467,7 +488,7 @@ function buildingStyles(
     // (PO_7183), sinon P00050.
     if (worship) return [picto(ctx, worship.point, Z.point, true), ...label];
     if (OTHER_WORSHIP.has(symbo)) return [picto(ctx, 'building08', Z.building, true), ...label];
-    return [picto(ctx, 'building', Z.building, true, 'none'), ...label];
+    return [pictoInTile(ctx, 'building', Z.building), ...label];
   }
   const out = [area(DTM50.black, Z.building), ...label];
   if (worship) out.push(northPicto(ctx, worship.edge));
