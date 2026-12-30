@@ -43,39 +43,66 @@ function strokeStyle(widthPx: number): Style {
   return st;
 }
 
+interface MaskCandidate {
+  f: RenderFeature;
+  /** Largeur du trait effacé (pixels) ; `null` : surface (zone bâtie). */
+  widthPx: number | null;
+}
+
 /**
- * Objets des tuiles dessinées par la couche à la dernière image. `getFeaturesInExtent` ne
- * convient pas : il ne lit que le niveau de la grille par défaut, alors que les sources du fond
- * choisissent leur niveau elles-mêmes (`zDirection`). Tuiles en Web Mercator, quelle que soit la
- * projection de la vue.
+ * Objets à effacer de chaque tuile source, triés une fois par échelle d'affichage : chaque image
+ * ne fait plus que les retenir dans l'emprise de la vue. Avant, chaque image reparcourait tous
+ * les objets des tuiles et recalculait la largeur des voies. Un cache par couche masquée : les
+ * haies et les lignes HTA n'effacent pas les mêmes formes.
  */
-function renderedFeatures(
+type TileMaskCache = WeakMap<object, { key: string; candidates: MaskCandidate[] }>;
+
+/**
+ * Objets à effacer des tuiles dessinées par la couche à la dernière image. `getFeaturesInExtent`
+ * ne convient pas : il ne lit que le niveau de la grille par défaut, alors que les sources du
+ * fond choisissent leur niveau elles-mêmes (`zDirection`). Tuiles en Web Mercator, quelle que
+ * soit la projection de la vue.
+ */
+function renderedMaskCandidates(
   layer: VectorTileLayer,
   viewExtent: Extent,
   viewProj: ProjectionLike,
   sourceProj: ProjectionLike,
-  keep: (f: RenderFeature) => boolean,
-): Array<{ f: RenderFeature; proj: ProjectionLike }> {
+  key: string,
+  widthOf: (f: RenderFeature) => number | null,
+  tileMasks: TileMaskCache,
+): Array<MaskCandidate & { proj: ProjectionLike }> {
   const renderer = layer.getRenderer() as unknown as { renderedTiles?: VectorRenderTile[] } | null;
-  const out: Array<{ f: RenderFeature; proj: ProjectionLike }> = [];
+  const out: Array<MaskCandidate & { proj: ProjectionLike }> = [];
   const seen = new Set<string>();
   // Emprise de la vue dans la projection des objets de chaque tuile (Web Mercator, ou celle
   // de la vue quand la tuile a été reprojetée au chargement, voir `tile-projection.ts`).
   const extents = new Map<ProjectionLike, Extent>();
   for (const tile of renderer?.renderedTiles ?? []) {
     for (const st of tile.getSourceTiles()) {
-      const key = st.getKey() + st.tileCoord.join('/');
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const tileKey = st.getKey() + st.tileCoord.join('/');
+      if (seen.has(tileKey)) continue;
+      seen.add(tileKey);
       const proj = tileFeatureProjection(st, sourceProj);
       let extent = extents.get(proj);
       if (!extent) {
         extent = transformExtent(viewExtent, viewProj, proj);
         extents.set(proj, extent);
       }
-      for (const f of (st.getFeatures() ?? []) as RenderFeature[]) {
-        if (keep(f) && intersects(extent, f.getExtent())) out.push({ f, proj });
+      let cached = tileMasks.get(st);
+      if (!cached || cached.key !== key) {
+        const candidates: MaskCandidate[] = [];
+        for (const f of (st.getFeatures() ?? []) as RenderFeature[]) {
+          if (isBuiltUp(f)) candidates.push({ f, widthPx: null });
+          else {
+            const widthPx = widthOf(f);
+            if (widthPx !== null) candidates.push({ f, widthPx });
+          }
+        }
+        cached = { key, candidates };
+        tileMasks.set(st, cached);
       }
+      for (const c of cached.candidates) if (intersects(extent, c.f.getExtent())) out.push({ ...c, proj });
     }
   }
   return out;
@@ -112,6 +139,7 @@ export interface MaskOptions {
 
 export function maskBuiltUpAreas(layers: Layer[], options: MaskOptions): void {
   for (const layer of layers) {
+    const tileMasks: TileMaskCache = new WeakMap();
     layer.on('postrender', (event: RenderEvent) => {
       const frame = event.frameState;
       const ctx = event.context as CanvasRenderingContext2D | null;
@@ -131,11 +159,11 @@ export function maskBuiltUpAreas(layers: Layer[], options: MaskOptions): void {
           const w = transportSymbolWidthMm(String(f.get('layer') ?? ''), String(f.get('symbo') ?? ''), styleCtx.s);
           return w === null ? null : mm(w + 2 * TRANSPORT_MARGIN_MM) * styleCtx.k;
         };
-        for (const { f, proj } of renderedFeatures(l, frame.extent as Extent, viewProj, sourceProj, (f) => isBuiltUp(f) || widthOf(f) !== null)) {
+        const key = styleCtx ? String(resolution) : '';
+        for (const { f, widthPx, proj } of renderedMaskCandidates(l, frame.extent as Extent, viewProj, sourceProj, key, widthOf, tileMasks)) {
           const geom = inViewProjection(f, proj, viewProj);
-          const w = isBuiltUp(f) ? null : widthOf(f);
-          if (w === null) areas.push(geom);
-          else lines.push({ geom, widthPx: w });
+          if (widthPx === null) areas.push(geom);
+          else lines.push({ geom, widthPx });
         }
       }
       if (!areas.length && !lines.length) return;
